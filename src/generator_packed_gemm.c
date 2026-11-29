@@ -65,6 +65,10 @@ LIBXSMM_API void libxsmm_generator_packed_gemm( libxsmm_generated_code*         
 
   if ( (io_generated_code->arch >= LIBXSMM_X86_AVX) &&
        (io_generated_code->arch <= LIBXSMM_X86_ALLFEAT) ) {
+    if ( 0 == libxsmm_packed_gemm_shape_fits_int32( i_xgemm_desc, i_packed_width ) ) {
+      LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_UNSUP_SIZE );
+      return;
+    }
     libxsmm_generator_packed_gemm_avx_avx2_avx512( io_generated_code,
                                                    i_xgemm_desc,
                                                    i_packed_width );

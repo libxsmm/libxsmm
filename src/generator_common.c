@@ -1572,3 +1572,14 @@ LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ldc_gemm( const libxsmm_gemm_descr
   return result;
 }
 
+LIBXSMM_API_INTERN int libxsmm_packed_gemm_shape_fits_int32( const libxsmm_gemm_descriptor* i_xgemm_desc, const unsigned int i_packed_width ) {
+  /* row- and column-major packed layouts differ, so bound each operand by its larger extent */
+  const long long l_m = (long long)i_xgemm_desc->m, l_n = (long long)i_xgemm_desc->n, l_k = (long long)i_xgemm_desc->k;
+  const long long l_scale = (long long)i_packed_width * LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc->datatype ) );
+  const long long l_size_a = (long long)i_xgemm_desc->lda * LIBXSMM_MAX(l_m, l_k) * l_scale;
+  const long long l_size_b = (long long)i_xgemm_desc->ldb * LIBXSMM_MAX(l_k, l_n) * l_scale;
+  const long long l_size_c = (long long)i_xgemm_desc->ldc * LIBXSMM_MAX(l_m, l_n) * l_scale;
+  const long long l_max = 0x7FFFFFFF;
+  return ((l_size_a <= l_max) && (l_size_b <= l_max) && (l_size_c <= l_max)) ? 1 : 0;
+}
+

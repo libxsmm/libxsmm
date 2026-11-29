@@ -2519,6 +2519,8 @@ LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ld_gemm( const libxsmm_gemm_descri
 LIBXSMM_API_INTERN int libxsmm_is_runtime_set_lda_gemm( const libxsmm_gemm_descriptor* i_xgemm_desc );
 LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ldb_gemm( const libxsmm_gemm_descriptor* i_xgemm_desc );
 LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ldc_gemm( const libxsmm_gemm_descriptor* i_xgemm_desc );
+/** Returns non-zero if every packed-GEMM operand is smaller than 2 GiB (32-bit displacements and immediates). */
+LIBXSMM_API_INTERN int libxsmm_packed_gemm_shape_fits_int32( const libxsmm_gemm_descriptor* i_xgemm_desc, const unsigned int i_packed_width );
 
 /** Returns true if the given datatype enumerator is an unsigned integer type. */
 LIBXSMM_API_INTERN int LIBXSMM_DATATYPE_IS_UNSIGNED(const int datatype);
