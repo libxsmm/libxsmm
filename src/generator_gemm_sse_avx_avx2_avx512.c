@@ -325,6 +325,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
                                                          (libxsmm_generator_gemm_use_inline_transform_ace(io_generated_code, l_xgemm_desc) == 0) &&
                                                          ( (l_is_16bit_stack_dt != 0) ||
                                                            (libxsmm_x86_is_fp8_gemm( l_xgemm_desc ) != 0)) );
+  unsigned int l_f16_vnni_f16c_avx512 = 0;
    /* initialize n-blocking */
   unsigned int l_n_count = 0;          /* array counter for blocking arrays */
   unsigned int l_n_done = 0;           /* progress tracker */
@@ -525,6 +526,8 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
   }
 
   /* block according to the number of available registers or given limits */
+  l_f16_vnni_f16c_avx512 = ( (io_generated_code->arch >= LIBXSMM_X86_AVX512_VL256_SKX) && ((l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) &&
+                             (libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( io_generated_code->arch, l_xgemm_desc ) != 0) ) ? 1 : 0;
   l_max_n_blocking = libxsmm_generator_gemm_sse_avx_avx2_avx512_get_max_n_blocking( &l_micro_kernel_config, l_xgemm_desc, io_generated_code->arch );
 #if 1
   if (3 < l_max_n_blocking)
@@ -576,9 +579,16 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
         l_max_n_blocking--;
       }
     } else if ( (libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( io_generated_code->arch, l_xgemm_desc ) != 0) && ((l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) ) {
-      /* even/odd B broadcast per column plus two A temporaries */
-      while ((init_m_blocks * l_max_n_blocking + 2 * l_max_n_blocking + 2) > l_micro_kernel_config.vector_reg_count) {
-        l_max_n_blocking--;
+      if ( io_generated_code->arch >= LIBXSMM_X86_AVX512_VL256_SKX ) {
+        /* two pair-interleaved accumulators per block, one B broadcast per column, two A temporaries */
+        while ((2 * init_m_blocks * l_max_n_blocking + l_max_n_blocking + 2) > l_micro_kernel_config.vector_reg_count) {
+          l_max_n_blocking--;
+        }
+      } else {
+        /* even/odd B broadcast per column plus two A temporaries */
+        while ((init_m_blocks * l_max_n_blocking + 2 * l_max_n_blocking + 2) > l_micro_kernel_config.vector_reg_count) {
+          l_max_n_blocking--;
+        }
       }
     } else if ( (l_is_ABF16_BBF16_flat_cpx_gemm != 0) || (l_is_Ai16_Bi16_flat_gemm !=0) || (l_is_Ai8_Bi8_flat_gemm !=0) ) {
       int l_m_reserved_vregs = 8;
@@ -1414,6 +1424,9 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
         }
 
         libxsmm_generator_gemm_load_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_n_blocking );
+        if ( l_f16_vnni_f16c_avx512 != 0 ) {
+          libxsmm_generator_gemm_avx512_f16_vnni_f16c_acc_split( io_generated_code, &l_micro_kernel_config, l_m_blocking, l_n_blocking );
+        }
 
         if ((l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_ADDRESS) || (l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_OFFSET) || (l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_STRIDE)) {
           if ( l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_OFFSET ) {
@@ -1761,6 +1774,9 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
           }
         }
 
+        if ( l_f16_vnni_f16c_avx512 != 0 ) {
+          libxsmm_generator_gemm_avx512_f16_vnni_f16c_acc_merge( io_generated_code, &l_micro_kernel_config, l_m_blocking, l_n_blocking );
+        }
         libxsmm_generator_gemm_store_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_n_blocking );
         libxsmm_generator_gemm_footer_mloop( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_m_done );
       }
@@ -2156,7 +2172,10 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_sse_avx_avx2_avx512_get_m
         /* Do nothing  */
       }
     } else {
-      if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SPR ) ) {
+      if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SKX ) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) &&
+           (libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( i_arch, i_xgemm_desc ) != 0) ) {
+        libxsmm_generator_gemm_get_blocking_and_mask( i_xgemm_desc->m, 32, 16, &l_m_blocking, &l_use_masking_a_c );
+      } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SPR ) ) {
         libxsmm_generator_gemm_get_blocking_and_mask( i_xgemm_desc->m, 64, 16, &l_m_blocking, &l_use_masking_a_c );
       } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SKX ) ) {
         libxsmm_generator_gemm_get_blocking_and_mask( i_xgemm_desc->m, 64, 16, &l_m_blocking, &l_use_masking_a_c );
