@@ -55,6 +55,9 @@ void libxsmm_generator_gemm_avx2_kloop_kernel( libxsmm_generated_code*          
   } else if ( (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) &&
               ((i_xgemm_desc->flags &  LIBXSMM_GEMM_FLAG_VNNI_A) == 0) ) {
     l_generator_microkernel = libxsmm_generator_gemm_avx2_microkernel_bf16_flat_emu;
+  } else if ( (libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( io_generated_code->arch, i_xgemm_desc ) != 0) &&
+              ((i_xgemm_desc->flags &  LIBXSMM_GEMM_FLAG_VNNI_A) > 0) ) {
+    l_generator_microkernel = libxsmm_generator_gemm_avx2_microkernel_f16_vnni_f16c;
   } else if ( ( (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
                 (libxsmm_x86_is_f16_vnni_f32acc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0) ) &&
               ((i_xgemm_desc->flags &  LIBXSMM_GEMM_FLAG_VNNI_A) > 0) ) {
@@ -1686,6 +1689,84 @@ void libxsmm_generator_gemm_avx2_microkernel_bf16_vnni_srf( libxsmm_generated_co
                                                     l_vec_reg_acc_start + l_m + (l_m_blocking * l_n) );
         }
       }
+    }
+  }
+}
+
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_avx2_microkernel_f16_vnni_f16c( libxsmm_generated_code*            io_generated_code,
+                                                            const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                                            const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                            const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                            const unsigned int                 i_m_blocking,
+                                                            const unsigned int                 i_n_blocking )
+{
+  /* one k-pair per call: B pairs are up-converted into even/odd broadcasts, A pairs into even/odd F32 columns, then 2 FMAs */
+  const unsigned int l_m_blocking = ( i_m_blocking % i_micro_kernel_config->vector_length == 0 ) ? i_m_blocking/i_micro_kernel_config->vector_length : (i_m_blocking/i_micro_kernel_config->vector_length)+1;
+  const unsigned int l_k_pack_factor = 2;
+  const unsigned int l_vreg_a0 = 2*i_n_blocking;
+  const unsigned int l_vreg_a1 = l_vreg_a0 + 1;
+  const unsigned int l_vreg_ae = l_vreg_a0 + 2;
+  const unsigned int l_vec_reg_acc_start = 16 - (i_n_blocking * l_m_blocking);
+  unsigned int l_n = 0;
+  unsigned int l_m = 0;
+
+  if ( (i_n_blocking < 1) || (l_vreg_ae >= l_vec_reg_acc_start) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_N_BLOCK );
+    return;
+  }
+  if ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) > 0 ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_TRANS_B );
+    return;
+  }
+
+  if ( i_micro_kernel_config->use_masking_a_c != 0 ) {
+    libxsmm_generator_gemm_getval_stack_var( io_generated_code, i_micro_kernel_config, LIBXSMM_GEMM_STACK_VAR_AVX2_MASK_PTR, i_gp_reg_mapping->gp_reg_help_0 );
+  }
+
+  /* B: broadcast the pair, convert to [b0,b1,b0,b1,..] and splat each half */
+  for ( l_n = 0; l_n < i_n_blocking; l_n++ ) {
+    libxsmm_x86_instruction_vec_move( io_generated_code, i_micro_kernel_config->instruction_set, LIBXSMM_X86_INSTR_VBROADCASTSS,
+                                      i_gp_reg_mapping->gp_reg_b, LIBXSMM_X86_GP_REG_UNDEF, 0,
+                                      i_xgemm_desc->ldb * l_n * i_micro_kernel_config->datatype_size_in,
+                                      'x', 2*l_n, 0, 1, 0 );
+    libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, 'y', 2*l_n, 2*l_n );
+    libxsmm_x86_instruction_vec_compute_3reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VSHUFPS, 'y', 2*l_n, 2*l_n, 2*l_n+1, 0x55 );
+    libxsmm_x86_instruction_vec_compute_3reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VSHUFPS, 'y', 2*l_n, 2*l_n, 2*l_n, 0x00 );
+  }
+  libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_b,
+                                   (long long)i_micro_kernel_config->datatype_size_in * l_k_pack_factor );
+
+  for ( l_m = 0; l_m < l_m_blocking; l_m++ ) {
+    const unsigned int l_masked = ( (i_micro_kernel_config->use_masking_a_c != 0) && (l_m == (l_m_blocking - 1)) ) ? 1 : 0;
+    if ( l_masked != 0 ) {
+      libxsmm_x86_instruction_vec_move( io_generated_code, i_micro_kernel_config->instruction_set, LIBXSMM_X86_INSTR_VMOVUPS,
+                                        i_gp_reg_mapping->gp_reg_help_0, LIBXSMM_X86_GP_REG_UNDEF, 0, 0, 'y', l_vreg_a1, 0, 0, 0 );
+    }
+    /* 8 pairs (one dword each), masked pairs are zero */
+    libxsmm_x86_instruction_unified_vec_move( io_generated_code, i_micro_kernel_config->a_vmove_instruction,
+                                              i_gp_reg_mapping->gp_reg_a, LIBXSMM_X86_GP_REG_UNDEF, 0,
+                                              (i_micro_kernel_config->datatype_size_in) * (i_micro_kernel_config->vector_length) * l_m * l_k_pack_factor,
+                                              'y', l_vreg_a1, l_masked, l_vreg_a1, 0 );
+    libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, 'y', l_vreg_a1, l_vreg_a0 );
+    libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VEXTRACTF128, 'y', l_vreg_a1, l_vreg_a1, 0x1 );
+    libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, 'y', l_vreg_a1, l_vreg_a1 );
+    /* a0 = [m0e,m0o,..,m3e,m3o], a1 = [m4e,..,m7o]: gather even/odd per lane, then fix the qword order */
+    libxsmm_x86_instruction_vec_compute_3reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VSHUFPS, 'y', l_vreg_a1, l_vreg_a0, l_vreg_ae, 0x88 );
+    libxsmm_x86_instruction_vec_compute_3reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VSHUFPS, 'y', l_vreg_a1, l_vreg_a0, l_vreg_a1, 0xdd );
+    libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPERMPD_I, 'y', l_vreg_ae, l_vreg_ae, 0xd8 );
+    libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPERMPD_I, 'y', l_vreg_a1, l_vreg_a1, 0xd8 );
+
+    if ( l_m == (l_m_blocking - 1) ) {
+      libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_a,
+                                       (long long)i_xgemm_desc->lda*i_micro_kernel_config->datatype_size_in*l_k_pack_factor );
+    }
+
+    for ( l_n = 0; l_n < i_n_blocking; l_n++ ) {
+      libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, i_micro_kernel_config->vmul_instruction, 'y',
+                                                l_vreg_ae, 2*l_n, l_vec_reg_acc_start + l_m + (l_m_blocking * l_n) );
+      libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, i_micro_kernel_config->vmul_instruction, 'y',
+                                                l_vreg_a1, 2*l_n+1, l_vec_reg_acc_start + l_m + (l_m_blocking * l_n) );
     }
   }
 }

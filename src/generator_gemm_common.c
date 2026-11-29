@@ -109,14 +109,35 @@ LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_amx_flat_gemm ( const libxsmm
            (i_xgemm_desc->k % 2 == 0) ) ? 1 : 0;
 }
 
-/* F16 x F16 GEMM with F32 accumulation on A in VNNI2 (on stack if needed): AVX10.2 VDPPHPS (NVL) or AVX-NE-CONVERT (SRF) */
-LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_vnni_f32acc_gemm ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
-  return ( ( (LIBXSMM_X86_AVX512_NVL == i_arch) || (LIBXSMM_X86_AVX512_VL256_NVL == i_arch) || (LIBXSMM_X86_AVX2_SRF == i_arch) ) &&
-           (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) &&
+/* F16 x F16 GEMM with F32 accumulation; >= SPR resolves implicit compute to F16, so only explicit F32 qualifies there */
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_f32acc_desc ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
+  return ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) &&
            (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) &&
            ((LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) || (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ))) &&
-           ((LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) || (LIBXSMM_DATATYPE_IMPLICIT == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype ))) &&
+           ((LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) ||
+            ((LIBXSMM_DATATYPE_IMPLICIT == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) && (i_arch < LIBXSMM_X86_AVX512_SPR))) &&
            (i_xgemm_desc->k % 2 == 0) ) ? 1 : 0;
+}
+
+/* F16 x F16 with F32 accumulation emulated by F16C up-converts of A (VNNI2) and B: AVX2, AVX512 VL256 SKX..CPX, SKX..CPX and SPR.
+ * On the EVEX targets flat A keeps the existing inline-convert flat kernel. */
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_vnni_f32acc_emu_gemm ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
+  const unsigned int l_is_avx2 = ( (i_arch >= LIBXSMM_X86_AVX2) && (i_arch < LIBXSMM_X86_AVX2_SRF) ) ? 1 : 0;
+  const unsigned int l_is_evex = ( ((i_arch >= LIBXSMM_X86_AVX512_VL256_SKX) && (i_arch <= LIBXSMM_X86_AVX512_VL256_CPX)) ||
+                                   ((i_arch >= LIBXSMM_X86_AVX512_SKX) && (i_arch <= LIBXSMM_X86_AVX512_CPX)) ||
+                                   (i_arch == LIBXSMM_X86_AVX512_SPR) ) ? 1 : 0;
+  const unsigned int l_is_flat_a = ( ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) == 0) &&
+                                     ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) ) ? 1 : 0;
+  return ( ((l_is_avx2 != 0) || ((l_is_evex != 0) && (l_is_flat_a == 0))) &&
+           (libxsmm_x86_is_f16_f32acc_desc( i_arch, i_xgemm_desc ) != 0) ) ? 1 : 0;
+}
+
+/* F16 x F16 GEMM with F32 accumulation on A in VNNI2 (on stack if needed): AVX10.2 VDPPHPS (NVL, ACE1), AVX-NE-CONVERT (SRF), or F16C emulation */
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_vnni_f32acc_gemm ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
+  return ( ( ( (LIBXSMM_X86_AVX512_NVL == i_arch) || (LIBXSMM_X86_AVX512_VL256_NVL == i_arch) || (LIBXSMM_X86_AVX2_SRF == i_arch) ||
+               (LIBXSMM_X86_AVX512_ACE1 == i_arch) ) &&
+             (libxsmm_x86_is_f16_f32acc_desc( i_arch, i_xgemm_desc ) != 0) ) ||
+           (libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( i_arch, i_xgemm_desc ) != 0) ) ? 1 : 0;
 }
 
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Amxfp4_Bmxfp4_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc ) {
@@ -3323,11 +3344,13 @@ void libxsmm_generator_gemm_init_micro_kernel_config( libxsmm_micro_kernel_confi
       io_micro_kernel_config->vxor_instruction = LIBXSMM_X86_INSTR_VPXORD;
       io_micro_kernel_config->vmul_instruction = LIBXSMM_X86_INSTR_VFMADD231PS;
       io_micro_kernel_config->vadd_instruction = LIBXSMM_X86_INSTR_VADDPS;
-      /* AVX10.2: A in VNNI2, pairs of B broadcast as 32bit, VDPPHPS accumulates into F32 */
+      /* AVX10.2: A in VNNI2, pairs of B broadcast as 32bit, VDPPHPS accumulates into F32; F16C emulation loads A pairs as dwords */
       if ( (libxsmm_x86_is_f16_vnni_f32acc_gemm( i_arch, i_xgemm_desc ) != 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) > 0) ) {
         io_micro_kernel_config->a_vmove_instruction = LIBXSMM_X86_INSTR_VMOVUPS;
-        io_micro_kernel_config->b_vmove_instruction = LIBXSMM_X86_INSTR_VPBROADCASTD;
-        io_micro_kernel_config->vmul_instruction = LIBXSMM_X86_INSTR_VDPPHPS;
+        if ( libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( i_arch, i_xgemm_desc ) == 0 ) {
+          io_micro_kernel_config->b_vmove_instruction = LIBXSMM_X86_INSTR_VPBROADCASTD;
+          io_micro_kernel_config->vmul_instruction = LIBXSMM_X86_INSTR_VDPPHPS;
+        }
       }
     } else if ( (LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ) || LIBXSMM_DATATYPE_BF8 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ) || l_is_Ai4_Bf16_gemm > 0) && (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) && (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) || LIBXSMM_DATATYPE_F32  == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ) {
       io_micro_kernel_config->vector_length = 8;
@@ -3748,11 +3771,13 @@ void libxsmm_generator_gemm_init_micro_kernel_config( libxsmm_micro_kernel_confi
       io_micro_kernel_config->vxor_instruction = LIBXSMM_X86_INSTR_VPXORD;
       io_micro_kernel_config->vmul_instruction = LIBXSMM_X86_INSTR_VFMADD231PS;
       io_micro_kernel_config->vadd_instruction = LIBXSMM_X86_INSTR_VADDPS;
-      /* AVX10.2: A in VNNI2, pairs of B broadcast as 32bit, VDPPHPS accumulates into F32 */
+      /* AVX10.2: A in VNNI2, pairs of B broadcast as 32bit, VDPPHPS accumulates into F32; F16C emulation loads A pairs as dwords */
       if ( (libxsmm_x86_is_f16_vnni_f32acc_gemm( i_arch, i_xgemm_desc ) != 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) > 0) ) {
         io_micro_kernel_config->a_vmove_instruction = LIBXSMM_X86_INSTR_VMOVUPS;
-        io_micro_kernel_config->b_vmove_instruction = LIBXSMM_X86_INSTR_VPBROADCASTD;
-        io_micro_kernel_config->vmul_instruction = LIBXSMM_X86_INSTR_VDPPHPS;
+        if ( libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( i_arch, i_xgemm_desc ) == 0 ) {
+          io_micro_kernel_config->b_vmove_instruction = LIBXSMM_X86_INSTR_VPBROADCASTD;
+          io_micro_kernel_config->vmul_instruction = LIBXSMM_X86_INSTR_VDPPHPS;
+        }
       }
     } else if (  (LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ) || LIBXSMM_DATATYPE_BF8 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ) || l_is_Ai4_Bf16_gemm > 0) && (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) && (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) || LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) &&
                 ((LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype ))) ) {

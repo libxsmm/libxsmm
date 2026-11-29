@@ -575,6 +575,11 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
       while ((init_m_blocks * l_max_n_blocking + init_m_blocks + 1 + l_m_reserved_vregs) > l_micro_kernel_config.vector_reg_count) {
         l_max_n_blocking--;
       }
+    } else if ( (libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( io_generated_code->arch, l_xgemm_desc ) != 0) && ((l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) ) {
+      /* even/odd B broadcast per column plus two A temporaries */
+      while ((init_m_blocks * l_max_n_blocking + 2 * l_max_n_blocking + 2) > l_micro_kernel_config.vector_reg_count) {
+        l_max_n_blocking--;
+      }
     } else if ( (l_is_ABF16_BBF16_flat_cpx_gemm != 0) || (l_is_Ai16_Bi16_flat_gemm !=0) || (l_is_Ai8_Bi8_flat_gemm !=0) ) {
       int l_m_reserved_vregs = 8;
       while ((init_m_blocks * l_max_n_blocking + l_m_reserved_vregs) > l_micro_kernel_config.vector_reg_count) {
@@ -2086,6 +2091,9 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_sse_avx_avx2_avx512_get_m
                                                                                       (libxsmm_x86_is_f16_vnni_f32acc_gemm( i_arch, i_xgemm_desc ) != 0) ) ||
                                                                                     ( LIBXSMM_DATATYPE_I32  == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) )    ) ) {
     libxsmm_generator_gemm_get_blocking_and_mask( i_xgemm_desc->m, (libxsmm_cpuid_x86_srf_gemm_set_n_max_blocking() <= 3) ? 32 : ( (libxsmm_cpuid_x86_srf_gemm_set_n_max_blocking() <= 5) ? 16 : 8), 8, &l_m_blocking, &l_use_masking_a_c );
+  } else if ( (i_arch >= LIBXSMM_X86_AVX2) && (i_arch < LIBXSMM_X86_AVX512_VL128_SKX) && (libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( i_arch, i_xgemm_desc ) != 0) ) {
+    /* even/odd B broadcasts and three A temporaries leave room for 2x3 accumulators */
+    libxsmm_generator_gemm_get_blocking_and_mask( i_xgemm_desc->m, 16, 8, &l_m_blocking, &l_use_masking_a_c );
   } else if ( ( (i_arch >= LIBXSMM_X86_AVX2) && (i_arch < LIBXSMM_X86_AVX512_VL128_SKX) ) && ( ( LIBXSMM_DATATYPE_F32  == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ||
                                                                                     ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ||
                                                                                     ( LIBXSMM_DATATYPE_I32  == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) )    ) ) {
