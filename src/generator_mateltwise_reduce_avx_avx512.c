@@ -136,6 +136,12 @@ void libxsmm_generator_reduce_cols_ncnc_avx512_microkernel( libxsmm_generated_co
     return;
   }
 
+  /* the smallest code path below is AVX2 */
+  if ( io_generated_code->arch < LIBXSMM_X86_AVX2 ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH );
+    return;
+  }
+
   /* Configure the register mapping for this eltwise kernel */
   i_gp_reg_mapping->gp_reg_in     = LIBXSMM_X86_GP_REG_R8;
   i_gp_reg_mapping->gp_reg_out    = LIBXSMM_X86_GP_REG_R9;
