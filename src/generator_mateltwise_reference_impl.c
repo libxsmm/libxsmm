@@ -506,7 +506,7 @@ void libxsmm_ref_norm_to_vnni2_16bit(libxsmm_meltw_unary_param *param, const lib
   /* to vnni */
   for ( j = 0; j < Nn/2; ++j ) {
     for ( i = 0; i < M ; ++i ) {
-      for ( j2 = 0; j2 < 2; ++j2 ) {
+      for ( j2 = 0; (j2 < 2) && ((j*2)+j2 < N); ++j2 ) {
         out[(j*ldo*2)+(i*2)+j2] = in[(((j*2)+j2)*ldi)+i];
       }
     }
@@ -660,7 +660,7 @@ void libxsmm_ref_norm_to_vnni4_16bit(libxsmm_meltw_unary_param *param, const lib
   /* to vnni */
   for ( j = 0; j < Nn/4; ++j ) {
     for ( i = 0; i < M ; ++i ) {
-      for ( j2 = 0; j2 < 4; ++j2 ) {
+      for ( j2 = 0; (j2 < 4) && ((j*4)+j2 < N); ++j2 ) {
         out[(j*ldo*4)+(i*4)+j2] = in[(((j*4)+j2)*ldi)+i];
       }
     }
@@ -685,7 +685,7 @@ void libxsmm_ref_norm_to_vnni8_16bit(libxsmm_meltw_unary_param *param, const lib
   /* to vnni */
   for ( j = 0; j < Nn/8; ++j ) {
     for ( i = 0; i < M ; ++i ) {
-      for ( j2 = 0; j2 < 8; ++j2 ) {
+      for ( j2 = 0; (j2 < 8) && ((j*8)+j2 < N); ++j2 ) {
         out[(j*ldo*8)+(i*8)+j2] = in[(((j*8)+j2)*ldi)+i];
       }
     }
@@ -710,7 +710,7 @@ void libxsmm_ref_norm_to_vnni4_08bit(libxsmm_meltw_unary_param *param, const lib
   /* to vnni */
   for ( j = 0; j < Nn/4; ++j ) {
     for ( i = 0; i < M ; ++i ) {
-      for ( j2 = 0; j2 < 4; ++j2 ) {
+      for ( j2 = 0; (j2 < 4) && ((j*4)+j2 < N); ++j2 ) {
         out[(j*ldo*4)+(i*4)+j2] = in[(((j*4)+j2)*ldi)+i];
       }
     }
@@ -735,7 +735,7 @@ void libxsmm_ref_norm_to_vnni8_08bit(libxsmm_meltw_unary_param *param, const lib
   /* to vnni */
   for ( j = 0; j < Nn/8; ++j ) {
     for ( i = 0; i < M ; ++i ) {
-      for ( j2 = 0; j2 < 8; ++j2 ) {
+      for ( j2 = 0; (j2 < 8) && ((j*8)+j2 < N); ++j2 ) {
         out[(j*ldo*8)+(i*8)+j2] = in[(((j*8)+j2)*ldi)+i];
       }
     }
@@ -2648,30 +2648,49 @@ unsigned int libxsmm_elementwise_is_reference_float_type(libxsmm_datatype dtype)
 
 LIBXSMM_API_INTERN
 unsigned int libxsmm_reference_elementwise_supported(const libxsmm_meltw_descriptor *i_mateltwise_desc) {
-  unsigned int result = 1;
-  if ( (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_BINARY) &&
-       (libxsmm_generator_mateltwise_involves_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) ) {
-    /* F64 is only read by the all-F64 arithmetic path (float path would read zeros, comparisons have IMPLICIT output) */
-    const unsigned int op = libxsmm_meltw_descriptor_get_param(i_mateltwise_desc);
-    result = ( (libxsmm_generator_mateltwise_all_inp_comp_out_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) && (
-               (LIBXSMM_MELTW_TYPE_BINARY_ADD == op) || (LIBXSMM_MELTW_TYPE_BINARY_SUB == op) ||
-               (LIBXSMM_MELTW_TYPE_BINARY_MUL == op) || (LIBXSMM_MELTW_TYPE_BINARY_DIV == op) ||
-               (LIBXSMM_MELTW_TYPE_BINARY_MULADD == op) || (LIBXSMM_MELTW_TYPE_BINARY_MAX == op) ||
-               (LIBXSMM_MELTW_TYPE_BINARY_MIN == op) ||
-               (LIBXSMM_MELTW_TYPE_BINARY_MUL_AND_REDUCE_TO_SCALAR_OP_ADD == op) ) ) ? 1 : 0;
-  } else if ( (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_TERNARY) &&
-              (libxsmm_generator_mateltwise_involves_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) ) {
-    /* only SELECT has an F64 path; its selector (in2) is a bitmask */
-    result = ( (LIBXSMM_MELTW_TYPE_TERNARY_SELECT == libxsmm_meltw_descriptor_get_param(i_mateltwise_desc)) &&
-               (LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0)) &&
-               (LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1)) &&
-               (LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP)) &&
-               (LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT)) ) ? 1 : 0;
+  const unsigned int op = libxsmm_meltw_descriptor_get_param(i_mateltwise_desc);
+  const libxsmm_datatype dtype_in = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0);
+  const libxsmm_datatype dtype_out = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT);
+  const libxsmm_datatype dtype_comp = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP);
+  const unsigned int float_in = libxsmm_elementwise_is_reference_float_type(dtype_in);
+  const unsigned int float_out = libxsmm_elementwise_is_reference_float_type(dtype_out);
+  const unsigned int has_f64 = (libxsmm_generator_mateltwise_involves_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) ? 1 : 0;
+  unsigned int result = 0;
+  /* the float path cannot load/store other types (e.g., F64 or integers) and would leave the output unchanged */
+  if (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_BINARY) {
+    const libxsmm_datatype dtype_in1 = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1);
+    const unsigned int float_in1 = libxsmm_elementwise_is_reference_float_type(dtype_in1);
+    const unsigned int arith = ( (LIBXSMM_MELTW_TYPE_BINARY_ADD == op) || (LIBXSMM_MELTW_TYPE_BINARY_SUB == op) ||
+                                 (LIBXSMM_MELTW_TYPE_BINARY_MUL == op) || (LIBXSMM_MELTW_TYPE_BINARY_DIV == op) ||
+                                 (LIBXSMM_MELTW_TYPE_BINARY_MULADD == op) || (LIBXSMM_MELTW_TYPE_BINARY_MAX == op) ||
+                                 (LIBXSMM_MELTW_TYPE_BINARY_MIN == op) ||
+                                 (LIBXSMM_MELTW_TYPE_BINARY_MUL_AND_REDUCE_TO_SCALAR_OP_ADD == op) ) ? 1 : 0;
+    if (0 != has_f64) {
+      /* comparisons have IMPLICIT output and no F64 path */
+      result = ( (libxsmm_generator_mateltwise_all_inp_comp_out_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) && (0 != arith) ) ? 1 : 0;
+    } else if (LIBXSMM_MELTW_TYPE_BINARY_ZIP == op) {
+      result = ( (2 == libxsmm_elementwise_bitmove_typesize(dtype_in)) && (2 == libxsmm_elementwise_bitmove_typesize(dtype_in1)) &&
+                 (4 == libxsmm_elementwise_bitmove_typesize(dtype_out)) ) ? 1 : 0;
+    } else if (libxsmm_is_cmp_op((libxsmm_meltw_binary_type)op) > 0) {
+      result = ( (0 != float_in) && (0 != float_in1) && (LIBXSMM_DATATYPE_IMPLICIT == dtype_out) ) ? 1 : 0;
+    } else {
+      result = ( (0 != arith) && (0 != float_in) && (0 != float_in1) && (0 != float_out) ) ? 1 : 0;
+    }
+  } else if (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_TERNARY) {
+    const libxsmm_datatype dtype_in1 = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1);
+    const libxsmm_datatype dtype_in2 = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN2);
+    if (0 != has_f64) {
+      /* only SELECT has an F64 path; its selector (in2) is a bitmask */
+      result = ( (LIBXSMM_MELTW_TYPE_TERNARY_SELECT == op) && (LIBXSMM_DATATYPE_F64 == dtype_in) && (LIBXSMM_DATATYPE_F64 == dtype_in1) &&
+                 (LIBXSMM_DATATYPE_F64 == dtype_comp) && (LIBXSMM_DATATYPE_F64 == dtype_out) ) ? 1 : 0;
+    } else if (LIBXSMM_MELTW_TYPE_TERNARY_SELECT == op) {
+      result = ( (0 != float_in) && (0 != libxsmm_elementwise_is_reference_float_type(dtype_in1)) && (0 != float_out) ) ? 1 : 0;
+    } else if ( (LIBXSMM_MELTW_TYPE_TERNARY_MULADD == op) || (LIBXSMM_MELTW_TYPE_TERNARY_NMULADD == op) ) {
+      result = ( (0 != float_in) && (0 != libxsmm_elementwise_is_reference_float_type(dtype_in1)) &&
+                 (0 != libxsmm_elementwise_is_reference_float_type(dtype_in2)) && (0 != float_out) ) ? 1 : 0;
+    }
   } else if (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_UNARY) {
-    const unsigned int op = libxsmm_meltw_descriptor_get_param(i_mateltwise_desc);
-    const libxsmm_datatype dtype_in = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0);
-    const libxsmm_datatype dtype_out = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT);
-    const libxsmm_datatype dtype_comp = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP);
+    const unsigned int all_f64 = ( (LIBXSMM_DATATYPE_F64 == dtype_in) && (LIBXSMM_DATATYPE_F64 == dtype_out) && (LIBXSMM_DATATYPE_F64 == dtype_comp) ) ? 1 : 0;
     if (libxsmm_is_transform_op(i_mateltwise_desc) > 0) {
       result = (NULL != libxsmm_elementwise_transform_ref_function(i_mateltwise_desc)) ? 1 : 0;
     } else if ( (LIBXSMM_MELTW_TYPE_UNARY_GATHER == op) || (LIBXSMM_MELTW_TYPE_UNARY_SCATTER == op) ) {
@@ -2679,18 +2698,34 @@ unsigned int libxsmm_reference_elementwise_supported(const libxsmm_meltw_descrip
       const unsigned int tsize = libxsmm_elementwise_bitmove_typesize(dtype_in);
       result = ( ((1 == tsize) || (2 == tsize) || (4 == tsize)) &&
                  (tsize == libxsmm_elementwise_bitmove_typesize(dtype_out)) ) ? 1 : 0;
+    } else if (libxsmm_is_reduce_op(i_mateltwise_desc) > 0) {
+      result = ( ((0 != float_in) && (0 != float_out)) || ((LIBXSMM_DATATYPE_F64 == dtype_in) && (LIBXSMM_DATATYPE_F64 == dtype_out)) ) ? 1 : 0;
     } else if ( (LIBXSMM_MELTW_TYPE_UNARY_IDENTITY == op) || (LIBXSMM_MELTW_TYPE_UNARY_REPLICATE_COL_VAR == op) || (LIBXSMM_MELTW_TYPE_UNARY_DUMP == op) ||
                 (LIBXSMM_MELTW_TYPE_UNARY_NEGATE == op) || (LIBXSMM_MELTW_TYPE_UNARY_X2 == op) || (LIBXSMM_MELTW_TYPE_UNARY_XOR == op) ||
                 (LIBXSMM_MELTW_TYPE_UNARY_SQRT == op) || (LIBXSMM_MELTW_TYPE_UNARY_INC == op) || (LIBXSMM_MELTW_TYPE_UNARY_RECIPROCAL == op) ||
                 (LIBXSMM_MELTW_TYPE_UNARY_RECIPROCAL_SQRT == op) ) {
       /* generic element-wise path: byte copy, float conversion, or all-F64 */
-      result = ( (0 != libxsmm_elementwise_is_bitcopy(i_mateltwise_desc)) ||
-                 ((0 != libxsmm_elementwise_is_reference_float_type(dtype_in)) && (0 != libxsmm_elementwise_is_reference_float_type(dtype_out))) ||
-                 ((LIBXSMM_DATATYPE_F64 == dtype_in) && (LIBXSMM_DATATYPE_F64 == dtype_out) && (LIBXSMM_DATATYPE_F64 == dtype_comp)) ) ? 1 : 0;
+      result = ( (0 != libxsmm_elementwise_is_bitcopy(i_mateltwise_desc)) || ((0 != float_in) && (0 != float_out)) || (0 != all_f64) ) ? 1 : 0;
+    } else if (LIBXSMM_MELTW_TYPE_UNARY_REDUCE_TO_SCALAR_OP_ADD == op) {
+      result = ( ((0 != float_in) && (0 != float_out)) || (0 != all_f64) ) ? 1 : 0;
     } else if ( (LIBXSMM_MELTW_TYPE_UNARY_TANH == op) || (LIBXSMM_MELTW_TYPE_UNARY_TANH_INV == op) || (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID == op) ||
                 (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID_INV == op) || (LIBXSMM_MELTW_TYPE_UNARY_GELU == op) || (LIBXSMM_MELTW_TYPE_UNARY_GELU_INV == op) ||
-                (LIBXSMM_MELTW_TYPE_UNARY_EXP == op) ) {
-      result = ( (0 != libxsmm_elementwise_is_reference_float_type(dtype_in)) && (0 != libxsmm_elementwise_is_reference_float_type(dtype_out)) ) ? 1 : 0;
+                (LIBXSMM_MELTW_TYPE_UNARY_EXP == op) || (LIBXSMM_MELTW_TYPE_UNARY_REDUCE_X_OP_ADD_NCNC_FORMAT == op) ||
+                (LIBXSMM_MELTW_TYPE_UNARY_RELU == op) || (LIBXSMM_MELTW_TYPE_UNARY_RELU_INV == op) ||
+                (LIBXSMM_MELTW_TYPE_UNARY_LEAKY_RELU == op) || (LIBXSMM_MELTW_TYPE_UNARY_LEAKY_RELU_INV == op) ||
+                (LIBXSMM_MELTW_TYPE_UNARY_ELU == op) || (LIBXSMM_MELTW_TYPE_UNARY_ELU_INV == op) ||
+                (LIBXSMM_MELTW_TYPE_UNARY_DROPOUT == op) || (LIBXSMM_MELTW_TYPE_UNARY_DROPOUT_INV == op) ) {
+      result = ( (0 != float_in) && (0 != float_out) ) ? 1 : 0;
+    } else if (LIBXSMM_MELTW_TYPE_UNARY_QUANT == op) {
+      result = ( ((LIBXSMM_DATATYPE_F32 == dtype_in) && ((LIBXSMM_DATATYPE_I8 == dtype_out) || (LIBXSMM_DATATYPE_I16 == dtype_out) || (LIBXSMM_DATATYPE_I32 == dtype_out))) ||
+                 ((LIBXSMM_DATATYPE_BF16 == dtype_in) && ((LIBXSMM_DATATYPE_MXFP4X2 == dtype_out) || (LIBXSMM_DATATYPE_NVFP4X2 == dtype_out) || (LIBXSMM_DATATYPE_MXBF8 == dtype_out))) ) ? 1 : 0;
+    } else if (LIBXSMM_MELTW_TYPE_UNARY_DEQUANT == op) {
+      result = ( (LIBXSMM_DATATYPE_F32 == dtype_out) &&
+                 ((LIBXSMM_DATATYPE_I8 == dtype_in) || (LIBXSMM_DATATYPE_I16 == dtype_in) || (LIBXSMM_DATATYPE_I32 == dtype_in)) ) ? 1 : 0;
+    } else if (LIBXSMM_MELTW_TYPE_UNARY_UNZIP == op) {
+      result = ( (4 == libxsmm_elementwise_bitmove_typesize(dtype_in)) && (2 == libxsmm_elementwise_bitmove_typesize(dtype_out)) ) ? 1 : 0;
+    } else if ( (LIBXSMM_MELTW_TYPE_UNARY_DECOMP_FP32_TO_BF16X2 == op) || (LIBXSMM_MELTW_TYPE_UNARY_DECOMP_FP32_TO_BF16X3 == op) ) {
+      result = ( (LIBXSMM_DATATYPE_F32 == dtype_in) && (LIBXSMM_DATATYPE_BF16 == dtype_out) ) ? 1 : 0;
     }
   }
   return result;
