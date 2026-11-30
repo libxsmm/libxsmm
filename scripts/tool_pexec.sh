@@ -76,7 +76,7 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       echo "       -u|--build  F* [PEXEC_UP]: collect failures (filename); default: ${PEXEC_UP:-${FNAME:--}}"
       echo "       -q|--quiet  -  [PEXEC_QT]: no progress output (valid cases); default: ${QT_YESNO}"
       echo "       -o|--log    F  [PEXEC_LG]: combined stdout/stderr; default: ${PEXEC_LG:-${LOG:-${LG_DEFAULT}}}"
-      echo "       -l|--logdir D  [PEXEC_LD]: keep logs of failed tasks (failed.txt lists them); default: ${PEXEC_LD:-${LOGDIR:--}}"
+      echo "       -l|--logdir D  [PEXEC_LD]: keep logs of failed tasks (failed.txt lists them), not with --log F; default: ${PEXEC_LD:-${LOGDIR:--}}"
       echo "       -a|--keepall   [PEXEC_KA]: with --logdir, also keep logs of passed tasks"
       echo "       -c|--cut    S  [PEXEC_CT]: cut name of case (-f argument of \"cut\")"
       echo "       -m|--min    N  [PEXEC_MT]: minimum number of tasks; see --nth argument"
@@ -123,6 +123,10 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       LOG=$2
       shift 2;;
     -l|--logdir)
+      if [ ! "$2" ] || [ "-" = "${2:0:1}" ]; then
+        1>&2 echo "ERROR: --logdir requires a directory argument!"
+        exit 1
+      fi
       LOGDIR=$2
       shift 2;;
     -a|--keepall)
@@ -183,15 +187,18 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
     LOGDIR=""
   fi
   if [ "${LOGDIR}" ]; then
-    if mkdir -p "${LOGDIR}" 2>/dev/null; then
+    if mkdir -p "${LOGDIR}" 2>/dev/null && [ -w "${LOGDIR}" ] && [ -x "${LOGDIR}" ]; then
       LOGDIR=$(cd "${LOGDIR}" && pwd -P)
       rm -f "${LOGDIR}/failed.txt"
     else
-      1>&2 echo "WARNING: cannot create \"${LOGDIR}\", logs of failed tasks are not kept!"
+      1>&2 echo "WARNING: cannot write to \"${LOGDIR}\", logs of failed tasks are not kept!"
       LOGDIR=""
     fi
   fi
   if [ ! -e "${DIGEST}" ]; then DIGEST=""; fi
+  # serializes a failure report (error line, digest, log path) among parallel tasks
+  LOCKER=$(command -v flock)
+  if [ "${LOCKER}" ]; then PEXEC_LOCK=$(${MKTEMP} 2>/dev/null); fi
   MAKE_PRETTY_FUNCTION="_PEXEC_MAKE_PRETTY() { \
     local HERE PRE CMD ARGS WORDS INPUT=\$*; \
     HERE=\$(pwd -P | ${SED} 's/\//\\\\\//g'); \
@@ -257,7 +264,7 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       COUNTER=$((COUNTER+1))
     done && unset IFS
   fi
-  trap 'rm -f ${NAME}.txt ${PEXEC_SCRIPT}' EXIT
+  trap 'rm -f ${NAME}.txt ${PEXEC_SCRIPT} ${PEXEC_LOCK}' EXIT
   unset ATLEAST
   if [ ! "${LOG}" ]; then LOG="/dev/stdout"; fi
   if [ ! "${NP}" ] || [ "0" != "$((1>NP))" ]; then
@@ -328,11 +335,16 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
   PEXEC_INLINE="set -eo pipefail; ${UMASK_CMD} \
     ${MAKE_PRETTY_FUNCTION}; \
     _PEXEC_PRETTY=\$(_PEXEC_MAKE_PRETTY \"${PEXEC_SCRARG}\"); \
+    _PEXEC_REPORT() { \
+      printf \" -> \033[91m\${1}\033[0m[%03d]: \${_PEXEC_PRETTY}\n\" \${2}; \
+      if [ \"\${_PEXEC_TMP}\" ]; then \
+        if [ \"${DIGEST}\" ]; then \"${DIGEST}\" \"\${_PEXEC_LOG}\" || true; fi; \
+        if [ \"${LOGDIR}\" ]; then echo \"    log: \${_PEXEC_LOG}\"; fi; \
+      fi; \
+    }; \
     _PEXEC_KEEPLOG() { \
       if [ \"\${_PEXEC_TMP}\" ]; then \
-        if [ \"${DIGEST}\" ]; then 1>&2 \"${DIGEST}\" \"\${_PEXEC_LOG}\" || true; fi; \
         if [ \"${LOGDIR}\" ]; then \
-          1>&2 echo \"    log: \${_PEXEC_LOG}\"; \
           \"${FLOCK}\" \"${LOGDIR}/failed.txt\" \"echo \${_PEXEC_PRETTY} >>'${LOGDIR}/failed.txt'\"; \
         else \
           rm -f \"\${_PEXEC_LOG}\"; \
@@ -359,7 +371,11 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
           local ERROR=\"ERROR\"; \
             if [ \"132\" = \"\${RESULT}\" ]; then ERROR=\"ILLEG\"; \
           elif [ \"139\" = \"\${RESULT}\" ]; then ERROR=\"CRASH\"; fi; \
-          1>&2 printf \" -> \033[91m\${ERROR}\033[0m[%03d]: \${_PEXEC_PRETTY}\n\" \${RESULT}; \
+          if [ \"${PEXEC_LOCK}\" ]; then \
+            ( \"${LOCKER}\" 9; _PEXEC_REPORT \"\${ERROR}\" \${RESULT} ) 9>>\"${PEXEC_LOCK}\" 1>&2; \
+          else \
+            _PEXEC_REPORT \"\${ERROR}\" \${RESULT} 1>&2; \
+          fi; \
           _PEXEC_KEEPLOG; \
           if [ \"${BUILD}\" ] && [ \"0\" != \"\${PERMIT}\" ] && [ \"0\" != \"${XFAIL}\" ]; then \
             ${FLOCK} ${BUILD} \"echo \${_PEXEC_PRETTY} >>${BUILD}\"; \
@@ -380,13 +396,15 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
     if [[ ${LOG} != /dev/* ]]; then \
       _PEXEC_LOG=\$(echo \"${LOG}\" | ${SED} -n \"s/\(.*[^.]\)\(\..*\)/\1-\${_PEXEC_PRETTY}\2/p\"); \
     elif [ \"/dev/null\" = \"${LOG}\" ]; then \
-      _PEXEC_TMP=1; \
+      _PEXEC_TMP=1; _PEXEC_LOG=\"\"; \
       if [ \"${LOGDIR}\" ]; then \
         _PEXEC_LOG=\"${LOGDIR}/\${_PEXEC_PRETTY}.log\"; \
         if ! (set -C; : >\"\${_PEXEC_LOG}\") 2>/dev/null; then \
-          _PEXEC_LOG=\$(${MKTEMP} \"${LOGDIR}/\${_PEXEC_PRETTY}.XXXXXX\"); \
+          _PEXEC_LOG=\$(${MKTEMP} \"${LOGDIR}/\${_PEXEC_PRETTY}.XXXXXX\" 2>/dev/null || true); \
         fi; \
-      else _PEXEC_LOG=\$(${MKTEMP}); fi; \
+      fi; \
+      if [ ! \"\${_PEXEC_LOG}\" ]; then _PEXEC_LOG=\$(${MKTEMP} 2>/dev/null || true); fi; \
+      if [ ! \"\${_PEXEC_LOG}\" ]; then _PEXEC_LOG=/dev/null; _PEXEC_TMP=\"\"; fi; \
     else \
       _PEXEC_LOG=/dev/stdout; \
     fi; \
