@@ -1669,7 +1669,7 @@ void libxsmm_generator_matequation_tmp_register_block_aarch64_kernel( libxsmm_ge
   libxsmm_generator_matequation_regblocks_propagate_bcast_info(eqn);
 
   /* Iterate over the equation tree and copy the args ptrs in the auxiliary scratch */
-  libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF, i_gp_reg_mapping->gp_reg_param_struct, LIBXSMM_AARCH64_GP_REG_UNDEF, 8, i_gp_reg_mapping->gp_reg_scratch_0 );
+  libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF, i_gp_reg_mapping->gp_reg_param_struct, LIBXSMM_AARCH64_GP_REG_UNDEF, LIBXSMM_MEQN_PARAM_OFFSET(inputs), i_gp_reg_mapping->gp_reg_scratch_0 );
   arg_info = (libxsmm_meqn_arg*) malloc(i_micro_kernel_config->n_args * sizeof(libxsmm_meqn_arg));
   oparg_info = (libxsmm_meqn_tmp_info*) malloc((eqn->eqn_root->visit_timestamp + 1) * sizeof(libxsmm_meqn_tmp_info));
   i_micro_kernel_config->contains_binary_op = 0;
@@ -1684,7 +1684,7 @@ void libxsmm_generator_matequation_tmp_register_block_aarch64_kernel( libxsmm_ge
   i_micro_kernel_config->n_opargs = oparg_id;
 
   /* Setup output reg */
-  libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF, i_gp_reg_mapping->gp_reg_param_struct, LIBXSMM_AARCH64_GP_REG_UNDEF, 16, i_gp_reg_mapping->gp_reg_out );
+  libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF, i_gp_reg_mapping->gp_reg_param_struct, LIBXSMM_AARCH64_GP_REG_UNDEF, LIBXSMM_MEQN_PARAM_OFFSET(output.primary), i_gp_reg_mapping->gp_reg_out );
 
   /* Configure equation vlens */
   libxsmm_generator_configure_equation_aarch64_vlens(io_generated_code, i_micro_kernel_config, eqn);
