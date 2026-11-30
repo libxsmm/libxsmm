@@ -37,6 +37,8 @@
 #   pragma warning(disable: 4611)
 # endif
 LIBXSMM_APIVAR_DEFINE(jmp_buf internal_cpuid_arm_jmp_buf);
+/* FEAT_DotProd from the one-time detection in libxsmm_cpuid_arm: 0 unknown, 1 absent, 2 present */
+LIBXSMM_APIVAR_DEFINE(int internal_cpuid_arm_dotprod);
 LIBXSMM_API_INTERN void internal_cpuid_arm_sigill(int /*signum*/);
 LIBXSMM_API_INTERN void internal_cpuid_arm_sigill(int signum) {
   void (*const handler)(int) = signal(signum, internal_cpuid_arm_sigill);
@@ -133,16 +135,9 @@ LIBXSMM_API int libxsmm_cpuid_arm_has_dotprod(void)
     size_t size = sizeof(value);
     if (0 == sysctlbyname("hw.optional.arm.FEAT_DotProd", &value, &size, NULL, 0)) has_dotprod = (0 != value) ? 1 : 0;
 # else
-    void (*const handler)(int) = signal(SIGILL, internal_cpuid_arm_sigill);
-    if (SIG_ERR != handler) {
-      volatile uint64_t id_aa64isar0_el1 = 0;
-      if (0 == setjmp(internal_cpuid_arm_jmp_buf)) {
-        LIBXSMM_ARM_MRS(id_aa64isar0_el1, ID_AA64ISAR0_EL1);
-      }
-      /* DP field: SDOT/UDOT (optional before Armv8.4) */
-      has_dotprod = (0 != (0xF & (id_aa64isar0_el1 >> 44))) ? 1 : 0;
-      signal(SIGILL, handler);
-    }
+    /* no signal handling here (may run concurrently): use the result of the CPUID detection */
+    if (0 == internal_cpuid_arm_dotprod) libxsmm_cpuid_arm(NULL);
+    has_dotprod = (2 == internal_cpuid_arm_dotprod) ? 1 : 0;
 # endif
     result = has_dotprod;
   }
@@ -211,9 +206,15 @@ LIBXSMM_API int libxsmm_cpuid_arm(libxsmm_cpuid_info* info)
 #   endif
     if (SIG_ERR != handler) {
       uint64_t id_aa64isar1_el1 = 0;
+      volatile uint64_t id_aa64isar0_el1 = 0;
       if (0 == setjmp(internal_cpuid_arm_jmp_buf)) {
         LIBXSMM_ARM_MRS(id_aa64isar1_el1, ID_AA64ISAR1_EL1);
       }
+      if (0 == setjmp(internal_cpuid_arm_jmp_buf)) {
+        LIBXSMM_ARM_MRS(id_aa64isar0_el1, ID_AA64ISAR0_EL1);
+      }
+      /* DP field: SDOT/UDOT (optional before Armv8.4) */
+      internal_cpuid_arm_dotprod = (0 != (0xF & (id_aa64isar0_el1 >> 44))) ? 2 : 1;
       if (LIBXSMM_AARCH64_V82 <= result
         || /* DPB */ 0 != (0xF & id_aa64isar1_el1))
       {

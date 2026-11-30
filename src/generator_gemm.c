@@ -182,6 +182,17 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     }
   }
 
+  /* AArch64 int8 kernels hold I32 accumulators until the store and implement no eltwise fusion (bias, activations) */
+  if ( (io_generated_code->arch >= LIBXSMM_AARCH64_V81) && (io_generated_code->arch <= LIBXSMM_AARCH64_ALLFEAT) &&
+       (LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) &&
+       ( ( libxsmm_gemm_descriptor_get_meltw_operation(&l_xgemm_desc_mod) != LIBXSMM_MELTW_OPERATION_NONE ) ||
+         ( l_xgemm_desc_mod.eltw_ap_op != LIBXSMM_MELTW_OPERATION_NONE ) ||
+         ( l_xgemm_desc_mod.eltw_bp_op != LIBXSMM_MELTW_OPERATION_NONE ) ||
+         ( l_xgemm_desc_mod.eltw_cp_op != LIBXSMM_MELTW_OPERATION_NONE ) ) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
+    return;
+  }
+
 
   if ( l_is_Amxfp4_Bbf16_gemm > 0 ) {
     if (io_generated_code->arch >= LIBXSMM_X86_AVX2 && io_generated_code->arch < LIBXSMM_X86_AVX512_SPR) {
