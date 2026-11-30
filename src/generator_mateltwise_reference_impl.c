@@ -2585,7 +2585,7 @@ void libxsmm_reference_ternary_elementwise(libxsmm_meltw_ternary_param *param, c
     for ( j = 0; j < N; ++j ) {
       for ( i = 0; i < M; ++i ) {
         libxsmm_blasint l_ld2 = LIBXSMM_UPDIV(ldi2, 16)*16;
-        if (dtype_in == LIBXSMM_DATATYPE_F64 && dtype_in1 == LIBXSMM_DATATYPE_F64 && dtype_in2 == LIBXSMM_DATATYPE_F64 && dtype_out == LIBXSMM_DATATYPE_F64 && dtype_comp == LIBXSMM_DATATYPE_F64) {
+        if (dtype_in == LIBXSMM_DATATYPE_F64 && dtype_in1 == LIBXSMM_DATATYPE_F64 && dtype_out == LIBXSMM_DATATYPE_F64 && dtype_comp == LIBXSMM_DATATYPE_F64) {
           double *in_double = (double*)in;
           double *in1_double = (double*)in1;
           double *out_double = (double*)out;
@@ -2650,14 +2650,23 @@ LIBXSMM_API_INTERN
 unsigned int libxsmm_reference_elementwise_supported(const libxsmm_meltw_descriptor *i_mateltwise_desc) {
   unsigned int result = 1;
   if ( (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_BINARY) &&
-       (libxsmm_generator_mateltwise_all_inp_comp_out_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) ) {
-    /* the all-F64 path covers arithmetic only (no bitmask output for comparisons) */
+       (libxsmm_generator_mateltwise_involves_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) ) {
+    /* F64 is only read by the all-F64 arithmetic path (float path would read zeros, comparisons have IMPLICIT output) */
     const unsigned int op = libxsmm_meltw_descriptor_get_param(i_mateltwise_desc);
-    result = ( (LIBXSMM_MELTW_TYPE_BINARY_ADD == op) || (LIBXSMM_MELTW_TYPE_BINARY_SUB == op) ||
+    result = ( (libxsmm_generator_mateltwise_all_inp_comp_out_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) && (
+               (LIBXSMM_MELTW_TYPE_BINARY_ADD == op) || (LIBXSMM_MELTW_TYPE_BINARY_SUB == op) ||
                (LIBXSMM_MELTW_TYPE_BINARY_MUL == op) || (LIBXSMM_MELTW_TYPE_BINARY_DIV == op) ||
                (LIBXSMM_MELTW_TYPE_BINARY_MULADD == op) || (LIBXSMM_MELTW_TYPE_BINARY_MAX == op) ||
                (LIBXSMM_MELTW_TYPE_BINARY_MIN == op) ||
-               (LIBXSMM_MELTW_TYPE_BINARY_MUL_AND_REDUCE_TO_SCALAR_OP_ADD == op) ) ? 1 : 0;
+               (LIBXSMM_MELTW_TYPE_BINARY_MUL_AND_REDUCE_TO_SCALAR_OP_ADD == op) ) ) ? 1 : 0;
+  } else if ( (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_TERNARY) &&
+              (libxsmm_generator_mateltwise_involves_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) ) {
+    /* only SELECT has an F64 path; its selector (in2) is a bitmask */
+    result = ( (LIBXSMM_MELTW_TYPE_TERNARY_SELECT == libxsmm_meltw_descriptor_get_param(i_mateltwise_desc)) &&
+               (LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0)) &&
+               (LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1)) &&
+               (LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP)) &&
+               (LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT)) ) ? 1 : 0;
   } else if (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_UNARY) {
     const unsigned int op = libxsmm_meltw_descriptor_get_param(i_mateltwise_desc);
     const libxsmm_datatype dtype_in = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0);
