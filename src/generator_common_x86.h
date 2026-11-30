@@ -392,6 +392,16 @@ void libxsmm_generator_exp_ps_3dts_avx512( libxsmm_generated_code*              
     const unsigned char                            i_vname );
 
 LIBXSMM_API_INTERN
+void libxsmm_generator_sqrt_fast_avx512( libxsmm_generated_code*                        io_generated_code,
+    const unsigned int                             i_vec_x,
+    const unsigned int                             i_vec_tmp0,
+    const unsigned int                             i_vec_tmp1,
+    const unsigned int                             i_vec_half,
+    const unsigned int                             i_mask_tmp,
+    const unsigned int                             i_is_f64,
+    const unsigned char                            i_vname );
+
+LIBXSMM_API_INTERN
 void libxsmm_generator_prepare_coeffs_gelu_ps_minimax3_avx512( libxsmm_generated_code*                        io_generated_code,
     const unsigned int                             i_vec_thres,
     const unsigned int                             i_vec_absmask,

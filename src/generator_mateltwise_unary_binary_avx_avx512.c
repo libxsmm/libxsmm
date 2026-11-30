@@ -1399,26 +1399,15 @@ void libxsmm_compute_unary_2d_reg_block_op( libxsmm_generated_code*             
           }
         }
       } else if (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_UNARY_SQRT) {
-        if (libxsmm_generator_fast_math() == 0) {
-          const unsigned int l_is_f32 = ( LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP) ) ? 1 : 0;
+        const unsigned int l_is_f32 = ( LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP) ) ? 1 : 0;
+        /* (V)RSQRTPS treats subnormal inputs as zero, hence no fast path before AVX-512 */
+        if ((libxsmm_generator_fast_math() == 0) || (io_generated_code->arch < LIBXSMM_X86_AVX512_VL256_SKX)) {
           const unsigned int l_instr_sqrt = ( io_generated_code->arch < LIBXSMM_X86_AVX ) ? ((l_is_f32 > 0) ? LIBXSMM_X86_INSTR_SQRTPS : LIBXSMM_X86_INSTR_SQRTPD)
                                                                                          : ((l_is_f32 > 0) ? LIBXSMM_X86_INSTR_VSQRTPS : LIBXSMM_X86_INSTR_VSQRTPD);
           libxsmm_x86_instruction_vec_compute_3reg_mask_sae_imm8( io_generated_code, l_instr_sqrt, i_micro_kernel_config->vector_name, cur_vreg, LIBXSMM_X86_VEC_REG_UNDEF, cur_vreg, 0, 0, 0, 0);
-        } else if (io_generated_code->arch < LIBXSMM_X86_AVX512_VL256_SKX) {
-          if ( LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP) ) {
-            unsigned int l_instr_rsqrt = ( io_generated_code->arch < LIBXSMM_X86_AVX ) ? LIBXSMM_X86_INSTR_RSQRTPS : LIBXSMM_X86_INSTR_VRSQRTPS;
-            unsigned int l_instr_rcp = ( io_generated_code->arch < LIBXSMM_X86_AVX ) ? LIBXSMM_X86_INSTR_RCPPS : LIBXSMM_X86_INSTR_VRCPPS;
-            libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, l_instr_rsqrt, i_micro_kernel_config->vector_name, cur_vreg, LIBXSMM_X86_VEC_REG_UNDEF, cur_vreg);
-            libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, l_instr_rcp, i_micro_kernel_config->vector_name, cur_vreg, LIBXSMM_X86_VEC_REG_UNDEF, cur_vreg);
-          } else if (  LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP) ) {
-            unsigned int l_instr_sqrt = ( io_generated_code->arch < LIBXSMM_X86_AVX ) ? LIBXSMM_X86_INSTR_SQRTPD : LIBXSMM_X86_INSTR_VSQRTPD;
-            libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, l_instr_sqrt, i_micro_kernel_config->vector_name, cur_vreg, LIBXSMM_X86_VEC_REG_UNDEF, cur_vreg);
-          } else {
-
-          }
         } else {
-          libxsmm_x86_instruction_vec_compute_3reg_mask_sae_imm8( io_generated_code, ( LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP) ) ? LIBXSMM_X86_INSTR_VRSQRT14PS : LIBXSMM_X86_INSTR_VRSQRT14PD, i_micro_kernel_config->vector_name, cur_vreg, LIBXSMM_X86_VEC_REG_UNDEF, cur_vreg, 0, 0, 0, 0);
-          libxsmm_x86_instruction_vec_compute_3reg_mask_sae_imm8( io_generated_code, ( LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP) ) ? LIBXSMM_X86_INSTR_VRCP14PS : LIBXSMM_X86_INSTR_VRCP14PD, i_micro_kernel_config->vector_name, cur_vreg, LIBXSMM_X86_VEC_REG_UNDEF, cur_vreg, 0, 0, 0, 0);
+          libxsmm_generator_sqrt_fast_avx512( io_generated_code, cur_vreg, i_micro_kernel_config->tmp_vreg, i_micro_kernel_config->tmp_vreg2,
+                                              i_micro_kernel_config->vec_sqrt_half, i_micro_kernel_config->aux_mask, 1 - l_is_f32, i_micro_kernel_config->vector_name );
         }
       } else if (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_UNARY_EXP) {
         if (io_generated_code->arch < LIBXSMM_X86_AVX512_VL256_SKX) {
@@ -3308,6 +3297,19 @@ void libxsmm_configure_unary_kernel_vregs_masks( libxsmm_generated_code*        
     i_micro_kernel_config->vec_y = i_micro_kernel_config->reserved_zmms;
     i_micro_kernel_config->vec_z = i_micro_kernel_config->reserved_zmms + 1;
     i_micro_kernel_config->reserved_zmms = i_micro_kernel_config->reserved_zmms + 2;
+  }
+
+  if ((op == LIBXSMM_MELTW_TYPE_UNARY_SQRT) && (libxsmm_generator_fast_math() != 0) && (io_generated_code->arch >= LIBXSMM_X86_AVX512_VL256_SKX)) {
+    float f_half_array[16] = { 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f };
+    double d_half_array[8] = { 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5 };
+    i_micro_kernel_config->vec_sqrt_half = i_micro_kernel_config->reserved_zmms;
+    i_micro_kernel_config->tmp_vreg = i_micro_kernel_config->reserved_zmms + 1;
+    i_micro_kernel_config->tmp_vreg2 = i_micro_kernel_config->reserved_zmms + 2;
+    i_micro_kernel_config->reserved_zmms = i_micro_kernel_config->reserved_zmms + 3;
+    i_micro_kernel_config->aux_mask = i_micro_kernel_config->reserved_mask_regs;
+    i_micro_kernel_config->reserved_mask_regs = i_micro_kernel_config->reserved_mask_regs + 1;
+    libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code, (use_fp64_compute > 0) ? (const unsigned char *) d_half_array : (const unsigned char *) f_half_array,
+                                                         "sqrt_half_array", vname, i_micro_kernel_config->vec_sqrt_half );
   }
 
   if (op == LIBXSMM_MELTW_TYPE_UNARY_GELU || op == LIBXSMM_MELTW_TYPE_UNARY_GELU_INV) {

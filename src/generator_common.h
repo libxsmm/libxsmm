@@ -1910,6 +1910,7 @@ LIBXSMM_EXTERN_C typedef struct libxsmm_mateltwise_kernel_config_struct {
   unsigned int vec_ones;
   unsigned int vec_neg_ones;
   unsigned int vec_halves;
+  unsigned int vec_sqrt_half;
   unsigned int mask_hi;
   unsigned int mask_lo;
   unsigned int blend_tmp_mask;
