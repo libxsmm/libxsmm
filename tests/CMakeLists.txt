@@ -117,6 +117,7 @@ function(libxsmm_add_fsspmdm_sample target rel_dir output_name source)
 endfunction()
 
 set(LIBXSMM_HEADER_ONLY_TESTS
+    aluimm
     atomics
     gemmbig
     gemmflags
@@ -127,6 +128,7 @@ set(LIBXSMM_HEADER_ONLY_TESTS
     spgemmbig)
 
 set(LIBXSMM_TEST_ENTRIES
+    aluimm.c
     atomics.c
     gemmbig.c
     gemmflags.c
@@ -149,7 +151,8 @@ list(APPEND LIBXSMM_TEST_ENTRIES fsspmdm.sh memcmp.sh packed.sh smm.sh)
 
 foreach(
   test_src IN
-  ITEMS atomics
+  ITEMS aluimm
+        atomics
         gemmbig
         gemmflags
         hash
