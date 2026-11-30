@@ -985,11 +985,11 @@ libxsmm_ref_transform_function libxsmm_elementwise_transform_ref_function(const 
     case LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_NORM_TO_VNNI8_PAD:
       result = (2 == tsize) ? libxsmm_ref_norm_to_vnni8_16bit : ((1 == tsize) ? libxsmm_ref_norm_to_vnni8_08bit : NULL); break;
     case LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_VNNI4_TO_VNNI2:
-      result = (1 == tsize) ? libxsmm_ref_vnni4_to_vnni2_08bit : NULL; break;
+      result = ((1 == tsize) && (0 == i_mateltwise_desc->n % 4)) ? libxsmm_ref_vnni4_to_vnni2_08bit : NULL; break;
     case LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_VNNI4_TO_NORM:
-      result = (1 == tsize) ? libxsmm_ref_vnni4_to_norm_08bit : NULL; break;
+      result = ((1 == tsize) && (0 == i_mateltwise_desc->n % 4)) ? libxsmm_ref_vnni4_to_norm_08bit : NULL; break;
     case LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_VNNI8_TO_NORM:
-      result = (1 == tsize) ? libxsmm_ref_vnni8_to_norm_08bit : NULL; break;
+      result = ((1 == tsize) && (0 == i_mateltwise_desc->n % 8)) ? libxsmm_ref_vnni8_to_norm_08bit : NULL; break;
     case LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_PADN_MOD2:
       result = (2 == tsize) ? libxsmm_ref_norm_padn_mod2_16bit : NULL; break;
     case LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_PADM_MOD2:
@@ -2649,7 +2649,16 @@ unsigned int libxsmm_elementwise_is_reference_float_type(libxsmm_datatype dtype)
 LIBXSMM_API_INTERN
 unsigned int libxsmm_reference_elementwise_supported(const libxsmm_meltw_descriptor *i_mateltwise_desc) {
   unsigned int result = 1;
-  if (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_UNARY) {
+  if ( (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_BINARY) &&
+       (libxsmm_generator_mateltwise_all_inp_comp_out_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) ) {
+    /* the all-F64 path covers arithmetic only (no bitmask output for comparisons) */
+    const unsigned int op = libxsmm_meltw_descriptor_get_param(i_mateltwise_desc);
+    result = ( (LIBXSMM_MELTW_TYPE_BINARY_ADD == op) || (LIBXSMM_MELTW_TYPE_BINARY_SUB == op) ||
+               (LIBXSMM_MELTW_TYPE_BINARY_MUL == op) || (LIBXSMM_MELTW_TYPE_BINARY_DIV == op) ||
+               (LIBXSMM_MELTW_TYPE_BINARY_MULADD == op) || (LIBXSMM_MELTW_TYPE_BINARY_MAX == op) ||
+               (LIBXSMM_MELTW_TYPE_BINARY_MIN == op) ||
+               (LIBXSMM_MELTW_TYPE_BINARY_MUL_AND_REDUCE_TO_SCALAR_OP_ADD == op) ) ? 1 : 0;
+  } else if (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_UNARY) {
     const unsigned int op = libxsmm_meltw_descriptor_get_param(i_mateltwise_desc);
     const libxsmm_datatype dtype_in = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0);
     const libxsmm_datatype dtype_out = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT);
@@ -2657,8 +2666,10 @@ unsigned int libxsmm_reference_elementwise_supported(const libxsmm_meltw_descrip
     if (libxsmm_is_transform_op(i_mateltwise_desc) > 0) {
       result = (NULL != libxsmm_elementwise_transform_ref_function(i_mateltwise_desc)) ? 1 : 0;
     } else if ( (LIBXSMM_MELTW_TYPE_UNARY_GATHER == op) || (LIBXSMM_MELTW_TYPE_UNARY_SCATTER == op) ) {
+      /* the reference loads and stores with the input width */
       const unsigned int tsize = libxsmm_elementwise_bitmove_typesize(dtype_in);
-      result = ( (1 == tsize) || (2 == tsize) || (4 == tsize) ) ? 1 : 0;
+      result = ( ((1 == tsize) || (2 == tsize) || (4 == tsize)) &&
+                 (tsize == libxsmm_elementwise_bitmove_typesize(dtype_out)) ) ? 1 : 0;
     } else if ( (LIBXSMM_MELTW_TYPE_UNARY_IDENTITY == op) || (LIBXSMM_MELTW_TYPE_UNARY_REPLICATE_COL_VAR == op) || (LIBXSMM_MELTW_TYPE_UNARY_DUMP == op) ||
                 (LIBXSMM_MELTW_TYPE_UNARY_NEGATE == op) || (LIBXSMM_MELTW_TYPE_UNARY_X2 == op) || (LIBXSMM_MELTW_TYPE_UNARY_XOR == op) ||
                 (LIBXSMM_MELTW_TYPE_UNARY_SQRT == op) || (LIBXSMM_MELTW_TYPE_UNARY_INC == op) || (LIBXSMM_MELTW_TYPE_UNARY_RECIPROCAL == op) ||
