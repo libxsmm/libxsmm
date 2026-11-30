@@ -29,6 +29,7 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
   HERE=$(cd "$(dirname "$0")" && pwd -P)
   NAME=$(echo "$0" | ${SED} 's/.*\///;s/\(.*\)\..*/\1/')
   INFO=${HERE}/tool_cpuinfo.sh
+  DIGEST=${HERE}/tool_pexec_digest.sh
   PYTHON=$(command -v python3 || true)
   FLOCK=${HERE}/../.flock.sh
   #LG_DEFAULT=${NAME}.log
@@ -75,6 +76,8 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       echo "       -u|--build  F* [PEXEC_UP]: collect failures (filename); default: ${PEXEC_UP:-${FNAME:--}}"
       echo "       -q|--quiet  -  [PEXEC_QT]: no progress output (valid cases); default: ${QT_YESNO}"
       echo "       -o|--log    F  [PEXEC_LG]: combined stdout/stderr; default: ${PEXEC_LG:-${LOG:-${LG_DEFAULT}}}"
+      echo "       -l|--logdir D  [PEXEC_LD]: keep logs of failed tasks (failed.txt lists them); default: ${PEXEC_LD:-${LOGDIR:--}}"
+      echo "       -a|--keepall   [PEXEC_KA]: with --logdir, also keep logs of passed tasks"
       echo "       -c|--cut    S  [PEXEC_CT]: cut name of case (-f argument of \"cut\")"
       echo "       -m|--min    N  [PEXEC_MT]: minimum number of tasks; see --nth argument"
       echo "       -n|--nth    N  [PEXEC_NT]: only every Nth task; randomized selection"
@@ -119,6 +122,12 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
     -o|--log)
       LOG=$2
       shift 2;;
+    -l|--logdir)
+      LOGDIR=$2
+      shift 2;;
+    -a|--keepall)
+      KEEPALL=1
+      shift 1;;
     -c|--cut)
       CT=$2
       shift 2;;
@@ -168,6 +177,17 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
   if [ ! "${MIN}" ]; then MIN=${MT_DEFAULT}; else MIN=$((1<MIN?MIN:1)); MT_DEFAULT=0; fi
   BUILD=${PEXEC_UP:-${BUILD}}; if [ "-" = "${BUILD:0:1}" ]; then BUILD=${FNAME}; fi
   ALLOW=${PEXEC_WL:-${ALLOW}}; if [ "${BUILD}" ]; then unset ALLOW; fi
+  LOGDIR=${PEXEC_LD:-${LOGDIR}}; KEEPALL=${PEXEC_KA:-${KEEPALL:-0}}
+  if [ "${LOGDIR}" ]; then
+    if mkdir -p "${LOGDIR}" 2>/dev/null; then
+      LOGDIR=$(cd "${LOGDIR}" && pwd -P)
+      rm -f "${LOGDIR}/failed.txt"
+    else
+      1>&2 echo "WARNING: cannot create \"${LOGDIR}\", logs of failed tasks are not kept!"
+      LOGDIR=""
+    fi
+  fi
+  if [ ! -e "${DIGEST}" ]; then DIGEST=""; fi
   MAKE_PRETTY_FUNCTION="_PEXEC_MAKE_PRETTY() { \
     local HERE PRE CMD ARGS WORDS INPUT=\$*; \
     HERE=\$(pwd -P | ${SED} 's/\//\\\\\//g'); \
@@ -304,6 +324,23 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
   PEXEC_INLINE="set -eo pipefail; ${UMASK_CMD} \
     ${MAKE_PRETTY_FUNCTION}; \
     _PEXEC_PRETTY=\$(_PEXEC_MAKE_PRETTY \"${PEXEC_SCRARG}\"); \
+    _PEXEC_KEEPLOG() { \
+      if [ \"\${_PEXEC_TMP}\" ]; then \
+        if [ \"${DIGEST}\" ]; then 1>&2 ${DIGEST} \"\${_PEXEC_LOG}\" || true; fi; \
+        if [ \"${LOGDIR}\" ]; then \
+          1>&2 echo \"    log: \${_PEXEC_LOG}\"; \
+          ${FLOCK} ${LOGDIR}/failed.txt \"echo \${_PEXEC_PRETTY} >>${LOGDIR}/failed.txt\"; \
+        else \
+          rm -f \"\${_PEXEC_LOG}\"; \
+        fi; \
+        _PEXEC_TMP=\"\"; \
+      fi; \
+    }; \
+    _PEXEC_DROPLOG() { \
+      if [ \"\${_PEXEC_TMP}\" ] && { [ ! \"${LOGDIR}\" ] || [ \"0\" = \"${KEEPALL}\" ]; }; then \
+        rm -f \"\${_PEXEC_LOG}\"; \
+      fi; \
+    }; \
     _PEXEC_TRAP_EXIT() { \
       local RESULT=\$?; \
       if [ \"254\" = \"\${RESULT}\" ]; then \
@@ -319,6 +356,7 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
             if [ \"132\" = \"\${RESULT}\" ]; then ERROR=\"ILLEG\"; \
           elif [ \"139\" = \"\${RESULT}\" ]; then ERROR=\"CRASH\"; fi; \
           1>&2 printf \" -> \033[91m\${ERROR}\033[0m[%03d]: \${_PEXEC_PRETTY}\n\" \${RESULT}; \
+          _PEXEC_KEEPLOG; \
           if [ \"${BUILD}\" ] && [ \"0\" != \"\${PERMIT}\" ] && [ \"0\" != \"${XFAIL}\" ]; then \
             ${FLOCK} ${BUILD} \"echo \${_PEXEC_PRETTY} >>${BUILD}\"; \
           else \
@@ -330,12 +368,17 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       then \
         if [ \"0\" = \"${QUIET}\" ]; then 1>&2 echo -e \" -> \033[92mVALID\033[0m[000]: \${_PEXEC_PRETTY}\"; fi; \
       else \
-        1>&2 printf \" -> \033[33mSHAKY\033[0m[%03d]: \${_PEXEC_PRETTY}\n\" \${RESULT}; exit 1; \
+        1>&2 printf \" -> \033[33mSHAKY\033[0m[%03d]: \${_PEXEC_PRETTY}\n\" \${RESULT}; _PEXEC_DROPLOG; exit 1; \
       fi; \
+      _PEXEC_DROPLOG; \
       exit 0; \
     }; \
     if [[ ${LOG} != /dev/* ]]; then \
       _PEXEC_LOG=\$(echo \"${LOG}\" | ${SED} -n \"s/\(.*[^.]\)\(\..*\)/\1-\${_PEXEC_PRETTY}\2/p\"); \
+    elif [ \"/dev/null\" = \"${LOG}\" ]; then \
+      _PEXEC_TMP=1; \
+      if [ \"${LOGDIR}\" ]; then _PEXEC_LOG=\"${LOGDIR}/\${_PEXEC_PRETTY}.log\"; \
+      else _PEXEC_LOG=\$(${MKTEMP}); fi; \
     else \
       _PEXEC_LOG=/dev/stdout; \
     fi; \
@@ -400,6 +443,10 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
     fi
     if [ "${BUILD}" ] && [ -f "${BUILD}" ] && [ "$(command -v sort)" ]; then
       sort -u "${BUILD}" -o "${BUILD}"
+    fi
+    if [ "${LOGDIR}" ] && [ -s "${LOGDIR}/failed.txt" ]; then
+      echo "Failed tasks (logs in ${LOGDIR}):"
+      sort -u "${LOGDIR}/failed.txt" | sed 's/^/  /'
     fi
     exit ${RESULT}
   fi
