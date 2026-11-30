@@ -14,6 +14,9 @@
 
 #include "generator_common.h"
 
+/* 1 if the GEMM uses BFMMLA/xMMLA (A in VNNI4/VNNI8), 0 for BFDOT/xDOT (VNNI2/VNNI4) or non-VNNI kernels */
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_aarch64_use_mmla( const libxsmm_gemm_descriptor* i_xgemm_desc );
+
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_apply_ops_input_tensor_and_store_to_stack_aarch64( libxsmm_generated_code*    io_generated_code,
                                                                                       libxsmm_loop_label_tracker*    io_loop_label_tracker,
                                                                                       libxsmm_micro_kernel_config*   i_micro_kernel_config,
