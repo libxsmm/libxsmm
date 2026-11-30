@@ -100,6 +100,8 @@ LIBXSMM_API int libxsmm_cpuid_x86_amx_gemm_enforce_mx1_tile_blocking(void);
 LIBXSMM_API int libxsmm_cpuid_x86_amx_gemm_panel_sw_pipeline_granularity(void);
 LIBXSMM_API unsigned int libxsmm_cpuid_x86_srf_gemm_set_n_max_blocking(void);
 LIBXSMM_API int libxsmm_cpuid_arm_use_i8dot(void);
+/** Non-zero if the host CPU implements SDOT/UDOT (FEAT_DotProd); always non-zero on non-ARM hosts. */
+LIBXSMM_API int libxsmm_cpuid_arm_has_dotprod(void);
 
 /**
  * return the VNNI/Dot-product/Matmul blocking for a specific

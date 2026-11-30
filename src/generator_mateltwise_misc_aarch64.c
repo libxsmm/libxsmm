@@ -67,7 +67,8 @@ void libxsmm_generator_mn_code_block_replicate_col_var_aarch64( libxsmm_generate
       libxsmm_generator_vcvt_bf16f32_aarch64( io_generated_code, im, im, 0);
     }
     if (downconvert_input_f32bf16 > 0) {
-      libxsmm_generator_vcvt_f32bf16_aarch64( io_generated_code, im, im, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 0);
+      /* v30/v31 are kept free by the caller (ASIMD scratch, unused by SVE) */
+      libxsmm_generator_vcvt_f32bf16_aarch64( io_generated_code, im, im, 30, 31, 0);
     }
   }
 
@@ -144,7 +145,8 @@ void libxsmm_generator_replicate_col_var_aarch64_microkernel( libxsmm_generated_
   libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF, i_gp_reg_mapping->gp_reg_param_struct, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_a, i_gp_reg_mapping->gp_reg_in );
   libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF, i_gp_reg_mapping->gp_reg_param_struct, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_b, i_gp_reg_mapping->gp_reg_out );
 
-  max_m_unrolling = 32;
+  /* ASIMD F32->BF16 needs two scratch vregs (v30/v31) */
+  max_m_unrolling = ((is_sve == 0) && (l_is_out_bf16 > 0) && (l_is_inp_bf16 == 0)) ? 30 : 32;
 
   m                 = i_mateltwise_desc->m;
   use_m_masking     = (m % vlen == 0) ? 0 : 1;

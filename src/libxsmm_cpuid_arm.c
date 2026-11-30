@@ -122,6 +122,36 @@ LIBXSMM_API int libxsmm_cpuid_arm_use_i8dot(void)
 #endif
 }
 
+LIBXSMM_API int libxsmm_cpuid_arm_has_dotprod(void)
+{
+#if defined(LIBXSMM_PLATFORM_AARCH64)
+  static int result = -1;
+  if (0 > result) {
+    int has_dotprod = 0;
+# if defined(__APPLE__) && defined(__arm64__)
+    int value = 0;
+    size_t size = sizeof(value);
+    if (0 == sysctlbyname("hw.optional.arm.FEAT_DotProd", &value, &size, NULL, 0)) has_dotprod = (0 != value) ? 1 : 0;
+# else
+    void (*const handler)(int) = signal(SIGILL, internal_cpuid_arm_sigill);
+    if (SIG_ERR != handler) {
+      volatile uint64_t id_aa64isar0_el1 = 0;
+      if (0 == setjmp(internal_cpuid_arm_jmp_buf)) {
+        LIBXSMM_ARM_MRS(id_aa64isar0_el1, ID_AA64ISAR0_EL1);
+      }
+      /* DP field: SDOT/UDOT (optional before Armv8.4) */
+      has_dotprod = (0 != (0xF & (id_aa64isar0_el1 >> 44))) ? 1 : 0;
+      signal(SIGILL, handler);
+    }
+# endif
+    result = has_dotprod;
+  }
+  return result;
+#else
+  return 1; /* generating for another platform: the target is trusted */
+#endif
+}
+
 LIBXSMM_API int libxsmm_cpuid_arm_m4_use_neon_non_gemm(void){
 #if defined(LIBXSMM_PLATFORM_X86)
   return 0;

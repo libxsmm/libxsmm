@@ -1000,9 +1000,11 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     }
     /* ASIMD + BFDOT */
     if ( io_generated_code->arch < LIBXSMM_AARCH64_SVE128 || io_generated_code->arch == LIBXSMM_AARCH64_APPL_M4 ) {
-      /* ASIMD int8 dot kernel: needs DotProd (not in the V81 baseline) and VNNI4 A */
+      /* ASIMD int8 dot kernel: needs DotProd (optional for Armv8.2, implied by Apple targets) and VNNI4 A */
       if ( (LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) &&
-           (io_generated_code->arch != LIBXSMM_AARCH64_V81) && ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) > 0) ) {
+           ( (io_generated_code->arch == LIBXSMM_AARCH64_APPL_M1) || (io_generated_code->arch == LIBXSMM_AARCH64_APPL_M4) ||
+             ((io_generated_code->arch == LIBXSMM_AARCH64_V82) && (0 != libxsmm_cpuid_arm_has_dotprod())) ) &&
+           ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) > 0) ) {
         l_vector_length = 4;
       } else {
         LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
