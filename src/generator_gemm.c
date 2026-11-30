@@ -29,13 +29,12 @@ LIBXSMM_API_INLINE int libxsmm_generator_gemm_shape_fits_int32( const libxsmm_ge
   const long long l_lda = (libxsmm_is_runtime_set_lda_gemm( i_xgemm_desc ) != 0) ? 0 : (long long)i_xgemm_desc->lda;
   const long long l_ldb = (libxsmm_is_runtime_set_ldb_gemm( i_xgemm_desc ) != 0) ? 0 : (long long)i_xgemm_desc->ldb;
   const long long l_ldc = (libxsmm_is_runtime_set_ldc_gemm( i_xgemm_desc ) != 0) ? 0 : (long long)i_xgemm_desc->ldc;
-  const long long l_size_a = l_lda * (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) ? l_m : l_k)
-    * LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ) );
-  const long long l_size_b = l_ldb * (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) ? l_k : l_n)
-    * LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype ) );
-  const long long l_size_c = l_ldc * l_n * LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) );
-  const long long l_max = 0x7FFFFFFF;
-  return ((l_size_a <= l_max) && (l_size_b <= l_max) && (l_size_c <= l_max)) ? 1 : 0;
+  const long long l_size_a = LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ) );
+  const long long l_size_b = LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype ) );
+  const long long l_size_c = LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) );
+  return ( libxsmm_operand_fits_int32( l_lda, (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A)) ? l_m : l_k, l_size_a ) &&
+           libxsmm_operand_fits_int32( l_ldb, (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B)) ? l_k : l_n, l_size_b ) &&
+           libxsmm_operand_fits_int32( l_ldc, l_n, l_size_c ) ) ? 1 : 0;
 }
 
 LIBXSMM_API
