@@ -1615,19 +1615,13 @@ void libxsmm_generator_gemm_aarch64_kloop( libxsmm_generated_code*            io
   unsigned int l_k_stride = 1;
   void (*l_generator_microkernel)( libxsmm_generated_code*, const libxsmm_gp_reg_mapping*, const libxsmm_micro_kernel_config*, const libxsmm_gemm_descriptor*,
                                    const unsigned int, const unsigned int, const unsigned int );
-  /* TODO (MMLA) */
-  /* enable MMLA settings for supported datatypes */
-  char l_use_bfdot = (char)libxsmm_cpuid_arm_use_bfdot();
-  char l_use_i8dot = (char)libxsmm_cpuid_arm_use_i8dot();
-  char l_use_mmla = 0;
-
-  if (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) || ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) > 0 && i_xgemm_desc->k % 4 != 0)) {
-    l_use_bfdot = 1;
-  }
+  /* flat BF16 A is only left here for BFDOT (the MMLA path converted A to VNNI4 on the stack) */
+  const unsigned int l_use_mmla = ( (libxsmm_generator_gemm_aarch64_use_mmla( i_xgemm_desc ) != 0) &&
+                                    ( (LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
+                                      ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) > 0) ) ) ? 1 : 0;
 
   if ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) ) {
-    if ( l_use_bfdot == 0 ) {
-      l_use_mmla = 1;
+    if ( l_use_mmla != 0 ) {
       if ( io_generated_code->arch == LIBXSMM_AARCH64_SVE256 || io_generated_code->arch == LIBXSMM_AARCH64_NEOV1 ) {
         if (i_xgemm_desc->k % 8 == 0) {
           l_k_blocking = 8;
@@ -1646,8 +1640,7 @@ void libxsmm_generator_gemm_aarch64_kloop( libxsmm_generated_code*            io
     }
   }
   if ( LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) ) {
-    if ( l_use_i8dot == 0 ) {
-      l_use_mmla = 1;
+    if ( l_use_mmla != 0 ) {
       if ( io_generated_code->arch == LIBXSMM_AARCH64_SVE256 || io_generated_code->arch == LIBXSMM_AARCH64_NEOV1 ) {
         if (i_xgemm_desc->k % 16 == 0) {
           l_k_blocking = 16;
@@ -1789,10 +1782,7 @@ void libxsmm_generator_gemm_aarch64_kernel( libxsmm_generated_code*        io_ge
   libxsmm_gemm_descriptor           l_new_xgemm_desc_opa;
   unsigned int                      lda_transpose;
 
-  /* TODO (MMLA): clean up integration */
-  int l_use_bfdot = libxsmm_cpuid_arm_use_bfdot();
-  int l_use_i8dot = libxsmm_cpuid_arm_use_i8dot();
-  char l_use_mmla = 0;
+  const unsigned int l_use_mmla = libxsmm_generator_gemm_aarch64_use_mmla( i_xgemm_desc );
   char l_mmla_zip_row_major = 0;
 
   if( ( (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
@@ -1803,25 +1793,12 @@ void libxsmm_generator_gemm_aarch64_kernel( libxsmm_generated_code*        io_ge
 
   /* enable MMLA settings for supported datatypes */
   if ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) ) {
-    if (i_xgemm_desc->k % 4 != 0) {
-      l_use_bfdot = 1;
-    }
-    if ( l_use_bfdot == 0 ) {
-      l_use_mmla = 1;
-    } else {
-      l_use_mmla = 0;
-    }
     a_vnni_factor = ( l_use_mmla == 0 ) ? 2 : 4;
-    if ((l_use_bfdot) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0)  && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_B) == 0) ) {
+    if ((l_use_mmla == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0)  && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_B) == 0) ) {
       a_vnni_factor = 1;
     }
   }
   if ( LIBXSMM_DATATYPE_I8   == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) ) {
-    if ( l_use_i8dot == 0 ) {
-      l_use_mmla = 1;
-    } else {
-      l_use_mmla = 0;
-    }
     a_vnni_factor = ( l_use_mmla == 0 ) ? 4 : 8;
   }
   l_avnni_gemm_stack_alloc_tensors = (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) == 0) &&
@@ -1829,7 +1806,7 @@ void libxsmm_generator_gemm_aarch64_kernel( libxsmm_generated_code*        io_ge
                                                   ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) == 0) &&
                                                   ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_B) == 0)  &&
                                                   (i_xgemm_desc->k % a_vnni_factor == 0) &&
-                                                  (l_use_bfdot == 0) &&
+                                                  (l_use_mmla != 0) &&
                                                   ( (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ) );
   l_atvnni_gemm_stack_alloc_tensors = (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) != 0) &&
                                                    ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0)  &&

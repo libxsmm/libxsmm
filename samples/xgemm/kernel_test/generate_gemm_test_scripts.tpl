@@ -727,6 +727,9 @@ for BINARY_POSTOP in 0 1; do
                     sed 's/LIBXSMM_AARCH64_USE_I8DOT=1/LIBXSMM_AARCH64_USE_I8DOT=0/g' ${HERE}/mmla_${OUTNAME} >${TMPFILE}
                     cp ${TMPFILE} ${HERE}/mmla_${OUTNAME}
                     chmod 755 ${HERE}/mmla_${OUTNAME}
+                    # int8 MMLA must not depend on BFDOT (packing and kernel selection)
+                    sed 's/^export LIBXSMM_AARCH64_USE_I8DOT=0$/export LIBXSMM_AARCH64_USE_I8DOT=0\nexport LIBXSMM_AARCH64_USE_BFDOT=1/' ${HERE}/mmla_${OUTNAME} >${HERE}/mixdot_${OUTNAME}
+                    chmod 755 ${HERE}/mixdot_${OUTNAME}
                   fi
 
                   # BFDOT for BF16 wth B in VNNIT
