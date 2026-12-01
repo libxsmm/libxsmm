@@ -195,6 +195,8 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       LOGDIR=""
     fi
   fi
+  # workers expand it at runtime (not interpolated into their source)
+  export _PEXEC_LOGDIR=${LOGDIR}
   if [ ! -e "${DIGEST}" ]; then DIGEST=""; fi
   # serializes a failure report (error line, digest, log path) among parallel tasks
   LOCKER=$(command -v flock)
@@ -339,13 +341,13 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       printf \" -> \033[91m\${1}\033[0m[%03d]: \${_PEXEC_PRETTY}\n\" \${2}; \
       if [ \"\${_PEXEC_TMP}\" ]; then \
         if [ \"${DIGEST}\" ]; then \"${DIGEST}\" \"\${_PEXEC_LOG}\" || true; fi; \
-        if [ \"${LOGDIR}\" ]; then echo \"    log: \${_PEXEC_LOG}\"; fi; \
+        if [ \"\${_PEXEC_LOGDIR}\" ]; then echo \"    log: \${_PEXEC_LOG}\"; fi; \
       fi; \
     }; \
     _PEXEC_KEEPLOG() { \
       if [ \"\${_PEXEC_TMP}\" ]; then \
-        if [ \"${LOGDIR}\" ]; then \
-          \"${FLOCK}\" \"${LOGDIR}/failed.txt\" \"echo \${_PEXEC_PRETTY} >>'${LOGDIR}/failed.txt'\"; \
+        if [ \"\${_PEXEC_LOGDIR}\" ]; then \
+          \"${FLOCK}\" \"\${_PEXEC_LOGDIR}\" \"echo \${_PEXEC_PRETTY} >>\\\"\\\${_PEXEC_LOGDIR}/failed.txt\\\"\"; \
         else \
           rm -f \"\${_PEXEC_LOG}\"; \
         fi; \
@@ -353,7 +355,7 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       fi; \
     }; \
     _PEXEC_DROPLOG() { \
-      if [ \"\${_PEXEC_TMP}\" ] && { [ ! \"${LOGDIR}\" ] || [ \"0\" = \"${KEEPALL}\" ]; }; then \
+      if [ \"\${_PEXEC_TMP}\" ] && { [ ! \"\${_PEXEC_LOGDIR}\" ] || [ \"0\" = \"${KEEPALL}\" ]; }; then \
         rm -f \"\${_PEXEC_LOG}\"; \
       fi; \
     }; \
@@ -397,10 +399,10 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       _PEXEC_LOG=\$(echo \"${LOG}\" | ${SED} -n \"s/\(.*[^.]\)\(\..*\)/\1-\${_PEXEC_PRETTY}\2/p\"); \
     elif [ \"/dev/null\" = \"${LOG}\" ]; then \
       _PEXEC_TMP=1; _PEXEC_LOG=\"\"; \
-      if [ \"${LOGDIR}\" ]; then \
-        _PEXEC_LOG=\"${LOGDIR}/\${_PEXEC_PRETTY}.log\"; \
+      if [ \"\${_PEXEC_LOGDIR}\" ]; then \
+        _PEXEC_LOG=\"\${_PEXEC_LOGDIR}/\${_PEXEC_PRETTY}.log\"; \
         if ! (set -C; : >\"\${_PEXEC_LOG}\") 2>/dev/null; then \
-          _PEXEC_LOG=\$(${MKTEMP} \"${LOGDIR}/\${_PEXEC_PRETTY}.XXXXXX\" 2>/dev/null || true); \
+          _PEXEC_LOG=\$(${MKTEMP} \"\${_PEXEC_LOGDIR}/\${_PEXEC_PRETTY}.XXXXXX\" 2>/dev/null || true); \
         fi; \
       fi; \
       if [ ! \"\${_PEXEC_LOG}\" ]; then _PEXEC_LOG=\$(${MKTEMP} 2>/dev/null || true); fi; \
