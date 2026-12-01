@@ -14,7 +14,6 @@
 #include "generator_gemm_amx.h"
 #include "generator_gemm_aarch64.h"
 #include "generator_gemm_sme.h"
-#include "generator_gemm_sme_bg.h"
 #include "generator_gemm_rv64.h"
 #include "generator_gemm_noarch.h"
 #include "generator_gemm_ppc64le.h"
@@ -1331,28 +1330,13 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
   } else if ( (io_generated_code->arch == LIBXSMM_AARCH64_SVE512) || (io_generated_code->arch == LIBXSMM_AARCH64_A64FX) ) {
     libxsmm_generator_gemm_aarch64_kernel( io_generated_code, &l_xgemm_desc_mod );
   } else if ( io_generated_code->arch == LIBXSMM_AARCH64_APPL_M4 ) {
-    const unsigned int l_sme_flags = l_xgemm_desc_mod.flags & ~(unsigned int)LIBXSMM_GEMM_FLAG_BETA_0;
-    if( LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(l_xgemm_desc_mod.datatype) &&
-        ((l_sme_flags == LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI ) ||
-         (l_sme_flags == LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI + LIBXSMM_GEMM_FLAG_BATCH_REDUCE_STRIDE ) ||
-         (l_sme_flags == LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI + LIBXSMM_GEMM_FLAG_TRANS_B ) ||
-         (l_sme_flags == LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI + LIBXSMM_GEMM_FLAG_TRANS_B + LIBXSMM_GEMM_FLAG_BATCH_REDUCE_STRIDE ) ||
-         (l_sme_flags == LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI + LIBXSMM_GEMM_FLAG_TRANS_A ) ||
-         (l_sme_flags == LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI + LIBXSMM_GEMM_FLAG_TRANS_A + LIBXSMM_GEMM_FLAG_BATCH_REDUCE_STRIDE ) ||
-         (l_sme_flags == LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI + LIBXSMM_GEMM_FLAG_TRANS_A + LIBXSMM_GEMM_FLAG_TRANS_B ) ||
-         (l_sme_flags == LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI + LIBXSMM_GEMM_FLAG_TRANS_A + LIBXSMM_GEMM_FLAG_TRANS_B + LIBXSMM_GEMM_FLAG_BATCH_REDUCE_STRIDE )
-         ) ){
-      /* C traffic and transposition of op(B) hidden in the FMOPA stream, else heterogeneous blocking */
-      if ( 0 == libxsmm_generator_gemm_aarch64_kernel_sme_bg( io_generated_code, &l_xgemm_desc_mod ) ) {
-        libxsmm_generator_gemm_aarch64_kernel_sme_het_blocking( io_generated_code, &l_xgemm_desc_mod );
-      }
-    } else if ( LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(l_xgemm_desc_mod.datatype) ) {
-      if ( 0 == libxsmm_generator_gemm_aarch64_kernel_sme_bg( io_generated_code, &l_xgemm_desc_mod ) ) {
+    /* SME (generator_gemm_sme.c): fp32, fp64, int8 -> int32 with op(A), op(B), stride batch-reduce; what SME does not
+     * cover: ASIMD (there is no ASIMD kernel for int8) */
+    if ( 0 == libxsmm_generator_gemm_aarch64_kernel_sme( io_generated_code, &l_xgemm_desc_mod ) ) {
+      if ( LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(l_xgemm_desc_mod.datatype) ) {
         LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
         return;
       }
-    } else if ( LIBXSMM_DATATYPE_F64 != LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(l_xgemm_desc_mod.datatype) ||
-                0 == libxsmm_generator_gemm_aarch64_kernel_sme_bg( io_generated_code, &l_xgemm_desc_mod ) ) {
       io_generated_code->arch = LIBXSMM_AARCH64_V81;
       libxsmm_generator_gemm_aarch64_kernel( io_generated_code, &l_xgemm_desc_mod );
     }
