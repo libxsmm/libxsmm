@@ -10,7 +10,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PPC10_RUNID: ${{ github.run_id }}
+  # run_id is reused by re-runs: a delayed cleanup must not hit a newer attempt
+  PPC10_RUNID: ${{ github.run_id }}-${{ github.run_attempt }}
   PPC10_SHA: ${{ github.sha }}
 
 jobs:
