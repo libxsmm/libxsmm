@@ -25,60 +25,54 @@ if [ ! "${PPC10_RUNID}" ] || [ ! "${PPC10_SHA}" ] || [ ! "$1" ]; then
   exit 1
 fi
 ACTION=$1; shift
-MARK="@@PPC10-REMOTE-STARTED@@"
+# shared by the automatic retries of this invocation, new for every job (re-)run
+INVID=$(date +%s%N)-$$-${RANDOM}
 
-# executed remotely (bash -s); positional args: mark action repo root runid sha cmd...
+# executed remotely (bash -s); positional args: invid action repo root runid sha cmd...
 read -r -d '' REMOTE <<'EOF'
 set -eo pipefail
-MARK=$1; ACTION=$2; REPO=$3; ROOT=$4; RUNID=$5; SHA=$6; shift 6
+INVID=$1; ACTION=$2; REPO=$3; ROOT=$4; RUNID=$5; SHA=$6; shift 6
 cd "${HOME}"; mkdir -p "${ROOT}"
-ROOT=$(cd "${ROOT}" && pwd -P); WT=${ROOT}/${RUNID}
+ROOT=$(cd "${ROOT}" && pwd -P); WT=${ROOT}/${RUNID}; STATE=${WT}.state
 # serializes all runs (small host); also guards the shared clone and worktrees,
 # incl. against a test surviving its cancelled job (no tty, hence no SIGHUP)
 exec 9>"${ROOT}/.run.lock"
 if ! flock -n 9; then echo "Waiting for other CI runs on $(hostname)..."; flock 9; fi
 if [ "cleanup" = "${ACTION}" ]; then
   git -C "${REPO}" worktree remove --force "${WT}" 2>/dev/null || rm -rf "${WT}"
-  rm -f "${WT}.ok"
+  rm -rf "${STATE}"
   # drop worktrees of runs that were cancelled before their cleanup job
   find "${ROOT}" -mindepth 1 -maxdepth 1 ! -name .run.lock -mtime +2 -exec rm -rf {} +
   git -C "${REPO}" worktree prune
   exit 0
 fi
+# an earlier attempt of this invocation started the command: never run it twice
+if [ -e "${STATE}/${INVID}" ]; then
+  1>&2 echo "ERROR: command already started by an earlier attempt (connection lost, killed, or exit 255); not rerun!"
+  exit 1
+fi
+mkdir -p "${STATE}"
 # setup may be cut short by a dropped connection: redo unless it completed
-if [ ! -e "${WT}.ok" ] || [ ! -d "${WT}" ]; then
-  rm -rf "${WT}" "${WT}.ok"
+if [ ! -e "${STATE}/ok" ] || [ ! -d "${WT}" ]; then
+  rm -rf "${WT}" "${STATE}/ok"
   git -C "${REPO}" worktree prune
   git -C "${REPO}" fetch --all --tags --force -q
   git -C "${REPO}" worktree add --detach --force "${WT}" "${SHA}"
-  touch "${WT}.ok"
+  touch "${STATE}/ok"
 fi
 cd "${WT}"
-# from here on the caller does not retry (no rerun of tests)
-1>&2 echo "${MARK}"
+touch "${STATE}/${INVID}"
 eval "$*"
 EOF
 
-ARGS=$(printf '%q ' "${MARK}" "${ACTION}" "${REPO}" "${ROOT}" "${PPC10_RUNID}" "${PPC10_SHA}" "$@")
-STARTED=$(mktemp); trap 'rm -f "${STARTED}"' EXIT
+ARGS=$(printf '%q ' "${INVID}" "${ACTION}" "${REPO}" "${ROOT}" "${PPC10_RUNID}" "${PPC10_SHA}" "$@")
 DELAY=15
 for ATTEMPT in $(seq 1 "${RETRY}"); do
-  : >"${STARTED}"
-  # stdout passes through (fd 3); stderr is scanned for the marker
-  { ssh -o ConnectTimeout=30 -o ServerAliveInterval=60 -o ServerAliveCountMax=10 \
-      "${HOST}" "bash -s -- ${ARGS}" <<<"${REMOTE}" 2>&1 1>&3 3>&- \
-    | while IFS= read -r LINE || [ "${LINE}" ]; do
-        if [ "${MARK}" = "${LINE}" ]; then echo 1 >"${STARTED}"; else printf '%s\n' "${LINE}"; fi
-      done 1>&2
-    RESULT=${PIPESTATUS[0]}
-  } 3>&1
-  # once the remote side started, its result is final (no rerun of tests)
-  if [ -s "${STARTED}" ] || [ "255" != "${RESULT}" ]; then
-    if [ -s "${STARTED}" ] && [ "255" = "${RESULT}" ]; then
-      1>&2 echo "ERROR: remote command returned 255, was killed, or the connection to ${HOST} was lost (not retried)!"
-    fi
-    exit ${RESULT}
-  fi
+  ssh -o ConnectTimeout=30 -o ServerAliveInterval=60 -o ServerAliveCountMax=10 \
+    "${HOST}" "bash -s -- ${ARGS}" <<<"${REMOTE}"
+  RESULT=$?
+  # 255: ssh failed or remote 255; a retry is safe as the host refuses to rerun a started command
+  if [ "255" != "${RESULT}" ]; then exit ${RESULT}; fi
   if [ "${ATTEMPT}" -lt "${RETRY}" ]; then
     1>&2 echo "WARNING: ssh ${HOST} failed (attempt ${ATTEMPT}/${RETRY}), retrying in ${DELAY}s..."
     sleep ${DELAY}; DELAY=$((DELAY<240?2*DELAY:240))
