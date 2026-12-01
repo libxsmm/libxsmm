@@ -5030,7 +5030,7 @@ void libxsmm_generator_reduce_cols_index_avx512_microkernel( libxsmm_generated_c
       i_micro_kernel_config->alu_mov_instruction,
       i_gp_reg_mapping->gp_reg_param_struct,
       LIBXSMM_X86_GP_REG_UNDEF, 0,
-      l_offset_ptr_a + 16,
+      l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(tertiary),
       i_gp_reg_mapping->gp_reg_n,
       0 );
 
@@ -5049,7 +5049,7 @@ void libxsmm_generator_reduce_cols_index_avx512_microkernel( libxsmm_generated_c
       i_micro_kernel_config->alu_mov_instruction,
       i_gp_reg_mapping->gp_reg_param_struct,
       LIBXSMM_X86_GP_REG_UNDEF, 0,
-      l_offset_ptr_a + 8,
+      l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
       i_gp_reg_mapping->gp_reg_ind_base,
       0 );
 
@@ -5074,7 +5074,7 @@ void libxsmm_generator_reduce_cols_index_avx512_microkernel( libxsmm_generated_c
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_b + 8,
+        l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         gp_reg_argop,
         0 );
   }
