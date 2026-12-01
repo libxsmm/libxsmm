@@ -11,11 +11,13 @@
 #   ppc10.sh run <command...>  : run command (worktree created on demand)
 #   ppc10.sh cleanup           : remove this run's worktree
 # Environment: PPC10_RUNID, PPC10_SHA (required); PPC10_HOST, PPC10_RETRY,
+#              PPC10_PROXY (SOCKS5 host:port, empty for direct connection),
 #              PPC10_REPO (remote clone used as object store), PPC10_ROOT.
 ###############################################################################
 set -o pipefail
 
-HOST=${PPC10_HOST:-ppc10}
+HOST=${PPC10_HOST:-140.211.11.137}
+PROXY=${PPC10_PROXY-proxy-us.intel.com:1080}
 RETRY=${PPC10_RETRY:-10}
 REPO=${PPC10_REPO:-libxsmm}
 ROOT=${PPC10_ROOT:-libxsmm-ci}
@@ -66,16 +68,18 @@ eval "$*"
 EOF
 
 ARGS=$(printf '%q ' "${INVID}" "${ACTION}" "${REPO}" "${ROOT}" "${PPC10_RUNID}" "${PPC10_SHA}" "$@")
-DELAY=15
+SSHOPTS=(-o ConnectTimeout=30 -o ServerAliveInterval=60 -o ServerAliveCountMax=10)
+if [ "${PROXY}" ]; then
+  SSHOPTS+=(-o "ProxyCommand=nc --proxy ${PROXY} --proxy-type socks5 %h %p")
+fi
 for ATTEMPT in $(seq 1 "${RETRY}"); do
-  ssh -o ConnectTimeout=30 -o ServerAliveInterval=60 -o ServerAliveCountMax=10 \
-    "${HOST}" "bash -s -- ${ARGS}" <<<"${REMOTE}"
+  ssh "${SSHOPTS[@]}" "${HOST}" "bash -s -- ${ARGS}" <<<"${REMOTE}"
   RESULT=$?
   # 255: ssh failed or remote 255; a retry is safe as the host refuses to rerun a started command
   if [ "255" != "${RESULT}" ]; then exit ${RESULT}; fi
   if [ "${ATTEMPT}" -lt "${RETRY}" ]; then
-    1>&2 echo "WARNING: ssh ${HOST} failed (attempt ${ATTEMPT}/${RETRY}), retrying in ${DELAY}s..."
-    sleep ${DELAY}; DELAY=$((DELAY<240?2*DELAY:240))
+    1>&2 echo "WARNING: ssh ${HOST} failed (attempt ${ATTEMPT}/${RETRY}), retrying in 15s..."
+    sleep 15
   fi
 done
 1>&2 echo "ERROR: ssh ${HOST} failed after ${RETRY} attempts!"
