@@ -892,6 +892,9 @@ LIBXSMM_API int libxsmm_cpuid_dot_pack_factor(libxsmm_datatype datatype)
       result = 1;
     }
   }
+  if ( (LIBXSMM_DATATYPE_I8 == type) && (LIBXSMM_AARCH64_APPL_M4 == libxsmm_target_archid) ) {
+    result = 4;
+  }
 #endif
   return result;
 }

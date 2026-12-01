@@ -494,26 +494,51 @@
 #define LIBXSMM_AARCH64_INSTR_SVE2_WHILELT       0x25204410
 
 /* define SME instructions */
-#define LIBXSMM_AARCH64_INSTR_SME_FMOPA_SP                    0x80800000 /* compute outer product */
+#define LIBXSMM_AARCH64_INSTR_SME_FMOPA_SP                    0x80800000 /* compute outer product, 32 bit elements (tiles 0-3) */
+#define LIBXSMM_AARCH64_INSTR_SME_FMOPA_DP                    0x80c00000 /* compute outer product, 64 bit elements (tiles 0-7) */
+#define LIBXSMM_AARCH64_INSTR_SME_SMOPA_S                     0xa0800000 /* sum of outer products of 8 bit quadruples into 32 bit tiles: signed x signed */
+#define LIBXSMM_AARCH64_INSTR_SME_SUMOPA_S                    0xa0a00000 /* signed (first source) x unsigned (second source) */
+#define LIBXSMM_AARCH64_INSTR_SME_USMOPA_S                    0xa1800000 /* unsigned (first source) x signed (second source) */
+#define LIBXSMM_AARCH64_INSTR_SME_UMOPA_S                     0xa1a00000 /* unsigned x unsigned */
 #define LIBXSMM_AARCH64_INSTR_SME_SMSTART                     0xd503477f /* start SVE streaming mode and za regsiter*/
 #define LIBXSMM_AARCH64_INSTR_SME_SMSTOP                      0xd503467f /* stop  SVE streaming mode and za regsiter*/
 #define LIBXSMM_AARCH64_INSTR_SME_MOVA_H_TILE_TO_VECTOR       0xc0860400 /* move tile to 4 vectors */
 #define LIBXSMM_AARCH64_INSTR_SME_MOVA_H_VECTOR_TO_TILE       0xc0840400 /* move 4 vectors to tile */
 #define LIBXSMM_AARCH64_INSTR_SME_MOVA_V_TILE_TO_VECTOR       0xc0868400 /* mova vertical */
+#define LIBXSMM_AARCH64_INSTR_SME_MOVA_H_TILE_TO_VECTOR_D     0xc0c60400 /* move tile to 4 vectors, 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SME_MOVA_H_VECTOR_TO_TILE_D     0xc0c40400 /* move 4 vectors to tile, 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SME_MOVA_V_TILE_TO_VECTOR_D     0xc0c68400 /* mova vertical, 64 bit elements */
 #define LIBXSMM_AARCH64_INSTR_SME_LD1W_2                      0xa1404000 /* 0b10100001010000000100000000000000 */
 #define LIBXSMM_AARCH64_INSTR_SME_LD1W_4                      0xa140c000
 #define LIBXSMM_AARCH64_INSTR_SME_ST1W_2                      0xa1604000 /* 0b10100001011000000100000000000000 */
 #define LIBXSMM_AARCH64_INSTR_SME_ST1W_4                      0xa160c000
+#define LIBXSMM_AARCH64_INSTR_SME_LD1D_2                      0xa1406000 /* load 2 strided vectors (z, z+8), 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SME_LD1D_4                      0xa140e000 /* load 4 strided vectors (z, z+4, z+8, z+12), 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SME_ST1D_2                      0xa1606000 /* store 2 strided vectors, 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SME_ST1D_4                      0xa160e000 /* store 4 strided vectors, 64 bit elements */
 #define LIBXSMM_AARCH64_INSTR_SVE2_LD1W_2                     0xa0404000 /* 0b10100000010000000100000000000000 */
 #define LIBXSMM_AARCH64_INSTR_SVE2_LD1W_4                     0xa040c000 /* 0b10100000010000001100000000000000 */
 #define LIBXSMM_AARCH64_INSTR_SVE2_ST1W_2                     0xa0604000 /* store 2 consecutive vectors */
 #define LIBXSMM_AARCH64_INSTR_SVE2_ST1W_4                     0xa060c000 /* store 4 consecutive vectors */
+#define LIBXSMM_AARCH64_INSTR_SVE2_LD1D_2                     0xa0406000 /* load 2 consecutive vectors, 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SVE2_LD1D_4                     0xa040e000 /* load 4 consecutive vectors, 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SVE2_ST1D_2                     0xa0606000 /* store 2 consecutive vectors, 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SVE2_ST1D_4                     0xa060e000 /* store 4 consecutive vectors, 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SME2_ZIP_4_B                    0xc136e000 /* zip four consecutive vectors, 8 bit elements */
 #define LIBXSMM_AARCH64_INSTR_SME2_ZIP_4_S                    0xc1b6e000 /* zip four consecutive vectors, 32 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SME2_ZIP_4_D                    0xc1f6e000 /* zip four consecutive vectors, 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SME2_ZIP_2_S                    0xc1a0d000 /* zip two consecutive vectors, 32 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SME2_ZIP_2_D                    0xc1e0d000 /* zip two consecutive vectors, 64 bit elements */
 #define LIBXSMM_AARCH64_INSTR_SME2_FADD_ZA_VGX4_S             0xc1a11c00 /* add four consecutive vectors to a vgx4 group of ZA array vectors */
+#define LIBXSMM_AARCH64_INSTR_SME2_FADD_ZA_VGX4_D             0xc1e11c00 /* same for 64 bit elements */
+#define LIBXSMM_AARCH64_INSTR_SME2_ADD_ZA_VGX4_S              0xc1a11c10 /* integer add of four consecutive vectors to a vgx4 group of ZA array vectors */
+#define LIBXSMM_AARCH64_INSTR_SME2_ADD_ZA_VGX4_D              0xc1e11c10 /* same for 64 bit elements */
 #define LIBXSMM_AARCH64_INSTR_SME_MOVA_H_SLICE_TO_VECTOR      0xc0820000 /* move one horizontal 32 bit tile slice to a vector */
+#define LIBXSMM_AARCH64_INSTR_SME_MOVA_H_SLICE_TO_VECTOR_D    0xc0c20000 /* move one horizontal 64 bit tile slice to a vector */
 #define LIBXSMM_AARCH64_INSTR_SVE_EXT_V                       0x05200000 /* extract vector from pair (zdn, zm), destructive */
 #define LIBXSMM_AARCH64_INSTR_SVE2_EXT_V                      0x05600000 /* extract vector from pair (zn, zn+1), constructive */
 #define LIBXSMM_AARCH64_INSTR_SVE_SPLICE_S                    0x05ac8000 /* splice two vectors under predicate control, 32 bit, destructive */
+#define LIBXSMM_AARCH64_INSTR_SVE_SPLICE_D                    0x05ec8000 /* splice two vectors under predicate control, 64 bit, destructive */
 #define LIBXSMM_AARCH64_INSTR_SVE2_PTRUE_AS_COUNTER           0x25207810
 #define LIBXSMM_AARCH64_INSTR_SME_FMAX_2                      0xc1a0a100
 #define LIBXSMM_AARCH64_INSTR_SME_FMAX_4                      0xc1a0a900
@@ -1027,8 +1052,8 @@ void libxsmm_aarch64_instruction_cond_jump_to_label( libxsmm_generated_code*    
   * Execute sme outer-product operation
   *
   * @param io_generated_code pointer to the pointer of the generated code structure
-  * @param i_matrix_instr actual matrix instruction
-  * @param i_tile the tile number 0-3
+  * @param i_matrix_instr instruction 
+  * @param i_tile the tile number 0-3 (0-7 for 64 bit elements)
   * @param i_vec_reg_src_0 first source register
   * @param i_vec_reg_src_1 second source register
   * @param i_pred_reg_0 first predicate register
@@ -1053,6 +1078,15 @@ void libxsmm_aarch64_instruction_sme_mov( libxsmm_generated_code* io_generated_c
                                           unsigned int            i_imm4,
                                           unsigned int            i_pred_reg );
 
+/**
+ * Generates mova between four consecutive vectors and the tile slices [<Ws>, 0:3]
+ *
+ * @param io_generated_code pointer to the pointer of the generated code structure
+ * @param i_instr instruction
+ * @param i_tile tile 0-3 (0-7 for 64 bit elements)
+ * @param i_index_reg slice select register (w12-w15)
+ * @param i_vec_reg group of the first vector register (register number / 4)
+ */
 LIBXSMM_API_INTERN
 void libxsmm_aarch64_instruction_sme_mova( libxsmm_generated_code* io_generated_code,
                                            unsigned int            i_instr,
@@ -1080,12 +1114,12 @@ void libxsmm_aarch64_instruction_sme_fmax( libxsmm_generated_code* io_generated_
                                            unsigned int             i_vec_src_dst_reg );
 
 /**
- * Generates a SME2 multi-vector zip (four consecutive registers) instruction
+ * SME2 multi-vector zip instruction
  *
  * @param io_generated_code pointer to the pointer of the generated code structure
- * @param i_instr actual instruction (LIBXSMM_AARCH64_INSTR_SME2_ZIP_4_S)
- * @param i_vec_reg_src first source register (multiple of 4)
- * @param i_vec_reg_dst first destination register (multiple of 4)
+ * @param i_instr instruction
+ * @param i_vec_reg_src first source register (four vectors: multiple of 4, two vectors: at most 30)
+ * @param i_vec_reg_dst first destination register (four vectors: multiple of 4, two vectors: multiple of 2)
  */
 LIBXSMM_API_INTERN
 void libxsmm_aarch64_instruction_sme2_zip( libxsmm_generated_code* io_generated_code,
@@ -1094,11 +1128,10 @@ void libxsmm_aarch64_instruction_sme2_zip( libxsmm_generated_code* io_generated_
                                            unsigned int            i_vec_reg_dst );
 
 /**
- * Generates a SME2 multi-vector instruction on a vgx4 group of ZA array vectors, e.g.
- * fadd za.s[<Wv>, <offs>, vgx4], { <Zm>.s-<Zm+3>.s }
+ * SME2 multi-vector instruction on a vgx4 group of ZA array vectors
  *
  * @param io_generated_code pointer to the pointer of the generated code structure
- * @param i_instr actual instruction (LIBXSMM_AARCH64_INSTR_SME2_FADD_ZA_VGX4_S)
+ * @param i_instr instruction
  * @param i_index_reg vector select register (w8-w11)
  * @param i_offset vector select offset (0-7)
  * @param i_vec_reg first source register (multiple of 4)
@@ -1111,13 +1144,13 @@ void libxsmm_aarch64_instruction_sme2_za_vgx4( libxsmm_generated_code* io_genera
                                                unsigned int            i_vec_reg );
 
 /**
- * Generates mova of one 32 bit horizontal tile slice to a vector: mova <Zd>.s, <Pg>/m, za<n>h.s[<Ws>, <offs>]
+ * Generates mova of one horizontal tile slice to a vector
  *
  * @param io_generated_code pointer to the pointer of the generated code structure
- * @param i_instr actual instruction (LIBXSMM_AARCH64_INSTR_SME_MOVA_H_SLICE_TO_VECTOR)
- * @param i_tile tile 0-3
+ * @param i_instr instruction
+ * @param i_tile tile 0-3 (0-7 for 64 bit elements)
  * @param i_index_reg slice select register (w12-w15)
- * @param i_offset slice offset (0-3)
+ * @param i_offset slice offset (0-3, 0-1 for 64 bit elements)
  * @param i_pred_reg governing predicate (p0-p7)
  * @param i_vec_reg destination register
  */
@@ -1130,16 +1163,6 @@ void libxsmm_aarch64_instruction_sme_mova_slice( libxsmm_generated_code* io_gene
                                                  unsigned int            i_pred_reg,
                                                  unsigned int            i_vec_reg );
 
-/**
- * Generates SVE ext (destructive: zd = zd:zm, constructive: zd = zn:zn+1, shifted down by i_imm bytes)
- * and splice (zd = active segment of zd under i_pred_reg, then the low elements of zm)
- *
- * @param io_generated_code pointer to the pointer of the generated code structure
- * @param i_instr LIBXSMM_AARCH64_INSTR_SVE_EXT_V, LIBXSMM_AARCH64_INSTR_SVE2_EXT_V or LIBXSMM_AARCH64_INSTR_SVE_SPLICE_S
- * @param i_vec_reg_src second source (ext destructive, splice) or first source register (ext constructive)
- * @param i_imm byte offset (ext, 0-255) or governing predicate (splice, p0-p7)
- * @param i_vec_reg_dst destination register (first source for the destructive forms)
- */
 LIBXSMM_API_INTERN
 void libxsmm_aarch64_instruction_sve_ext_splice( libxsmm_generated_code* io_generated_code,
                                                  unsigned int            i_instr,
