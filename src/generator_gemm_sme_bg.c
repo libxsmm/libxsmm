@@ -22,8 +22,7 @@
  *
  * Element types (libxsmm_sme_bg_type):
  *  - fp32: FMOPA into ZA.S, VL = 16
- *  - fp64: FMOPA into ZA.D, VL = 8; only 4 of the 8 ZA.D tiles are used, i.e., the same patterns as for fp32;
- *    tiny GEMMs (LIBXSMM_SME_BG_F64_MIN_MNK*) are not generated here but left to the ASIMD kernel
+ *  - fp64: FMOPA into ZA.D, VL = 8; only 4 of the 8 ZA.D tiles are used, i.e., the same patterns as for fp32
  *  - int8 -> int32: SMOPA/UMOPA/SUMOPA/USMOPA into ZA.S, VL = 16. A k-step consumes a 32-bit element with
  *    4 consecutive k of a row of A (VNNI4-packed A) and of a column of B (plain B, 4 k are contiguous in
  *    a column; or the VNNI4-packed B^T), i.e., the kernel sees k/4 k-steps of 32-bit elements. A plain
@@ -36,18 +35,18 @@
 #include "generator_common.h"
 
 /* ------------------------------------------------------------------------------------ machine */
+/* Counts fixed by the instruction forms are written as literals: the multi-vector ld1/st1, mova, zip and the
+ * vgx4 ZA operand take 4 (or 2) vectors, the slice index registers are w12-w15, the vector group offset of a
+ * ZA array operand is 0..7, the immediate of add/sub has 12 bits (optionally shifted by 12 bits). */
 #define LIBXSMM_SME_BG_VBYTES      64   /* bytes per vector (streaming vector length of the M4: 512 bit) */
 #define LIBXSMM_SME_BG_EB_S         4   /* bytes per element of ZA.S: fp32, int32 */
 #define LIBXSMM_SME_BG_EB_D         8   /* bytes per element of ZA.D: fp64 */
 #define LIBXSMM_SME_BG_VLMAX       (LIBXSMM_SME_BG_VBYTES / LIBXSMM_SME_BG_EB_S)   /* elements per vector at most */
 #define LIBXSMM_SME_BG_VLMIN       (LIBXSMM_SME_BG_VBYTES / LIBXSMM_SME_BG_EB_D)   /* elements per vector at least */
-#define LIBXSMM_SME_BG_NQ           4   /* vectors of a multi-vector group: 4-vector ld1/st1/mova/zip, vgx4 */
-#define LIBXSMM_SME_BG_NPAIR        2   /* vectors of a 2-vector ld1/st1 */
-#define LIBXSMM_SME_BG_RMAX        (LIBXSMM_SME_BG_VLMAX / LIBXSMM_SME_BG_NQ)      /* 4-slice groups per tile at most */
+#define LIBXSMM_SME_BG_RMAX        (LIBXSMM_SME_BG_VLMAX / 4)      /* 4-slice groups per tile at most */
 #define LIBXSMM_SME_BG_ZSTRIDE2     8   /* register distance of a strided 2-vector group: z, z+8 */
 #define LIBXSMM_SME_BG_ZSTRIDE4     4   /* register distance of a strided 4-vector group: z, z+4, z+8, z+12 */
 #define LIBXSMM_SME_BG_OFFW         8   /* immediate vector offsets of ld1/st1: 0..7 (x number of vectors) */
-#define LIBXSMM_SME_BG_VGW          8   /* vector group offsets of a ZA array operand: 0..7 */
 #define LIBXSMM_SME_BG_ZA_ALL    0xff   /* zero mask of the entire ZA array */
 #define LIBXSMM_SME_BG_TMAX         4   /* tiles per block at most */
 #define LIBXSMM_SME_BG_TDUMP        2   /* tiles per dimension of a dump-mode block */
@@ -55,8 +54,6 @@
                                          * = of a row of a panel of op(B) = of a column of the dump buffer */
 #define LIBXSMM_SME_BG_IW           4   /* bytes per instruction word */
 #define LIBXSMM_SME_BG_NPART        2   /* parts of a dimension: the full blocks (looped), the edge block */
-#define LIBXSMM_SME_BG_NALT         2   /* register banks in use alternately */
-#define LIBXSMM_SME_BG_IMM12_BITS  12   /* bits of the immediate of add/sub (optionally shifted by 12 bits) */
 #define LIBXSMM_SME_BG_NONE  0xffffffffU   /* no index / no cost yet */
 
 /* ------------------------------------------------------------------------------------ tuning */
@@ -73,22 +70,12 @@
 #define LIBXSMM_SME_BG_D_ADD        2
 #define LIBXSMM_SME_BG_MAX_G        8   /* k-groups (VL k) transposed per block at most */
 #define LIBXSMM_SME_BG_MAX_WS  393216   /* stack workspace limit in bytes */
-#define LIBXSMM_SME_BG_WS_GAP    4096   /* distance of the workspace from the register save area: SME loads of
-                                         * lines near the ones the core writes every call (register saves) are
-                                         * slow, e.g. 32^3 NN: 86 ns with 256 bytes, 75 ns from 4 KB on */
+#define LIBXSMM_SME_BG_WS_GAP    4096   /* distance of the workspace from the register save area: SME loads of lines near the ones the core writes every call (register saves) are slow */
 #define LIBXSMM_SME_BG_WS_ALIGN   128   /* alignment of the workspace in bytes (power of two) */
 #define LIBXSMM_SME_BG_MAX_CODE 122880  /* estimated code size limit in bytes (JIT buffer: 128 KB) */
 #define LIBXSMM_SME_BG_CODE_MARGIN 32768 /* code besides the blocks of the row groups (packing, ...) in bytes */
 #define LIBXSMM_SME_BG_SAVE    0xfef    /* callee-saved registers: d8-d15, x19-x30 */
 #define LIBXSMM_SME_BG_MIN_RBLK     2   /* row blocks of a row group at least (packing of a transposed A in row groups) */
-/* fp64: GEMMs with m*n*k below these values are left to the ASIMD kernel. A call of an SME kernel costs
- * 20..40 ns whatever its size, ASIMD is faster below (M4, C += A*B: 10^3 35 ns against 41 ns, 12^3 59 ns
- * against 43 ns). The break-even size halves for a transposed A (ASIMD transposes it on the stack up front)
- * and for beta = 0 (C is not loaded into ZA) */
-#define LIBXSMM_SME_BG_F64_MIN_MNK       1024   /* C += A   * op(B) */
-#define LIBXSMM_SME_BG_F64_MIN_MNK_AT     512   /* C += A^T * op(B) */
-#define LIBXSMM_SME_BG_F64_MIN_MNK_B0     512   /* C  = A   * op(B) */
-#define LIBXSMM_SME_BG_F64_MIN_MNK_AT_B0  256   /* C  = A^T * op(B) */
 
 /* background C update in the rolled k-loop of dump mode: what an iteration does */
 #define LIBXSMM_SME_BG_IT_NONE      0   /* nothing */
@@ -187,7 +174,6 @@
 #define LIBXSMM_SME_BG_W_VG1    LIBXSMM_AARCH64_GP_REG_W9   /* ZA mode: vector groups 8-15 of the ZA array (w9 = 8) */
 #define LIBXSMM_SME_BG_W_SLICE  LIBXSMM_AARCH64_GP_REG_W12  /* w12-w15: slice indices 0, R, 2R, 3R (shared with the
                                                              * pointers of the background C update) */
-#define LIBXSMM_SME_BG_NW_SLICE     4   /* slice index registers */
 
 #define LIBXSMM_SME_BG_P_ALL    LIBXSMM_AARCH64_SVE_REG_P0  /* all lanes */
 #define LIBXSMM_SME_BG_P_A      LIBXSMM_AARCH64_SVE_REG_P1  /* rows of the block: op(A), 1 vector */
@@ -220,12 +206,12 @@
 #define LIBXSMM_SME_BG_Z_FPEND     12   /* flat C store of a single tile row: pending lanes */
 /* packing of a plain int8 A before the computation (the operand registers are free) */
 #define LIBXSMM_SME_BG_Z_PV_COL  LIBXSMM_SME_BG_Z_OP                         /* z0-z3: rows of the 4 columns of A of a k-step */
-#define LIBXSMM_SME_BG_Z_PV_OUT (LIBXSMM_SME_BG_Z_OP + LIBXSMM_SME_BG_NQ)   /* z4-z7: their zip, 32-bit elements */
+#define LIBXSMM_SME_BG_Z_PV_OUT (LIBXSMM_SME_BG_Z_OP + 4)   /* z4-z7: their zip, 32-bit elements */
 
 /* background transposition: scratch pieces (stage 1 -> stage 2) and bookkeeping of the scheduler */
 #define LIBXSMM_SME_BG_NSCR         2   /* scratch pieces in use alternately */
-#define LIBXSMM_SME_BG_SCR_VEC     (LIBXSMM_SME_BG_NQ * LIBXSMM_SME_BG_RMAX)                         /* vectors of a piece at most */
-#define LIBXSMM_SME_BG_NPLAST      (LIBXSMM_SME_BG_TDUMP * LIBXSMM_SME_BG_NQ * LIBXSMM_SME_BG_RMAX)  /* loads of a k-group at most */
+#define LIBXSMM_SME_BG_SCR_VEC     (4 * LIBXSMM_SME_BG_RMAX)                         /* vectors of a piece at most */
+#define LIBXSMM_SME_BG_NPLAST      (LIBXSMM_SME_BG_TDUMP * 4 * LIBXSMM_SME_BG_RMAX)  /* loads of a k-group at most */
 
 /* kinds of predecessor pointers for the background C update */
 #define LIBXSMM_SME_BG_PREV_WITHIN 0   /* previous block of the same panel: x23 - one block, column stride ldc */
@@ -319,7 +305,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_type_init( libxsmm_sme_bg_type* t, unsign
   t->vl = LIBXSMM_SME_BG_VBYTES / t->eb;
   t->blk = LIBXSMM_SME_BG_TDUMP * t->vl;
   for ( t->blk_log2 = 0; (1U << t->blk_log2) < t->blk; ++t->blk_log2 ) {}
-  t->r = t->vl / LIBXSMM_SME_BG_NQ;
+  t->r = t->vl / 4;
   t->ntiles = LIBXSMM_SME_BG_VBYTES / t->vl;
   t->b_ld = (LIBXSMM_SME_BG_KIND_I8 == kind) ? 1 : t->eb;
   t->sve_type = (0 != l_dp) ? LIBXSMM_AARCH64_SVE_TYPE_D : LIBXSMM_AARCH64_SVE_TYPE_S;
@@ -378,10 +364,10 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_add_imm( libxsmm_generated_code* c, unsig
   const unsigned long long l_v = (unsigned long long)(imm < 0 ? -imm : imm);
   if ( 0 == imm ) {
     libxsmm_sme_bg_mov( c, dst, src );
-  } else if ( l_v < (1ULL << (2 * LIBXSMM_SME_BG_IMM12_BITS)) ) {
+  } else if ( l_v < (1ULL << 24) ) {   /* imm12 shifted by 12, then imm12 */
     const unsigned int l_instr = (imm < 0) ? LIBXSMM_AARCH64_INSTR_GP_SUB_I : LIBXSMM_AARCH64_INSTR_GP_ADD_I;
-    const unsigned int l_lo = (unsigned int)(l_v & ((1ULL << LIBXSMM_SME_BG_IMM12_BITS) - 1));
-    const unsigned int l_hi = (unsigned int)(l_v >> LIBXSMM_SME_BG_IMM12_BITS);
+    const unsigned int l_lo = (unsigned int)(l_v & 0xfff);
+    const unsigned int l_hi = (unsigned int)(l_v >> 12);
     unsigned int l_src = src;
     if ( 0 != l_hi ) {
       libxsmm_aarch64_instruction_alu_compute_imm12( c, l_instr, l_src, dst, l_hi, 1 );
@@ -411,7 +397,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_alu_reg( libxsmm_generated_code* c, unsig
  * addresses the slices [w, w+3], a vgx4 group the slices w, w+R, w+2R, w+3R of a tile */
 LIBXSMM_API_INLINE void libxsmm_sme_bg_wset( const libxsmm_sme_bg_type* t, libxsmm_generated_code* c ) {
   unsigned int l_i;
-  for ( l_i = 0; l_i < LIBXSMM_SME_BG_NW_SLICE; ++l_i ) {
+  for ( l_i = 0; l_i < 4; ++l_i ) {
     libxsmm_aarch64_instruction_alu_move_imm16( c, LIBXSMM_AARCH64_INSTR_GP_MOVZ, LIBXSMM_SME_BG_W_SLICE + l_i, 0, t->r * l_i );
   }
 }
@@ -424,9 +410,9 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_ldst( const libxsmm_sme_bg_type* t, libxs
   } else {
     unsigned int l_instr;
     if ( 0 != strided ) {
-      l_instr = (LIBXSMM_SME_BG_NPAIR == nregs) ? (store ? t->sts2 : t->lds2) : (store ? t->sts4 : t->lds4);
+      l_instr = (2 == nregs) ? (store ? t->sts2 : t->lds2) : (store ? t->sts4 : t->lds4);
     } else {
-      l_instr = (LIBXSMM_SME_BG_NPAIR == nregs) ? (store ? t->st2 : t->ld2) : (store ? t->st4 : t->ld4);
+      l_instr = (2 == nregs) ? (store ? t->st2 : t->ld2) : (store ? t->st4 : t->ld4);
     }
     libxsmm_aarch64_instruction_sme_mov( c, l_instr, z, xn, (unsigned int)(imm_vl / (int)nregs), pred );
   }
@@ -437,7 +423,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_ldst( const libxsmm_sme_bg_type* t, libxs
 LIBXSMM_API_INLINE void libxsmm_sme_bg_mova( const libxsmm_sme_bg_type* t, libxsmm_generated_code* c, unsigned int to_tile, unsigned int vertical,
                                              unsigned int tile, unsigned int grp, unsigned int z ) {
   const unsigned int l_instr = (0 != to_tile) ? t->mova_z2h : ((0 != vertical) ? t->mova_v2z : t->mova_h2z);
-  libxsmm_aarch64_instruction_sme_mova( c, l_instr, tile, LIBXSMM_SME_BG_W_SLICE + (LIBXSMM_SME_BG_NQ * grp) / t->r, z / LIBXSMM_SME_BG_NQ );
+  libxsmm_aarch64_instruction_sme_mova( c, l_instr, tile, LIBXSMM_SME_BG_W_SLICE + (4 * grp) / t->r, z / 4 );
 }
 
 /* mova of the horizontal slice of a tile -> lanes of z selected by pred */
@@ -470,7 +456,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_whilelt( const libxsmm_sme_bg_type* t, li
     libxsmm_aarch64_instruction_sve_pcompute( c, LIBXSMM_AARCH64_INSTR_SVE_WHILELT, pred, xn, LIBXSMM_AARCH64_GP_WIDTH_X, xm,
                                               LIBXSMM_AARCH64_SVE_PATTERN_ALL, (libxsmm_aarch64_sve_type)t->sve_type );
   } else {
-    libxsmm_aarch64_instruction_set_predication_as_counter( c, LIBXSMM_AARCH64_INSTR_SVE2_WHILELT, pred, xn, (LIBXSMM_SME_BG_NQ == nvec) ? 1 : 0,
+    libxsmm_aarch64_instruction_set_predication_as_counter( c, LIBXSMM_AARCH64_INSTR_SVE2_WHILELT, pred, xn, (4 == nvec) ? 1 : 0,
                                                             xm, t->sve_type );
   }
 }
@@ -598,21 +584,21 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_pack_round( libxsmm_sme_bg_ctx* x, unsign
                                                    unsigned int dst, unsigned int row_bytes ) {
   libxsmm_generated_code* c = x->code;
   const libxsmm_sme_bg_type* t = &x->t;
-  const unsigned int l_pk = libxsmm_sme_bg_pred( t, c, kr, LIBXSMM_SME_BG_NPAIR, LIBXSMM_SME_BG_PN_PK );
+  const unsigned int l_pk = libxsmm_sme_bg_pred( t, c, kr, 2, LIBXSMM_SME_BG_PN_PK );
   const unsigned int l_halves = libxsmm_sme_bg_cdiv( jr, t->vl );
   unsigned int l_c, l_q, l_i, l_cc, l_nn;
-  for ( l_c = 0; l_c < libxsmm_sme_bg_cdiv( jr, LIBXSMM_SME_BG_NQ ); ++l_c ) {   /* groups of 4 columns */
-    const unsigned int l_r = LIBXSMM_SME_BG_Z_OP + LIBXSMM_SME_BG_NQ * (l_c % LIBXSMM_SME_BG_NALT);
+  for ( l_c = 0; l_c < libxsmm_sme_bg_cdiv( jr, 4 ); ++l_c ) {   /* groups of 4 columns */
+    const unsigned int l_r = LIBXSMM_SME_BG_Z_OP + 4 * (l_c % 2);
     const unsigned int l_jh = l_c / t->r;
-    for ( l_q = 0; l_q < LIBXSMM_SME_BG_NQ; ++l_q ) {
-      const unsigned int l_j = LIBXSMM_SME_BG_NQ * l_c + l_q;
+    for ( l_q = 0; l_q < 4; ++l_q ) {
+      const unsigned int l_j = 4 * l_c + l_q;
       if ( l_j >= jr ) {
         libxsmm_sme_bg_zeroz( c, l_r + l_q );
         libxsmm_sme_bg_zeroz( c, l_r + LIBXSMM_SME_BG_ZSTRIDE2 + l_q );
         continue;
       }
       libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_T0, src, col_bytes * l_j );
-      libxsmm_sme_bg_ldst( t, c, 0, l_r + l_q, LIBXSMM_SME_BG_NPAIR, 1, LIBXSMM_SME_BG_X_T0, 0, l_pk );
+      libxsmm_sme_bg_ldst( t, c, 0, l_r + l_q, 2, 1, LIBXSMM_SME_BG_X_T0, 0, l_pk );
     }
     libxsmm_sme_bg_mova( t, c, 1, 0, l_jh, l_c % t->r, l_r );
     if ( kr > t->vl ) {
@@ -621,17 +607,17 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_pack_round( libxsmm_sme_bg_ctx* x, unsign
   }
   for ( l_i = 0; l_i < libxsmm_sme_bg_cdiv( kr, t->vl ); ++l_i ) {
     for ( l_cc = 0; l_cc < t->r; ++l_cc ) {   /* groups of 4 k */
-      const unsigned int l_rr = LIBXSMM_SME_BG_Z_C + LIBXSMM_SME_BG_NQ * (l_cc % LIBXSMM_SME_BG_NALT);
-      const unsigned int l_k0 = t->vl * l_i + LIBXSMM_SME_BG_NQ * l_cc;
+      const unsigned int l_rr = LIBXSMM_SME_BG_Z_C + 4 * (l_cc % 2);
+      const unsigned int l_k0 = t->vl * l_i + 4 * l_cc;
       if ( l_k0 >= kr ) break;
       libxsmm_sme_bg_mova( t, c, 0, 1, LIBXSMM_SME_BG_TDUMP * l_i, l_cc, l_rr );
       if ( l_halves > 1 ) {
         libxsmm_sme_bg_mova( t, c, 0, 1, LIBXSMM_SME_BG_TDUMP * l_i + 1, l_cc, l_rr + LIBXSMM_SME_BG_ZSTRIDE2 );
       }
-      for ( l_nn = 0; l_nn < LIBXSMM_SME_BG_NQ; ++l_nn ) {
+      for ( l_nn = 0; l_nn < 4; ++l_nn ) {
         libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_T0, dst, (long long)(l_k0 + l_nn) * row_bytes );
         if ( l_halves > 1 ) {
-          libxsmm_sme_bg_ldst( t, c, 1, l_rr + l_nn, LIBXSMM_SME_BG_NPAIR, 1, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_PN_ALL );
+          libxsmm_sme_bg_ldst( t, c, 1, l_rr + l_nn, 2, 1, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_PN_ALL );
         } else {
           libxsmm_sme_bg_ldst( t, c, 1, l_rr + l_nn, 1, 0, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_P_ALL );
         }
@@ -719,7 +705,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_pack_vnni( libxsmm_sme_bg_ctx* x, unsigne
     const unsigned int l_r = LIBXSMM_MIN( l_crows, rows - l_crows * l_ch );
     const unsigned int l_nv = libxsmm_sme_bg_cdiv( l_r, t->vl );   /* vectors of elements of the chunk */
     unsigned int l_o = l_ch - l_base;                              /* chunk relative to the pointers */
-    if ( l_o >= LIBXSMM_SME_BG_OFFW || (0 != l_o && l_nv < LIBXSMM_SME_BG_NQ) ) {   /* out of reach of the vector offsets */
+    if ( l_o >= LIBXSMM_SME_BG_OFFW || (0 != l_o && l_nv < 4) ) {   /* out of reach of the vector offsets */
       for ( l_q = 0; l_q < LIBXSMM_SME_BG_I8_PACK; ++l_q ) {
         libxsmm_sme_bg_add_imm( c, l_col[l_q], l_col[l_q], (long long)l_o * l_crows );
       }
@@ -733,8 +719,8 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_pack_vnni( libxsmm_sme_bg_ctx* x, unsigne
     }
     libxsmm_aarch64_instruction_sme2_zip( c, LIBXSMM_AARCH64_INSTR_SME2_ZIP_4_B, LIBXSMM_SME_BG_Z_PV_COL, LIBXSMM_SME_BG_Z_PV_OUT );
     for ( l_v = 0; l_v < l_nv; l_v += l_n ) {   /* 4, 2 + 1, 2 or 1 vectors */
-      l_n = (l_nv - l_v >= LIBXSMM_SME_BG_NQ) ? LIBXSMM_SME_BG_NQ : ((l_nv - l_v >= LIBXSMM_SME_BG_NPAIR) ? LIBXSMM_SME_BG_NPAIR : 1);
-      libxsmm_sme_bg_ldst( t, c, 1, LIBXSMM_SME_BG_Z_PV_OUT + l_v, l_n, 0, LIBXSMM_SME_BG_X_PV_DST, (int)(LIBXSMM_SME_BG_NQ * l_o + l_v),
+      l_n = (l_nv - l_v >= 4) ? 4 : ((l_nv - l_v >= 2) ? 2 : 1);
+      libxsmm_sme_bg_ldst( t, c, 1, LIBXSMM_SME_BG_Z_PV_OUT + l_v, l_n, 0, LIBXSMM_SME_BG_X_PV_DST, (int)(4 * l_o + l_v),
                            (1 == l_n) ? LIBXSMM_SME_BG_P_ALL : LIBXSMM_SME_BG_PN_ALL );
     }
   }
@@ -757,13 +743,13 @@ LIBXSMM_API_INLINE unsigned int libxsmm_sme_bg_tile( const libxsmm_sme_bg_block*
 LIBXSMM_API_INLINE void libxsmm_sme_bg_opregs( const libxsmm_sme_bg_block* b, unsigned int kk, unsigned int* za, unsigned int* nza,
                                                unsigned int* zb, unsigned int* nzb ) {
   const unsigned int l_s = kk % LIBXSMM_SME_BG_NSETS;
-  const unsigned int l_z = LIBXSMM_SME_BG_Z_OP + LIBXSMM_SME_BG_NQ * l_s;
+  const unsigned int l_z = LIBXSMM_SME_BG_Z_OP + 4 * l_s;
   if ( b->tm <= LIBXSMM_SME_BG_TDUMP && b->tn <= LIBXSMM_SME_BG_TDUMP ) {
     *za = l_z; *nza = b->tm; *zb = l_z + LIBXSMM_SME_BG_TDUMP; *nzb = b->tn;
   } else if ( 1 == b->tm ) {
-    *za = LIBXSMM_SME_BG_Z_OP1 + l_s; *nza = 1; *zb = l_z; *nzb = LIBXSMM_SME_BG_NQ;
+    *za = LIBXSMM_SME_BG_Z_OP1 + l_s; *nza = 1; *zb = l_z; *nzb = 4;
   } else {
-    *za = l_z; *nza = LIBXSMM_SME_BG_NQ; *zb = LIBXSMM_SME_BG_Z_OP1 + l_s; *nzb = 1;
+    *za = l_z; *nza = 4; *zb = LIBXSMM_SME_BG_Z_OP1 + l_s; *nzb = 1;
   }
 }
 
@@ -825,7 +811,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_bg_setup( libxsmm_sme_bg_ctx* x, const li
   libxsmm_sme_bg_mov( c, LIBXSMM_SME_BG_X_CLD, LIBXSMM_SME_BG_X_CST );
   libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_DUMP, LIBXSMM_SME_BG_X_WS, x->dump_off );
   libxsmm_aarch64_instruction_alu_set_imm64( c, LIBXSMM_SME_BG_X_T0, p->mb );
-  libxsmm_sme_bg_whilelt( &x->t, c, LIBXSMM_SME_BG_PN_CU, LIBXSMM_SME_BG_NPAIR, LIBXSMM_SME_BG_XZR, LIBXSMM_SME_BG_X_T0 );
+  libxsmm_sme_bg_whilelt( &x->t, c, LIBXSMM_SME_BG_PN_CU, 2, LIBXSMM_SME_BG_XZR, LIBXSMM_SME_BG_X_T0 );
 }
 
 /* ZA -> dump: column c (2VL rows) at ws + dump_off + LIBXSMM_SME_BG_BLKB*c; swap: ZA holds C^T, vertical slices */
@@ -839,15 +825,15 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_dump_readout( libxsmm_sme_bg_ctx* x, cons
   libxsmm_sme_bg_wset( t, c );
   libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_T0, LIBXSMM_SME_BG_X_WS, x->dump_off );
   for ( l_o = 0; l_o < l_nouter; ++l_o ) {
-    for ( l_s0 = 0; l_s0 < t->vl; l_s0 += LIBXSMM_SME_BG_NQ ) {
-      const unsigned int l_sh = LIBXSMM_SME_BG_NQ * (l_nbk % LIBXSMM_SME_BG_NALT);   /* alternate register banks */
+    for ( l_s0 = 0; l_s0 < t->vl; l_s0 += 4 ) {
+      const unsigned int l_sh = 4 * (l_nbk % 2);   /* alternate register banks */
       if ( t->vl * l_o + l_s0 >= l_ncols ) continue;
       ++l_nbk;
       for ( l_i = 0; l_i < l_ninner; ++l_i ) {
         const unsigned int l_tile = (0 != x->swap) ? libxsmm_sme_bg_tile( b, l_o, l_i ) : libxsmm_sme_bg_tile( b, l_i, l_o );
-        libxsmm_sme_bg_mova( t, c, 0, x->swap, l_tile, l_s0 / LIBXSMM_SME_BG_NQ, LIBXSMM_SME_BG_Z_C + LIBXSMM_SME_BG_ZSTRIDE2 * l_i + l_sh );
+        libxsmm_sme_bg_mova( t, c, 0, x->swap, l_tile, l_s0 / 4, LIBXSMM_SME_BG_Z_C + LIBXSMM_SME_BG_ZSTRIDE2 * l_i + l_sh );
       }
-      for ( l_q = 0; l_q < LIBXSMM_SME_BG_NQ; ++l_q ) {
+      for ( l_q = 0; l_q < 4; ++l_q ) {
         const unsigned int l_col = t->vl * l_o + l_s0 + l_q;
         if ( l_col >= l_ncols ) continue;
         if ( 0 == l_col % LIBXSMM_SME_BG_OFFW && 0 != l_col ) {
@@ -857,8 +843,8 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_dump_readout( libxsmm_sme_bg_ctx* x, cons
           libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_T1, LIBXSMM_SME_BG_X_T0, (l_col % LIBXSMM_SME_BG_OFFW) * LIBXSMM_SME_BG_BLKB );
           libxsmm_sme_bg_ldst( t, c, 1, LIBXSMM_SME_BG_Z_C + l_q + l_sh, 1, 0, LIBXSMM_SME_BG_X_T1, 0, LIBXSMM_SME_BG_P_ALL );
         } else {
-          libxsmm_sme_bg_ldst( t, c, 1, LIBXSMM_SME_BG_Z_C + l_q + l_sh, LIBXSMM_SME_BG_NPAIR, 1, LIBXSMM_SME_BG_X_T0,
-                               (int)(l_col % LIBXSMM_SME_BG_OFFW) * LIBXSMM_SME_BG_NPAIR, LIBXSMM_SME_BG_PN_ALL );
+          libxsmm_sme_bg_ldst( t, c, 1, LIBXSMM_SME_BG_Z_C + l_q + l_sh, 2, 1, LIBXSMM_SME_BG_X_T0,
+                               (int)(l_col % LIBXSMM_SME_BG_OFFW) * 2, LIBXSMM_SME_BG_PN_ALL );
         }
       }
     }
@@ -867,7 +853,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_dump_readout( libxsmm_sme_bg_ctx* x, cons
 
 /* registers of column c of the background C update: dump in z, z+1 and C in z+2, z+3 (2 vectors each) */
 LIBXSMM_API_INLINE unsigned int libxsmm_sme_bg_cureg( unsigned int c ) {
-  return LIBXSMM_SME_BG_Z_C + LIBXSMM_SME_BG_NQ * (c % (LIBXSMM_SME_BG_NZ_C / LIBXSMM_SME_BG_NQ));
+  return LIBXSMM_SME_BG_Z_C + 4 * (c % (LIBXSMM_SME_BG_NZ_C / 4));
 }
 
 /* C (x14, mb x nb, column stride x15) = dump + beta*C */
@@ -878,25 +864,25 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_sync_update( libxsmm_sme_bg_ctx* x, unsig
   libxsmm_sme_bg_mov( c, LIBXSMM_SME_BG_X_CLD, LIBXSMM_SME_BG_X_CST );
   libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_DUMP, LIBXSMM_SME_BG_X_WS, x->dump_off );
   libxsmm_aarch64_instruction_alu_set_imm64( c, LIBXSMM_SME_BG_X_T0, mb );
-  libxsmm_sme_bg_whilelt( t, c, LIBXSMM_SME_BG_PN_CU, LIBXSMM_SME_BG_NPAIR, LIBXSMM_SME_BG_XZR, LIBXSMM_SME_BG_X_T0 );
+  libxsmm_sme_bg_whilelt( t, c, LIBXSMM_SME_BG_PN_CU, 2, LIBXSMM_SME_BG_XZR, LIBXSMM_SME_BG_X_T0 );
   for ( l_c = 0; l_c < nb + LIBXSMM_SME_BG_SYNC_LAG; ++l_c ) {
     if ( l_c < nb ) {
       const unsigned int l_r = libxsmm_sme_bg_cureg( l_c );
-      libxsmm_sme_bg_ldst( t, c, 0, l_r, LIBXSMM_SME_BG_NPAIR, 0, LIBXSMM_SME_BG_X_DUMP, 0, LIBXSMM_SME_BG_PN_ALL );
+      libxsmm_sme_bg_ldst( t, c, 0, l_r, 2, 0, LIBXSMM_SME_BG_X_DUMP, 0, LIBXSMM_SME_BG_PN_ALL );
       libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_DUMP, LIBXSMM_SME_BG_X_DUMP, LIBXSMM_SME_BG_BLKB );
       if ( 0 == x->beta0 ) {
-        libxsmm_sme_bg_ldst( t, c, 0, l_r + LIBXSMM_SME_BG_NPAIR, LIBXSMM_SME_BG_NPAIR, 0, LIBXSMM_SME_BG_X_CLD, 0, LIBXSMM_SME_BG_PN_CU );
+        libxsmm_sme_bg_ldst( t, c, 0, l_r + 2, 2, 0, LIBXSMM_SME_BG_X_CLD, 0, LIBXSMM_SME_BG_PN_CU );
         libxsmm_sme_bg_alu_reg( c, LIBXSMM_AARCH64_INSTR_GP_ADD_SR, LIBXSMM_SME_BG_X_CLD, LIBXSMM_SME_BG_X_CLD, LIBXSMM_SME_BG_X_CCOL, 0 );
       }
     }
     if ( l_c >= LIBXSMM_SME_BG_SYNC_LAG ) {
       const unsigned int l_r = libxsmm_sme_bg_cureg( l_c - LIBXSMM_SME_BG_SYNC_LAG );
       if ( 0 == x->beta0 ) {
-        for ( l_h = 0; l_h < LIBXSMM_SME_BG_NPAIR; ++l_h ) {
-          libxsmm_sme_bg_add( t, c, l_r + l_h, l_r + l_h, l_r + LIBXSMM_SME_BG_NPAIR + l_h );
+        for ( l_h = 0; l_h < 2; ++l_h ) {
+          libxsmm_sme_bg_add( t, c, l_r + l_h, l_r + l_h, l_r + 2 + l_h );
         }
       }
-      libxsmm_sme_bg_ldst( t, c, 1, l_r, LIBXSMM_SME_BG_NPAIR, 0, LIBXSMM_SME_BG_X_CST, 0, LIBXSMM_SME_BG_PN_CU );
+      libxsmm_sme_bg_ldst( t, c, 1, l_r, 2, 0, LIBXSMM_SME_BG_X_CST, 0, LIBXSMM_SME_BG_PN_CU );
       libxsmm_sme_bg_alu_reg( c, LIBXSMM_AARCH64_INSTR_GP_ADD_SR, LIBXSMM_SME_BG_X_CST, LIBXSMM_SME_BG_X_CST, LIBXSMM_SME_BG_X_CCOL, 0 );
     }
   }
@@ -911,23 +897,23 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_iter_ops( libxsmm_sme_bg_ctx* x, unsigned
   unsigned int l_c, l_h;
   for ( l_c = 0; l_c < cpi; ++l_c ) {
     const unsigned int l_r = libxsmm_sme_bg_cureg( l_c );
-    const unsigned int l_k0 = LIBXSMM_SME_BG_NPAIR * l_c;   /* k-step of the first add of the column */
+    const unsigned int l_k0 = 2 * l_c;   /* k-step of the first add of the column */
     if ( LIBXSMM_SME_BG_IT_BOTH == which || LIBXSMM_SME_BG_IT_STORE == which ) {
-      for ( l_h = 0; l_h < LIBXSMM_SME_BG_NPAIR; ++l_h ) {
+      for ( l_h = 0; l_h < 2; ++l_h ) {
         if ( 0 == x->beta0 && kk == l_k0 + l_h ) {
-          libxsmm_sme_bg_add( t, c, l_r + l_h, l_r + l_h, l_r + LIBXSMM_SME_BG_NPAIR + l_h );
+          libxsmm_sme_bg_add( t, c, l_r + l_h, l_r + l_h, l_r + 2 + l_h );
         }
       }
-      if ( kk == l_k0 + LIBXSMM_SME_BG_NPAIR - 1 + LIBXSMM_SME_BG_SDIST ) {
-        libxsmm_sme_bg_ldst( t, c, 1, l_r, LIBXSMM_SME_BG_NPAIR, 0, LIBXSMM_SME_BG_X_CST, 0, LIBXSMM_SME_BG_PN_CU );
+      if ( kk == l_k0 + 1 + LIBXSMM_SME_BG_SDIST ) {   /* after the second (last) add of the column */
+        libxsmm_sme_bg_ldst( t, c, 1, l_r, 2, 0, LIBXSMM_SME_BG_X_CST, 0, LIBXSMM_SME_BG_PN_CU );
         libxsmm_sme_bg_alu_reg( c, LIBXSMM_AARCH64_INSTR_GP_ADD_SR, LIBXSMM_SME_BG_X_CST, LIBXSMM_SME_BG_X_CST, LIBXSMM_SME_BG_X_CCOL, 0 );
       }
     }
-    if ( (LIBXSMM_SME_BG_IT_LOAD == which || LIBXSMM_SME_BG_IT_BOTH == which) && kk == LIBXSMM_MIN(l_k0 + LIBXSMM_SME_BG_NPAIR + LIBXSMM_SME_BG_SDIST, LIBXSMM_SME_BG_KUNROLL - 1) ) {
-      libxsmm_sme_bg_ldst( t, c, 0, l_r, LIBXSMM_SME_BG_NPAIR, 0, LIBXSMM_SME_BG_X_DUMP, 0, LIBXSMM_SME_BG_PN_ALL );
+    if ( (LIBXSMM_SME_BG_IT_LOAD == which || LIBXSMM_SME_BG_IT_BOTH == which) && kk == LIBXSMM_MIN(l_k0 + 2 + LIBXSMM_SME_BG_SDIST, LIBXSMM_SME_BG_KUNROLL - 1) ) {
+      libxsmm_sme_bg_ldst( t, c, 0, l_r, 2, 0, LIBXSMM_SME_BG_X_DUMP, 0, LIBXSMM_SME_BG_PN_ALL );
       libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_DUMP, LIBXSMM_SME_BG_X_DUMP, LIBXSMM_SME_BG_BLKB );
       if ( 0 == x->beta0 ) {
-        libxsmm_sme_bg_ldst( t, c, 0, l_r + LIBXSMM_SME_BG_NPAIR, LIBXSMM_SME_BG_NPAIR, 0, LIBXSMM_SME_BG_X_CLD, 0, LIBXSMM_SME_BG_PN_CU );
+        libxsmm_sme_bg_ldst( t, c, 0, l_r + 2, 2, 0, LIBXSMM_SME_BG_X_CLD, 0, LIBXSMM_SME_BG_PN_CU );
         libxsmm_sme_bg_alu_reg( c, LIBXSMM_AARCH64_INSTR_GP_ADD_SR, LIBXSMM_SME_BG_X_CLD, LIBXSMM_SME_BG_X_CLD, LIBXSMM_SME_BG_X_CCOL, 0 );
       }
     }
@@ -970,7 +956,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_block_dump( libxsmm_sme_bg_ctx* x, const 
   libxsmm_sme_bg_oppreds( x, b, &l_pa, &l_pb );
   libxsmm_aarch64_instruction_sme_zero( c, LIBXSMM_SME_BG_ZA_ALL );
   if ( NULL != p ) {   /* columns per iteration: as few as fit (one register set per column at most) */
-    const unsigned int l_try[] = { 1, 2, LIBXSMM_SME_BG_NZ_C / LIBXSMM_SME_BG_NQ };
+    const unsigned int l_try[] = { 1, 2, LIBXSMM_SME_BG_NZ_C / 4 };
     for ( l_i = 0; l_i < sizeof(l_try) / sizeof(*l_try); ++l_i ) {
       if ( 0 == p->nb % l_try[l_i] && l_s0 + p->nb / l_try[l_i] + 1 <= l_niter ) {
         l_cpi = l_try[l_i];
@@ -1068,7 +1054,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_bg_all( libxsmm_sme_bg_ctx* x, unsigned i
 /* ------------------------------------------------------------------------------------ background transposition */
 /* bytes of a scratch piece: the r 4-vector groups of stage 1 */
 LIBXSMM_API_INLINE unsigned int libxsmm_sme_bg_scr_bytes( const libxsmm_sme_bg_type* t ) {
-  return LIBXSMM_SME_BG_NQ * t->r * LIBXSMM_SME_BG_VBYTES;
+  return 4 * t->r * LIBXSMM_SME_BG_VBYTES;
 }
 
 /* ops transposing G k-groups (VL k each) of the next panel: x8 = source (column 0 of the next panel,
@@ -1097,9 +1083,9 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_tr_ops( libxsmm_sme_bg_ctx* x, unsigned i
       const unsigned int l_scr = x->scr_off + libxsmm_sme_bg_scr_bytes( t ) * (l_piece % LIBXSMM_SME_BG_NSCR);
       unsigned int l_st1[LIBXSMM_SME_BG_RMAX], l_ld2[LIBXSMM_SME_BG_SCR_VEC], l_nld2 = 0;
       for ( l_gq = 0; l_gq < t->r; ++l_gq ) {
-        const unsigned int l_qi = l_gq % LIBXSMM_SME_BG_NTRB, l_qb = LIBXSMM_SME_BG_Z_TR + LIBXSMM_SME_BG_NQ * l_qi;
-        unsigned int l_lds[LIBXSMM_SME_BG_NQ], l_z, l_st;
-        for ( l_q = 0; l_q < LIBXSMM_SME_BG_NQ; ++l_q ) {
+        const unsigned int l_qi = l_gq % LIBXSMM_SME_BG_NTRB, l_qb = LIBXSMM_SME_BG_Z_TR + 4 * l_qi;
+        unsigned int l_lds[4], l_z, l_st;
+        for ( l_q = 0; l_q < 4; ++l_q ) {
           const unsigned int l_col = t->vl * l_h + t->r * l_q + l_gq;
           l_lds[l_q] = libxsmm_sme_bg_op_begin( x );
           libxsmm_sme_bg_add_imm( &x->opcode, LIBXSMM_SME_BG_X_T0, LIBXSMM_SME_BG_X_TSRC, l_bcol * l_col );
@@ -1111,11 +1097,11 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_tr_ops( libxsmm_sme_bg_ctx* x, unsigned i
         }
         l_z = libxsmm_sme_bg_op_begin( x );
         libxsmm_aarch64_instruction_sme2_zip( &x->opcode, t->zip4, l_qb, l_qb );
-        for ( l_q = 0; l_q < LIBXSMM_SME_BG_NQ; ++l_q ) libxsmm_sme_bg_op_dep( x, l_z, l_lds[l_q], x->d_load );
+        for ( l_q = 0; l_q < 4; ++l_q ) libxsmm_sme_bg_op_dep( x, l_z, l_lds[l_q], x->d_load );
         libxsmm_sme_bg_op_end( x, l_z, 1 );
         l_st = libxsmm_sme_bg_op_begin( x );
         libxsmm_sme_bg_add_imm( &x->opcode, LIBXSMM_SME_BG_X_T1, LIBXSMM_SME_BG_X_WS, l_scr );
-        libxsmm_sme_bg_ldst( t, &x->opcode, 1, l_qb, LIBXSMM_SME_BG_NQ, 0, LIBXSMM_SME_BG_X_T1, LIBXSMM_SME_BG_NQ * (int)l_gq, LIBXSMM_SME_BG_PN_ALL );
+        libxsmm_sme_bg_ldst( t, &x->opcode, 1, l_qb, 4, 0, LIBXSMM_SME_BG_X_T1, 4 * (int)l_gq, LIBXSMM_SME_BG_PN_ALL );
         libxsmm_sme_bg_op_dep( x, l_st, l_z, LIBXSMM_SME_BG_D_ZIP );
         for ( l_i = 0; l_i < x->scr_last_n[l_piece % LIBXSMM_SME_BG_NSCR]; ++l_i ) {
           libxsmm_sme_bg_op_dep( x, l_st, x->scr_last[l_piece % LIBXSMM_SME_BG_NSCR][l_i], 0 );
@@ -1125,11 +1111,11 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_tr_ops( libxsmm_sme_bg_ctx* x, unsigned i
         l_qlast_n[l_qi] = 1;
         l_st1[l_gq] = l_st;
       }
-      for ( l_mm = 0; l_mm < LIBXSMM_SME_BG_NQ; ++l_mm ) {
-        const unsigned int l_qi = l_mm % LIBXSMM_SME_BG_NTRB, l_qb = LIBXSMM_SME_BG_Z_TR + LIBXSMM_SME_BG_NQ * l_qi;
+      for ( l_mm = 0; l_mm < 4; ++l_mm ) {
+        const unsigned int l_qi = l_mm % LIBXSMM_SME_BG_NTRB, l_qb = LIBXSMM_SME_BG_Z_TR + 4 * l_qi;
         unsigned int l_lds[LIBXSMM_SME_BG_RMAX], l_z;
         for ( l_gq = 0; l_gq < t->r; ++l_gq ) {
-          const unsigned int l_idx = LIBXSMM_SME_BG_NQ * l_gq + l_mm;   /* vector of the scratch piece */
+          const unsigned int l_idx = 4 * l_gq + l_mm;   /* vector of the scratch piece */
           l_lds[l_gq] = libxsmm_sme_bg_op_begin( x );
           libxsmm_sme_bg_add_imm( &x->opcode, LIBXSMM_SME_BG_X_T1, LIBXSMM_SME_BG_X_WS,
                                   l_scr + (l_idx / LIBXSMM_SME_BG_OFFW) * LIBXSMM_SME_BG_OFFW * LIBXSMM_SME_BG_VBYTES );
@@ -1183,22 +1169,22 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_cu_ops( libxsmm_sme_bg_ctx* x, unsigned i
   unsigned int l_last[LIBXSMM_SME_BG_NCU] = { 0, 0 }, l_has_last[LIBXSMM_SME_BG_NCU] = { 0, 0 }, l_c, l_h;
   for ( l_c = 0; l_c < pnb; ++l_c ) {
     const unsigned int l_set = l_c % LIBXSMM_SME_BG_NCU;
-    const unsigned int l_s = LIBXSMM_SME_BG_Z_C + LIBXSMM_SME_BG_NQ * l_set;
-    unsigned int l_ldd, l_ldc = 0, l_f[LIBXSMM_SME_BG_NPAIR] = { 0, 0 }, l_st;
+    const unsigned int l_s = LIBXSMM_SME_BG_Z_C + 4 * l_set;
+    unsigned int l_ldd, l_ldc = 0, l_f[2] = { 0, 0 }, l_st;
     l_ldd = libxsmm_sme_bg_op_begin( x );
     libxsmm_sme_bg_add_imm( &x->opcode, LIBXSMM_SME_BG_X_T0, LIBXSMM_SME_BG_X_DUMP, LIBXSMM_SME_BG_BLKB * l_c );
-    libxsmm_sme_bg_ldst( t, &x->opcode, 0, l_s, LIBXSMM_SME_BG_NPAIR, 0, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_PN_ALL );
+    libxsmm_sme_bg_ldst( t, &x->opcode, 0, l_s, 2, 0, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_PN_ALL );
     if ( 0 != l_has_last[l_set] ) libxsmm_sme_bg_op_dep( x, l_ldd, l_last[l_set], 0 );
     libxsmm_sme_bg_op_end( x, l_ldd, 0 );
     if ( 0 == x->beta0 ) {
       l_ldc = libxsmm_sme_bg_op_begin( x );
       libxsmm_sme_bg_cu_col( x, l_c );
-      libxsmm_sme_bg_ldst( t, &x->opcode, 0, l_s + LIBXSMM_SME_BG_NPAIR, LIBXSMM_SME_BG_NPAIR, 0, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_PN_CU );
+      libxsmm_sme_bg_ldst( t, &x->opcode, 0, l_s + 2, 2, 0, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_PN_CU );
       if ( 0 != l_has_last[l_set] ) libxsmm_sme_bg_op_dep( x, l_ldc, l_last[l_set], 0 );
       libxsmm_sme_bg_op_end( x, l_ldc, 0 );
-      for ( l_h = 0; l_h < LIBXSMM_SME_BG_NPAIR; ++l_h ) {
+      for ( l_h = 0; l_h < 2; ++l_h ) {
         l_f[l_h] = libxsmm_sme_bg_op_begin( x );
-        libxsmm_sme_bg_add( t, &x->opcode, l_s + l_h, l_s + l_h, l_s + LIBXSMM_SME_BG_NPAIR + l_h );
+        libxsmm_sme_bg_add( t, &x->opcode, l_s + l_h, l_s + l_h, l_s + 2 + l_h );
         libxsmm_sme_bg_op_dep( x, l_f[l_h], l_ldd, x->d_load );
         libxsmm_sme_bg_op_dep( x, l_f[l_h], l_ldc, x->d_load );
         libxsmm_sme_bg_op_end( x, l_f[l_h], 1 );
@@ -1206,9 +1192,9 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_cu_ops( libxsmm_sme_bg_ctx* x, unsigned i
     }
     l_st = libxsmm_sme_bg_op_begin( x );
     libxsmm_sme_bg_cu_col( x, l_c );
-    libxsmm_sme_bg_ldst( t, &x->opcode, 1, l_s, LIBXSMM_SME_BG_NPAIR, 0, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_PN_CU );
+    libxsmm_sme_bg_ldst( t, &x->opcode, 1, l_s, 2, 0, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_PN_CU );
     if ( 0 == x->beta0 ) {
-      for ( l_h = 0; l_h < LIBXSMM_SME_BG_NPAIR; ++l_h ) libxsmm_sme_bg_op_dep( x, l_st, l_f[l_h], LIBXSMM_SME_BG_D_ADD );
+      for ( l_h = 0; l_h < 2; ++l_h ) libxsmm_sme_bg_op_dep( x, l_st, l_f[l_h], LIBXSMM_SME_BG_D_ADD );
     } else {
       libxsmm_sme_bg_op_dep( x, l_st, l_ldd, x->d_load );
     }
@@ -1564,16 +1550,16 @@ LIBXSMM_API_INLINE unsigned int libxsmm_sme_bg_plan_strips( const libxsmm_sme_bg
 /* C registers: column q (0..3 of a group of 4) of tile row ib; cnreg vectors per column, moved with
  * one load/store of 1, 2 or 4 registers (3 tile rows: 4) */
 LIBXSMM_API_INLINE unsigned int libxsmm_sme_bg_cnreg( const libxsmm_sme_bg_block* b ) {
-  return (b->tm > LIBXSMM_SME_BG_NPAIR) ? LIBXSMM_SME_BG_NQ : b->tm;
+  return (b->tm > 2) ? 4 : b->tm;
 }
 
 LIBXSMM_API_INLINE unsigned int libxsmm_sme_bg_creg( const libxsmm_sme_bg_block* b, unsigned int q, unsigned int ib ) {
-  return LIBXSMM_SME_BG_Z_C + q + ((1 == b->tm) ? 0 : ((LIBXSMM_SME_BG_NPAIR == b->tm) ? LIBXSMM_SME_BG_ZSTRIDE2 : LIBXSMM_SME_BG_ZSTRIDE4)) * ib;
+  return LIBXSMM_SME_BG_Z_C + q + ((1 == b->tm) ? 0 : ((2 == b->tm) ? LIBXSMM_SME_BG_ZSTRIDE2 : LIBXSMM_SME_BG_ZSTRIDE4)) * ib;
 }
 
 /* C groups per round of the C initialization (z16-z31) */
 LIBXSMM_API_INLINE unsigned int libxsmm_sme_bg_cper( const libxsmm_sme_bg_block* b ) {
-  return LIBXSMM_SME_BG_NZ_C / (LIBXSMM_SME_BG_NQ * libxsmm_sme_bg_cnreg( b ));
+  return LIBXSMM_SME_BG_NZ_C / (4 * libxsmm_sme_bg_cnreg( b ));
 }
 
 /* C group g: columns VL*jb+s+r*q (q = 0..3, s < r = VL/4), i.e. the vgx4 group of slices s, s+r, s+2r,
@@ -1600,33 +1586,33 @@ LIBXSMM_API_INLINE int libxsmm_sme_bg_cgroup( const libxsmm_sme_bg_type* t, cons
 LIBXSMM_API_INLINE void libxsmm_sme_bg_cload( libxsmm_sme_bg_ctx* x, const libxsmm_sme_bg_block* b, unsigned int pc, unsigned int r, unsigned int i ) {
   libxsmm_generated_code* c = x->code;
   const libxsmm_sme_bg_type* t = &x->t;
-  const unsigned int l_cn = libxsmm_sme_bg_cnreg( b ), l_gi = i / LIBXSMM_SME_BG_NQ, l_q = i % LIBXSMM_SME_BG_NQ;
+  const unsigned int l_cn = libxsmm_sme_bg_cnreg( b ), l_gi = i / 4, l_q = i % 4;
   unsigned int l_jb, l_s, l_col, l_ib;
   if ( 0 == libxsmm_sme_bg_cgroup( t, b, r * libxsmm_sme_bg_cper( b ) + l_gi, &l_jb, &l_s ) ) return;
   l_col = t->vl * l_jb + l_s + t->r * l_q;
   if ( l_col >= b->nb ) {
     for ( l_ib = 0; l_ib < l_cn; ++l_ib ) {
-      libxsmm_sme_bg_zeroz( c, libxsmm_sme_bg_creg( b, l_q, l_ib ) + LIBXSMM_SME_BG_NQ * l_gi );
+      libxsmm_sme_bg_zeroz( c, libxsmm_sme_bg_creg( b, l_q, l_ib ) + 4 * l_gi );
     }
     return;
   }
   libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_T0, LIBXSMM_SME_BG_X_CBLK, (long long)t->eb * l_col * x->ldc );
-  libxsmm_sme_bg_ldst( t, c, 0, libxsmm_sme_bg_creg( b, l_q, 0 ) + LIBXSMM_SME_BG_NQ * l_gi, l_cn, (l_cn > 1) ? 1 : 0, LIBXSMM_SME_BG_X_T0, 0, pc );
+  libxsmm_sme_bg_ldst( t, c, 0, libxsmm_sme_bg_creg( b, l_q, 0 ) + 4 * l_gi, l_cn, (l_cn > 1) ? 1 : 0, LIBXSMM_SME_BG_X_T0, 0, pc );
 }
 
 LIBXSMM_API_INLINE unsigned int libxsmm_sme_bg_cnloads( const libxsmm_sme_bg_type* t, const libxsmm_sme_bg_block* b, unsigned int r ) {
   const unsigned int l_per = libxsmm_sme_bg_cper( b );
   unsigned int l_gi, l_jb, l_s, l_n = 0;
   for ( l_gi = 0; l_gi < l_per; ++l_gi ) {
-    if ( 0 != libxsmm_sme_bg_cgroup( t, b, r * l_per + l_gi, &l_jb, &l_s ) ) l_n += LIBXSMM_SME_BG_NQ;
+    if ( 0 != libxsmm_sme_bg_cgroup( t, b, r * l_per + l_gi, &l_jb, &l_s ) ) l_n += 4;
   }
   return l_n;
 }
 
 /* ZA array vectors vec + 16q (q = 0..3; vec = ntiles * slice + tile) += z .. z+3 */
 LIBXSMM_API_INLINE void libxsmm_sme_bg_za_add( const libxsmm_sme_bg_type* t, libxsmm_generated_code* c, unsigned int vec, unsigned int z ) {
-  libxsmm_aarch64_instruction_sme2_za_vgx4( c, t->add_za, (vec < LIBXSMM_SME_BG_VGW) ? LIBXSMM_SME_BG_W_VG0 : LIBXSMM_SME_BG_W_VG1,
-                                            vec % LIBXSMM_SME_BG_VGW, z );
+  /* vector group offsets 0..7: groups 0-7 relative to w8 = 0, groups 8-15 relative to w9 = 8 */
+  libxsmm_aarch64_instruction_sme2_za_vgx4( c, t->add_za, (vec < 8) ? LIBXSMM_SME_BG_W_VG0 : LIBXSMM_SME_BG_W_VG1, vec % 8, z );
 }
 
 /* adds of round r: ZA vgx4 group (tile (ib, jb), slices s + r*q) += C columns VL*jb+s+r*q */
@@ -1638,7 +1624,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_cadds( libxsmm_sme_bg_ctx* x, const libxs
     if ( 0 == libxsmm_sme_bg_cgroup( t, b, r * l_per + l_gi, &l_jb, &l_s ) ) break;
     for ( l_ib = 0; l_ib < b->tm; ++l_ib ) {
       libxsmm_sme_bg_za_add( t, x->code, t->ntiles * l_s + libxsmm_sme_bg_tile( b, l_ib, l_jb ),
-                             libxsmm_sme_bg_creg( b, 0, l_ib ) + LIBXSMM_SME_BG_NQ * l_gi );
+                             libxsmm_sme_bg_creg( b, 0, l_ib ) + 4 * l_gi );
     }
   }
 }
@@ -1689,10 +1675,10 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_cstore_flat1( libxsmm_sme_bg_ctx* x, cons
   unsigned int l_r = 0, l_jb, l_s0, l_q;
   libxsmm_sme_bg_mov( c, LIBXSMM_SME_BG_X_T0, LIBXSMM_SME_BG_X_CBLK );
   for ( l_jb = 0; l_jb < b->tn; ++l_jb ) {
-    for ( l_s0 = 0; l_s0 < t->vl; l_s0 += LIBXSMM_SME_BG_NQ ) {
+    for ( l_s0 = 0; l_s0 < t->vl; l_s0 += 4 ) {
       if ( t->vl * l_jb + l_s0 >= b->nb ) continue;
-      libxsmm_sme_bg_mova( t, c, 0, 0, libxsmm_sme_bg_tile( b, 0, l_jb ), l_s0 / LIBXSMM_SME_BG_NQ, LIBXSMM_SME_BG_Z_C );
-      for ( l_q = 0; l_q < LIBXSMM_SME_BG_NQ; ++l_q ) {
+      libxsmm_sme_bg_mova( t, c, 0, 0, libxsmm_sme_bg_tile( b, 0, l_jb ), l_s0 / 4, LIBXSMM_SME_BG_Z_C );
+      for ( l_q = 0; l_q < 4; ++l_q ) {
         if ( t->vl * l_jb + l_s0 + l_q < b->nb ) libxsmm_sme_bg_flat_append( x, LIBXSMM_SME_BG_Z_C + l_q, &l_r );
       }
     }
@@ -1705,7 +1691,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_cstore_flat1( libxsmm_sme_bg_ctx* x, cons
 
 /* register of granule g of the flat image: two banks of 4 registers */
 LIBXSMM_API_INLINE unsigned int libxsmm_sme_bg_granreg( unsigned int g ) {
-  return LIBXSMM_SME_BG_Z_GRAN + g % (LIBXSMM_SME_BG_NPAIR * LIBXSMM_SME_BG_NQ);
+  return LIBXSMM_SME_BG_Z_GRAN + g % 8;
 }
 
 /* flat store for VL < m <= 4VL: every output granule comes from at most two columns j, j+1: ext (column
@@ -1718,8 +1704,8 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_flat_flush( libxsmm_sme_bg_ctx* x, const 
   unsigned int l_i;
   if ( 0 == npend ) return;
   libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_T0, LIBXSMM_SME_BG_X_CBLK, (long long)LIBXSMM_SME_BG_VBYTES * pend[0] );
-  if ( LIBXSMM_SME_BG_NQ == npend && total >= t->vl * (pend[0] + LIBXSMM_SME_BG_NQ) ) {
-    libxsmm_sme_bg_ldst( t, c, 1, libxsmm_sme_bg_granreg( pend[0] ), LIBXSMM_SME_BG_NQ, 0, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_PN_ALL );
+  if ( 4 == npend && total >= t->vl * (pend[0] + 4) ) {
+    libxsmm_sme_bg_ldst( t, c, 1, libxsmm_sme_bg_granreg( pend[0] ), 4, 0, LIBXSMM_SME_BG_X_T0, 0, LIBXSMM_SME_BG_PN_ALL );
     return;
   }
   for ( l_i = 0; l_i < npend; ++l_i ) {
@@ -1737,16 +1723,16 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_cstore_flat_wide( libxsmm_sme_bg_ctx* x, 
   libxsmm_generated_code* c = x->code;
   const libxsmm_sme_bg_type* t = &x->t;
   const unsigned int m = x->m, tm = b->tm, l_total = m * b->nb, l_ng = libxsmm_sme_bg_cdiv( l_total, t->vl );
-  unsigned int l_loaded = LIBXSMM_SME_BG_NONE, l_pend[LIBXSMM_SME_BG_NQ], l_npend = 0, l_g, l_ib;
+  unsigned int l_loaded = LIBXSMM_SME_BG_NONE, l_pend[4], l_npend = 0, l_g, l_ib;
   for ( l_g = 0; l_g < l_ng; ++l_g ) {
     const unsigned int l_j = (t->vl * l_g) / m, l_r0 = (t->vl * l_g) % m, L = m - l_r0;
-    const unsigned int l_grp = l_j / LIBXSMM_SME_BG_NQ;   /* mova group: 4 slices of a tile column */
-    const unsigned int l_q = l_j % LIBXSMM_SME_BG_NQ;
+    const unsigned int l_grp = l_j / 4;   /* mova group: 4 slices of a tile column */
+    const unsigned int l_q = l_j % 4;
     const unsigned int l_ibr = l_r0 / t->vl, l_sh = l_r0 % t->vl;
     const unsigned int l_t = libxsmm_sme_bg_granreg( l_g );
     if ( l_grp != l_loaded ) {
       for ( l_ib = 0; l_ib < tm; ++l_ib ) {
-        libxsmm_sme_bg_mova( t, c, 0, 0, libxsmm_sme_bg_tile( b, l_ib, l_j / t->vl ), (l_j % t->vl) / LIBXSMM_SME_BG_NQ,
+        libxsmm_sme_bg_mova( t, c, 0, 0, libxsmm_sme_bg_tile( b, l_ib, l_j / t->vl ), (l_j % t->vl) / 4,
                              libxsmm_sme_bg_creg( b, 0, l_ib ) );
       }
       l_loaded = l_grp;
@@ -1763,8 +1749,8 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_cstore_flat_wide( libxsmm_sme_bg_ctx* x, 
       }
       if ( l_j + 1 < b->nb ) {
         const unsigned int l_j1 = l_j + 1;
-        unsigned int l_v0 = libxsmm_sme_bg_creg( b, l_j1 % LIBXSMM_SME_BG_NQ, 0 );
-        if ( l_j1 / LIBXSMM_SME_BG_NQ != l_loaded ) {
+        unsigned int l_v0 = libxsmm_sme_bg_creg( b, l_j1 % 4, 0 );
+        if ( l_j1 / 4 != l_loaded ) {
           libxsmm_sme_bg_mova_slice( t, c, libxsmm_sme_bg_tile( b, 0, l_j1 / t->vl ), l_j1 % t->vl, LIBXSMM_SME_BG_P_ALL, LIBXSMM_SME_BG_Z_FNEXT );
           l_v0 = LIBXSMM_SME_BG_Z_FNEXT;
         }
@@ -1773,7 +1759,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_cstore_flat_wide( libxsmm_sme_bg_ctx* x, 
       }
     }
     l_pend[l_npend++] = l_g;
-    if ( LIBXSMM_SME_BG_NQ == l_npend ) {
+    if ( 4 == l_npend ) {
       libxsmm_sme_bg_flat_flush( x, l_pend, l_npend, l_total );
       l_npend = 0;
     }
@@ -1806,8 +1792,8 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_clate( libxsmm_sme_bg_ctx* x, const libxs
       }
     } else {
       for ( l_s = 0; l_s < t->r; ++l_s ) {
-        for ( l_q = 0; l_q < LIBXSMM_SME_BG_NQ; ++l_q ) {
-          const unsigned int l_col = l_s + t->r * l_q, l_z = LIBXSMM_SME_BG_Z_CUT + LIBXSMM_SME_BG_NQ * l_s + l_q;
+        for ( l_q = 0; l_q < 4; ++l_q ) {
+          const unsigned int l_col = l_s + t->r * l_q, l_z = LIBXSMM_SME_BG_Z_CUT + 4 * l_s + l_q;
           const unsigned int l_lane = l_col * x->m;   /* first lane of the column in the flat image */
           if ( l_col >= b->nb ) {
             libxsmm_sme_bg_zeroz( c, l_z );
@@ -1820,7 +1806,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_clate( libxsmm_sme_bg_ctx* x, const libxs
         }
       }
       for ( l_s = 0; l_s < LIBXSMM_MIN(t->r, b->nb); ++l_s ) {
-        libxsmm_sme_bg_za_add( t, c, t->ntiles * l_s, LIBXSMM_SME_BG_Z_CUT + LIBXSMM_SME_BG_NQ * l_s );
+        libxsmm_sme_bg_za_add( t, c, t->ntiles * l_s, LIBXSMM_SME_BG_Z_CUT + 4 * l_s );
       }
     }
     return;
@@ -1828,11 +1814,11 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_clate( libxsmm_sme_bg_ctx* x, const libxs
   for ( l_s = 0; l_s < t->r; ++l_s ) {
     if ( 0 != add ) {
       if ( l_s < b->nb ) {
-        libxsmm_sme_bg_za_add( t, c, t->ntiles * l_s, LIBXSMM_SME_BG_Z_C + LIBXSMM_SME_BG_NQ * l_s );
+        libxsmm_sme_bg_za_add( t, c, t->ntiles * l_s, LIBXSMM_SME_BG_Z_C + 4 * l_s );
       }
     } else {
-      for ( l_q = 0; l_q < LIBXSMM_SME_BG_NQ; ++l_q ) {
-        const unsigned int l_col = l_s + t->r * l_q, l_r = LIBXSMM_SME_BG_Z_C + LIBXSMM_SME_BG_NQ * l_s + l_q;
+      for ( l_q = 0; l_q < 4; ++l_q ) {
+        const unsigned int l_col = l_s + t->r * l_q, l_r = LIBXSMM_SME_BG_Z_C + 4 * l_s + l_q;
         if ( l_col >= b->nb ) {
           libxsmm_sme_bg_zeroz( c, l_r );
         } else {
@@ -1859,17 +1845,17 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_creadout( libxsmm_sme_bg_ctx* x, const li
     return;
   }
   for ( l_jb = 0; l_jb < b->tn; ++l_jb ) {
-    for ( l_s0 = 0; l_s0 < t->vl; l_s0 += LIBXSMM_SME_BG_NQ ) {
+    for ( l_s0 = 0; l_s0 < t->vl; l_s0 += 4 ) {
       int l_sh;   /* bank: 1 / 2 tile rows: the next 4 registers of the C registers, else z0-z15 */
       if ( t->vl * l_jb + l_s0 >= b->nb ) continue;
-      if ( b->tm <= LIBXSMM_SME_BG_NPAIR ) l_sh = LIBXSMM_SME_BG_NQ * (int)(l_nbk % libxsmm_sme_bg_cper( b ));
-      else l_sh = (0 == l_nbk % LIBXSMM_SME_BG_NALT) ? 0 : (LIBXSMM_SME_BG_Z_OP - LIBXSMM_SME_BG_Z_C);
+      if ( b->tm <= 2 ) l_sh = 4 * (int)(l_nbk % libxsmm_sme_bg_cper( b ));
+      else l_sh = (0 == l_nbk % 2) ? 0 : (LIBXSMM_SME_BG_Z_OP - LIBXSMM_SME_BG_Z_C);
       ++l_nbk;
       for ( l_ib = 0; l_ib < b->tm; ++l_ib ) {
-        libxsmm_sme_bg_mova( t, c, 0, 0, libxsmm_sme_bg_tile( b, l_ib, l_jb ), l_s0 / LIBXSMM_SME_BG_NQ,
+        libxsmm_sme_bg_mova( t, c, 0, 0, libxsmm_sme_bg_tile( b, l_ib, l_jb ), l_s0 / 4,
                              (unsigned int)((int)libxsmm_sme_bg_creg( b, 0, l_ib ) + l_sh) );
       }
-      for ( l_q = 0; l_q < LIBXSMM_SME_BG_NQ; ++l_q ) {
+      for ( l_q = 0; l_q < 4; ++l_q ) {
         const unsigned int l_col = t->vl * l_jb + l_s0 + l_q;
         if ( l_col >= b->nb ) continue;
         libxsmm_sme_bg_add_imm( c, LIBXSMM_SME_BG_X_T0, LIBXSMM_SME_BG_X_CBLK, (long long)t->eb * l_col * x->ldc );
@@ -2162,7 +2148,7 @@ LIBXSMM_API_INLINE int libxsmm_sme_bg_dump_layout( libxsmm_sme_bg_ctx* x, libxsm
 LIBXSMM_API_INLINE void libxsmm_sme_bg_packed_b_stride( libxsmm_sme_bg_ctx* x, unsigned int reg ) {
   x->b_stride_reg = LIBXSMM_AARCH64_GP_REG_UNDEF;
   x->b_stride_imm = x->npad * x->t.eb;
-  if ( x->b_stride_imm >= (1U << LIBXSMM_SME_BG_IMM12_BITS) ) {
+  if ( x->b_stride_imm >= (1U << 12) ) {
     libxsmm_aarch64_instruction_alu_set_imm64( x->code, reg, x->b_stride_imm );
     x->b_stride_reg = reg;
   }
@@ -2238,7 +2224,7 @@ LIBXSMM_API_INLINE int libxsmm_sme_bg_za_layout( libxsmm_sme_bg_ctx* x, unsigned
     unsigned int l_nv;                                   /* vectors of rows of a group */
     if ( x->pb_bytes + l_bytes > LIBXSMM_SME_BG_MAX_WS ) return 0;
     l_nv = (LIBXSMM_SME_BG_MAX_WS - x->pb_bytes) / l_bytes;
-    l_nv = (l_nv >= LIBXSMM_SME_BG_TMAX) ? (l_nv - l_nv % LIBXSMM_SME_BG_TMAX) : ((l_nv >= LIBXSMM_SME_BG_NPAIR) ? LIBXSMM_SME_BG_NPAIR : 1);
+    l_nv = (l_nv >= LIBXSMM_SME_BG_TMAX) ? (l_nv - l_nv % LIBXSMM_SME_BG_TMAX) : ((l_nv >= 2) ? 2 : 1);
     x->mpad = l_nv * t->vl;
     *nfr = x->m / x->mpad;
     *rem = x->m % x->mpad;
@@ -2259,7 +2245,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_bg_za_generate( libxsmm_sme_bg_ctx* x, unsig
   libxsmm_sme_bg_prologue( x );
   /* w8 = 0, w9 = 8: vector select of the vgx4 groups of ZA */
   libxsmm_aarch64_instruction_alu_move_imm16( c, LIBXSMM_AARCH64_INSTR_GP_MOVZ, LIBXSMM_SME_BG_W_VG0, 0, 0 );
-  libxsmm_aarch64_instruction_alu_move_imm16( c, LIBXSMM_AARCH64_INSTR_GP_MOVZ, LIBXSMM_SME_BG_W_VG1, 0, LIBXSMM_SME_BG_VGW );
+  libxsmm_aarch64_instruction_alu_move_imm16( c, LIBXSMM_AARCH64_INSTR_GP_MOVZ, LIBXSMM_SME_BG_W_VG1, 0, 8 );
   x->a_stride_reg = LIBXSMM_SME_BG_X_KA;
   x->b_stride_reg = LIBXSMM_SME_BG_X_LDB;
   if ( 0 != x->a_packed ) {   /* all rows here, row groups one by one below */
@@ -2323,16 +2309,6 @@ LIBXSMM_API_INLINE int libxsmm_sme_bg_supported( const libxsmm_gemm_descriptor* 
        (LIBXSMM_DATATYPE_F64 == l_ab && LIBXSMM_DATATYPE_F64 == l_c) ) {
     /* plain (non-batch-reduce) SGEMM / DGEMM with the XGEMM ABI, alpha = 1, beta = 0/1, op(A) and op(B) */
     if ( (l_flags & ~l_trans) != LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI ) return 0;
-    if ( LIBXSMM_DATATYPE_F64 == l_ab ) {
-      /* tiny DGEMMs are left to the ASIMD kernel */
-      const int l_at = (0 != (l_flags & LIBXSMM_GEMM_FLAG_TRANS_A)) ? 1 : 0;
-      const int l_b0 = (0 != ((unsigned int)d->flags & LIBXSMM_GEMM_FLAG_BETA_0)) ? 1 : 0;
-      const unsigned long long l_min =
-        (0 != l_b0) ? ((0 != l_at) ? LIBXSMM_SME_BG_F64_MIN_MNK_AT_B0 : LIBXSMM_SME_BG_F64_MIN_MNK_B0)
-                    : ((0 != l_at) ? LIBXSMM_SME_BG_F64_MIN_MNK_AT : LIBXSMM_SME_BG_F64_MIN_MNK);
-      const unsigned long long l_mn = (unsigned long long)d->m * d->n;
-      if ( l_mn < l_min && l_mn * d->k < l_min ) return 0;
-    }
     libxsmm_sme_bg_type_init( t, (LIBXSMM_DATATYPE_F32 == l_ab) ? LIBXSMM_SME_BG_KIND_F32 : LIBXSMM_SME_BG_KIND_F64, 0, 0 );
     return 1;
   }
