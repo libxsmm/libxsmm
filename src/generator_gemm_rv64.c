@@ -533,7 +533,7 @@ void libxsmm_generator_gemm_rv64_kernel( libxsmm_generated_code*        io_gener
     /* Load scaling factor gpr if need be */
     if ( l_is_i8f32_gemm > 0 ) {
       libxsmm_rv64_instruction_alu_move( io_generated_code, LIBXSMM_RV64_INSTR_GP_LD,
-                                            l_gp_reg_mapping.gp_reg_help_1, l_gp_reg_mapping.gp_reg_scf, l_offset_ptr_c + 16);
+                                            l_gp_reg_mapping.gp_reg_help_1, l_gp_reg_mapping.gp_reg_scf, l_offset_ptr_c + LIBXSMM_MATRIX_ARG_OFFSET(tertiary));
 
     }
 
@@ -553,9 +553,9 @@ void libxsmm_generator_gemm_rv64_kernel( libxsmm_generated_code*        io_gener
 
       if ( l_xgemm_desc_opa->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_OFFSET ) {
         libxsmm_rv64_instruction_alu_move( io_generated_code, LIBXSMM_RV64_INSTR_GP_LD,
-                                         l_gp_reg_mapping.gp_reg_help_1, l_gp_reg_mapping.gp_reg_a_offset, l_offset_ptr_a + 8 );
+                                         l_gp_reg_mapping.gp_reg_help_1, l_gp_reg_mapping.gp_reg_a_offset, l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary) );
         libxsmm_rv64_instruction_alu_move( io_generated_code, LIBXSMM_RV64_INSTR_GP_LD,
-                                         l_gp_reg_mapping.gp_reg_help_1, l_gp_reg_mapping.gp_reg_b_offset, l_offset_ptr_b + 8 );
+                                         l_gp_reg_mapping.gp_reg_help_1, l_gp_reg_mapping.gp_reg_b_offset, l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary) );
       }
     }
   }

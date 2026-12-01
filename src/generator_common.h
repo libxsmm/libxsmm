@@ -1477,11 +1477,14 @@
 #define LIBXSMM_ERR_BCSC_BLOCK_SIZE       90054
 #define LIBXSMM_ERR_SCHED                 90055
 
-/* define some magic numbers (in bytes) for accessing the param structs
-   in the JIT code generators */
-#define LIBXSMM_MATRIX_ARG_OFFSET_PREFETCH            40
-#define LIBXSMM_MATRIX_ARG_OFFSET_RUNTIME_LD          32
-#define LIBXSMM_MATRIX_ARG_OFFSET_BRSTRIDE             8
+/* byte offsets for accessing the param structs in the JIT code generators */
+#define LIBXSMM_PARAM_OFFSET(TYPE, MEMBER)            ((int)offsetof(TYPE, MEMBER))
+#define LIBXSMM_MATRIX_ARG_OFFSET(FIELD)              LIBXSMM_PARAM_OFFSET(libxsmm_matrix_arg, FIELD)
+#define LIBXSMM_MATRIX_OP_ARG_OFFSET(FIELD)           LIBXSMM_PARAM_OFFSET(libxsmm_matrix_op_arg, FIELD)
+#define LIBXSMM_MEQN_PARAM_OFFSET(MEMBER)             LIBXSMM_PARAM_OFFSET(libxsmm_meqn_param, MEMBER)
+#define LIBXSMM_MATRIX_ARG_OFFSET_PREFETCH            LIBXSMM_MATRIX_ARG_OFFSET(senary)
+#define LIBXSMM_MATRIX_ARG_OFFSET_RUNTIME_LD          LIBXSMM_MATRIX_ARG_OFFSET(quinary)
+#define LIBXSMM_MATRIX_ARG_OFFSET_BRSTRIDE            LIBXSMM_MATRIX_ARG_OFFSET(secondary)
 
 #define LIBXSMM_HANDLE_ERROR(GENERATED_CODE, ERROR_CODE) libxsmm_handle_error( \
   GENERATED_CODE, ERROR_CODE, LIBXSMM_FUNCNAME, __FILE__, __LINE__, 1 < libxsmm_ninit ? libxsmm_verbosity : 1)

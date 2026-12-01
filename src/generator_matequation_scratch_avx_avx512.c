@@ -360,7 +360,7 @@ void libxsmm_generator_matequation_set_input_in_stack_param_struct( libxsmm_gene
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          8,
+          LIBXSMM_MEQN_PARAM_OFFSET(inputs),
           temp_reg,
           0 );
       libxsmm_x86_instruction_alu_mem( io_generated_code,
@@ -382,7 +382,7 @@ void libxsmm_generator_matequation_set_input_in_stack_param_struct( libxsmm_gene
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          8,
+          LIBXSMM_MEQN_PARAM_OFFSET(inputs),
           temp_reg,
           0 );
       libxsmm_x86_instruction_alu_mem( io_generated_code,
@@ -412,14 +412,14 @@ void libxsmm_generator_matequation_set_input_in_stack_param_struct( libxsmm_gene
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          8,
+          LIBXSMM_MEQN_PARAM_OFFSET(inputs),
           temp_reg,
           0 );
       libxsmm_x86_instruction_alu_mem( io_generated_code,
           i_micro_kernel_config->alu_mov_instruction,
           temp_reg,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          cur_node->info.arg.in_pos*((int)sizeof(libxsmm_matrix_arg))+8,
+          cur_node->info.arg.in_pos*((int)sizeof(libxsmm_matrix_arg))+LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           temp_reg,
           0 );
       libxsmm_generator_meqn_setval_stack_var( io_generated_code, LIBXSMM_MEQN_STACK_VAR_PARAM_STRUCT_PTR5, temp_reg );
@@ -442,7 +442,7 @@ void libxsmm_generator_matequation_set_output_in_stack_param_struct(libxsmm_gene
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        16,
+        LIBXSMM_MEQN_PARAM_OFFSET(output.primary),
         temp_reg,
         0 );
   } else {
@@ -454,7 +454,7 @@ void libxsmm_generator_matequation_set_output_in_stack_param_struct(libxsmm_gene
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          8,
+          LIBXSMM_MEQN_PARAM_OFFSET(inputs),
           temp_reg,
           0 );
       libxsmm_x86_instruction_alu_mem( io_generated_code,
@@ -495,7 +495,7 @@ void libxsmm_generator_matequation_set_output_in_stack_param_struct(libxsmm_gene
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          24,
+          LIBXSMM_MEQN_PARAM_OFFSET(output.secondary),
           temp_reg,
           0 );
       libxsmm_generator_meqn_setval_stack_var( io_generated_code, LIBXSMM_MEQN_STACK_VAR_PARAM_STRUCT_PTR11, temp_reg );
@@ -599,7 +599,7 @@ void libxsmm_generator_matequation_tmp_stack_scratch_avx_avx512_kernel( libxsmm_
               i_micro_kernel_config->alu_mov_instruction,
               temp_reg,
               LIBXSMM_X86_GP_REG_UNDEF, 0,
-              cur_op->info.b_op.op_arg_pos*((int)sizeof(libxsmm_matrix_op_arg))+16,
+              cur_op->info.b_op.op_arg_pos*((int)sizeof(libxsmm_matrix_op_arg))+LIBXSMM_MATRIX_OP_ARG_OFFSET(tertiary),
               temp_reg,
               0 );
         } else {
@@ -607,7 +607,7 @@ void libxsmm_generator_matequation_tmp_stack_scratch_avx_avx512_kernel( libxsmm_
               i_micro_kernel_config->alu_mov_instruction,
               temp_reg,
               LIBXSMM_X86_GP_REG_UNDEF, 0,
-              cur_op->info.t_op.op_arg_pos*((int)sizeof(libxsmm_matrix_op_arg))+16,
+              cur_op->info.t_op.op_arg_pos*((int)sizeof(libxsmm_matrix_op_arg))+LIBXSMM_MATRIX_OP_ARG_OFFSET(tertiary),
               temp_reg,
               0 );
         }
@@ -621,7 +621,7 @@ void libxsmm_generator_matequation_tmp_stack_scratch_avx_avx512_kernel( libxsmm_
               i_micro_kernel_config->alu_mov_instruction,
               i_gp_reg_mapping->gp_reg_param_struct,
               LIBXSMM_X86_GP_REG_UNDEF, 0,
-              8,
+              LIBXSMM_MEQN_PARAM_OFFSET(inputs),
               temp_reg,
               0 );
           libxsmm_x86_instruction_alu_mem( io_generated_code,

@@ -3430,7 +3430,7 @@ void libxsmm_ppc64le_instr_unpack_brargs( libxsmm_generated_code        *io_gene
                              LIBXSMM_PPC64LE_INSTR_LD,
                              l_tmp,
                              l_input,
-                             ( l_offset_ptr_a + 8 ) >> 2 );
+                             ( l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary) ) >> 2 );
     libxsmm_ppc64le_instr_add_value( io_generated_code,
                                      NULL,
                                      l_tmp,
@@ -3442,7 +3442,7 @@ void libxsmm_ppc64le_instr_unpack_brargs( libxsmm_generated_code        *io_gene
                              LIBXSMM_PPC64LE_INSTR_LD,
                              l_tmp,
                              l_input,
-                             ( l_offset_ptr_b + 8 ) >> 2 );
+                             ( l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary) ) >> 2 );
     libxsmm_ppc64le_instr_add_value( io_generated_code,
                                      NULL,
                                      l_tmp,

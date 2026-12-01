@@ -4594,7 +4594,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_b + 8,
+          l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_out2,
           0 );
     } else if (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_UNARY_RELU) {
@@ -4602,7 +4602,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_b + 8,
+          l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_relumask,
           0 );
     } else if (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_UNARY_RELU_INV) {
@@ -4610,7 +4610,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_a + 8,
+          l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_relumask,
           0 );
     } else if (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_UNARY_ELU)  {
@@ -4627,7 +4627,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_a + 8,
+          l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_relumask,
           0 );
       libxsmm_x86_instruction_alu_mem( io_generated_code,
@@ -4650,7 +4650,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_b + 8,
+          l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_relumask,
           0 );
       l_gp_reg_aux1 = i_gp_reg_mapping->gp_reg_fam_lualpha;
@@ -4659,7 +4659,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_a + 8,
+          l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_relumask,
           0 );
       libxsmm_x86_instruction_alu_mem( io_generated_code,
@@ -4675,7 +4675,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_b + 8,
+          l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_offset,
           0 );
       libxsmm_x86_instruction_alu_mem( io_generated_code, i_micro_kernel_config->alu_mov_instruction, i_gp_reg_mapping->gp_reg_offset, LIBXSMM_X86_GP_REG_UNDEF, 0, 0, i_gp_reg_mapping->gp_reg_offset, 0 );
@@ -4684,7 +4684,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_b + 8,
+          l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_offset,
           0 );
       l_gp_reg_aux0 = i_gp_reg_mapping->gp_reg_offset;
@@ -4693,7 +4693,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_b + 8,
+          l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_offset,
           0 );
       l_gp_reg_aux0 = i_gp_reg_mapping->gp_reg_offset;
@@ -4703,7 +4703,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          8,
+          LIBXSMM_MATRIX_OP_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_prngstate,
           0 );
       libxsmm_x86_instruction_alu_mem( io_generated_code,
@@ -4717,7 +4717,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_b + 8,
+          l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_dropoutmask,
           0 );
       l_gp_reg_aux0 = i_gp_reg_mapping->gp_reg_prngstate;
@@ -4727,7 +4727,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          l_offset_ptr_a + 8,
+          l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_dropoutmask,
           0 );
       libxsmm_x86_instruction_alu_mem( io_generated_code,
@@ -4745,7 +4745,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
              (LIBXSMM_DATATYPE_NVFP4X2 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT)) ||
              (LIBXSMM_DATATYPE_MXBF8 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT)) ) ) {
         libxsmm_x86_instruction_alu_mem(io_generated_code, i_micro_kernel_config->alu_mov_instruction,
-          i_gp_reg_mapping->gp_reg_param_struct, LIBXSMM_X86_GP_REG_UNDEF, 0, l_offset_ptr_b + 8, i_gp_reg_mapping->gp_reg_quant_sf, 0);
+          i_gp_reg_mapping->gp_reg_param_struct, LIBXSMM_X86_GP_REG_UNDEF, 0, l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary), i_gp_reg_mapping->gp_reg_quant_sf, 0);
         /* Set i microkenrel config flag to signal what type of convert is based on output datatype */
         if (LIBXSMM_DATATYPE_MXFP4X2 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT)) {
           i_micro_kernel_config->is_mxfp4_quant = 1;
@@ -4760,7 +4760,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
              i_micro_kernel_config->alu_mov_instruction,
              i_gp_reg_mapping->gp_reg_param_struct,
              LIBXSMM_X86_GP_REG_UNDEF, 0,
-             l_offset_ptr_a + 8,
+             l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
              i_gp_reg_mapping->gp_reg_quant_sf,
              0 );
         }
@@ -4772,7 +4772,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
             i_micro_kernel_config->alu_mov_instruction,
             i_gp_reg_mapping->gp_reg_param_struct,
             LIBXSMM_X86_GP_REG_UNDEF, 0,
-            l_offset_ptr_a + 8,
+            l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
             i_gp_reg_mapping->gp_reg_quant_sf,
             0 );
       }
@@ -4782,7 +4782,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          8,
+          LIBXSMM_MATRIX_OP_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_prngstate,
           0 );
       l_gp_reg_aux0 = i_gp_reg_mapping->gp_reg_prngstate;
@@ -4816,7 +4816,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          8,
+          LIBXSMM_MATRIX_OP_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_prngstate,
           0 );
       l_gp_reg_aux0 = i_gp_reg_mapping->gp_reg_prngstate;
@@ -4858,7 +4858,7 @@ void libxsmm_generator_unary_binary_avx512_microkernel( libxsmm_generated_code* 
           i_micro_kernel_config->alu_mov_instruction,
           i_gp_reg_mapping->gp_reg_param_struct,
           LIBXSMM_X86_GP_REG_UNDEF, 0,
-          8,
+          LIBXSMM_MATRIX_OP_ARG_OFFSET(secondary),
           i_gp_reg_mapping->gp_reg_prngstate,
           0 );
       l_gp_reg_aux0 = i_gp_reg_mapping->gp_reg_prngstate;
