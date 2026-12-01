@@ -25,12 +25,12 @@ if [ ! "${PPC10_RUNID}" ] || [ ! "${PPC10_SHA}" ] || [ ! "$1" ]; then
   exit 1
 fi
 ACTION=$1; shift
+MARK="@@PPC10-REMOTE-STARTED@@"
 
-# executed remotely (bash -s); positional args: action repo root runid sha cmd...
+# executed remotely (bash -s); positional args: mark action repo root runid sha cmd...
 read -r -d '' REMOTE <<'EOF'
 set -eo pipefail
-# the caller treats 255 as an ssh failure (and retries)
-trap '[ "255" != "$?" ] || exit 1' EXIT
+1>&2 echo "$1"; shift
 ACTION=$1; REPO=$2; ROOT=$3; RUNID=$4; SHA=$5; shift 5
 cd "${HOME}"; mkdir -p "${ROOT}"
 ROOT=$(cd "${ROOT}" && pwd -P); WT=${ROOT}/${RUNID}
@@ -54,14 +54,26 @@ cd "${WT}"
 eval "$*"
 EOF
 
-ARGS=$(printf '%q ' "${ACTION}" "${REPO}" "${ROOT}" "${PPC10_RUNID}" "${PPC10_SHA}" "$@")
+ARGS=$(printf '%q ' "${MARK}" "${ACTION}" "${REPO}" "${ROOT}" "${PPC10_RUNID}" "${PPC10_SHA}" "$@")
+STARTED=$(mktemp); trap 'rm -f "${STARTED}"' EXIT
 DELAY=15
 for ATTEMPT in $(seq 1 "${RETRY}"); do
-  ssh -o ConnectTimeout=30 -o ServerAliveInterval=60 -o ServerAliveCountMax=10 \
-    "${HOST}" "bash -s -- ${ARGS}" <<<"${REMOTE}"
-  RESULT=$?
-  # 255: ssh itself failed (DNS, connect, dropped link); anything else is the remote result
-  if [ "255" != "${RESULT}" ]; then exit ${RESULT}; fi
+  : >"${STARTED}"
+  # stdout passes through (fd 3); stderr is scanned for the marker
+  { ssh -o ConnectTimeout=30 -o ServerAliveInterval=60 -o ServerAliveCountMax=10 \
+      "${HOST}" "bash -s -- ${ARGS}" <<<"${REMOTE}" 2>&1 1>&3 3>&- \
+    | while IFS= read -r LINE || [ "${LINE}" ]; do
+        if [ "${MARK}" = "${LINE}" ]; then echo 1 >"${STARTED}"; else printf '%s\n' "${LINE}"; fi
+      done 1>&2
+    RESULT=${PIPESTATUS[0]}
+  } 3>&1
+  # once the remote side started, its result is final (no rerun of tests)
+  if [ -s "${STARTED}" ] || [ "255" != "${RESULT}" ]; then
+    if [ -s "${STARTED}" ] && [ "255" = "${RESULT}" ]; then
+      1>&2 echo "ERROR: remote command returned 255, was killed, or the connection to ${HOST} was lost (not retried)!"
+    fi
+    exit ${RESULT}
+  fi
   if [ "${ATTEMPT}" -lt "${RETRY}" ]; then
     1>&2 echo "WARNING: ssh ${HOST} failed (attempt ${ATTEMPT}/${RETRY}), retrying in ${DELAY}s..."
     sleep ${DELAY}; DELAY=$((DELAY<240?2*DELAY:240))
