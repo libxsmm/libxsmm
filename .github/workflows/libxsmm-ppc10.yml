@@ -4,42 +4,72 @@ on:
   workflow_dispatch:
   push:
 
+# a newer push to the same branch supersedes the running/pending one
+concurrency:
+  group: ppc10-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PPC10_RUNID: ${{ github.run_id }}
+  PPC10_SHA: ${{ github.sha }}
+
 jobs:
   Pull_Branch:
       runs-on: self-hosted
       steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
       - name: Pull Branch ${{ github.ref_name }}
-        run: |
-          ssh ppc10 "cd libxsmm && git fetch --all --tags --force && git reset --hard ${{ github.sha }} && git clean -fdx"
+        run: .github/scripts/ppc10.sh run "git log -1 --oneline"
 
   GEMM:
       runs-on: self-hosted
       needs: Pull_Branch
       steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
       - name: GEMM
-        run: |
-          ssh ppc10 "cd libxsmm && ./scripts/tool_test.sh ./samples/xgemm/kernel_test.sh"
+        run: .github/scripts/ppc10.sh run ./scripts/tool_test.sh ./samples/xgemm/kernel_test.sh
 
   ELTWISE:
       runs-on: self-hosted
       needs: GEMM
       steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
       - name: ELTWISE
-        run: |
-          ssh ppc10 "cd libxsmm && ./scripts/tool_test.sh ./samples/eltwise/run_test.sh"
+        run: .github/scripts/ppc10.sh run ./scripts/tool_test.sh ./samples/eltwise/run_test.sh
 
   Test_4:
       runs-on: self-hosted
       needs: ELTWISE
       steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
       - name: Test 4
-        run: |
-          ssh ppc10 "cd libxsmm && ./scripts/tool_test.sh 4"
+        run: .github/scripts/ppc10.sh run ./scripts/tool_test.sh 4
 
   Fortran:
       runs-on: self-hosted
       needs: Test_4
       steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
       - name: Fortran
-        run: |
-          ssh ppc10 "cd libxsmm && ./scripts/tool_test.sh 5"
+        run: .github/scripts/ppc10.sh run ./scripts/tool_test.sh 5
+
+  Cleanup:
+      runs-on: self-hosted
+      needs: Fortran
+      if: always()
+      steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Remove worktree
+        run: .github/scripts/ppc10.sh cleanup
