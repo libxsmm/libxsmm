@@ -80,7 +80,19 @@ EOF
 ARGS=$(printf '%q ' "${INVID}" "${ACTION}" "${REPO}" "${ROOT}" "${PPC10_RUNID}" "${PPC10_SHA}" "$@")
 SSHOPTS=(-o ConnectTimeout=30 -o ServerAliveInterval=60 -o ServerAliveCountMax=10)
 if [ "${PROXY}" ]; then
-  SSHOPTS+=(-o "ProxyCommand=nc --proxy ${PROXY} --proxy-type socks5 %h %p")
+  # runners differ: nmap's ncat (also installed as nc) or OpenBSD nc
+  if command -v ncat >/dev/null; then
+    PROXYCMD="ncat --proxy ${PROXY} --proxy-type socks5 %h %p"
+  elif nc -h 2>&1 | grep -q -- "--proxy-type"; then
+    PROXYCMD="nc --proxy ${PROXY} --proxy-type socks5 %h %p"
+  elif nc -h 2>&1 | grep -q "SOCKS"; then
+    PROXYCMD="nc -X 5 -x ${PROXY} %h %p"
+  else
+    # not retried: ssh would report a missing ProxyCommand as 255
+    1>&2 echo "ERROR: SOCKS5 proxy ${PROXY} requires ncat or nc on $(hostname)!"
+    exit 1
+  fi
+  SSHOPTS+=(-o "ProxyCommand=${PROXYCMD}")
 fi
 for ATTEMPT in $(seq 1 "${RETRY}"); do
   ssh "${SSHOPTS[@]}" "${HOST}" "bash -s -- ${ARGS}" <<<"${REMOTE}"

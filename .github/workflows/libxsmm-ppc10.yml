@@ -16,7 +16,9 @@ env:
 
 jobs:
   Pull_Branch:
-      runs-on: self-hosted
+      runs-on:
+        group: pcl
+        labels: self-hosted
       steps:
       - uses: actions/checkout@v7
         with:
@@ -25,7 +27,9 @@ jobs:
         run: .github/scripts/ppc10.sh run "git log -1 --oneline"
 
   GEMM:
-      runs-on: self-hosted
+      runs-on:
+        group: pcl
+        labels: self-hosted
       needs: Pull_Branch
       steps:
       - uses: actions/checkout@v7
@@ -35,7 +39,9 @@ jobs:
         run: .github/scripts/ppc10.sh run ./scripts/tool_test.sh ./samples/xgemm/kernel_test.sh
 
   ELTWISE:
-      runs-on: self-hosted
+      runs-on:
+        group: pcl
+        labels: self-hosted
       needs: GEMM
       steps:
       - uses: actions/checkout@v7
@@ -45,7 +51,9 @@ jobs:
         run: .github/scripts/ppc10.sh run ./scripts/tool_test.sh ./samples/eltwise/run_test.sh
 
   Test_4:
-      runs-on: self-hosted
+      runs-on:
+        group: pcl
+        labels: self-hosted
       needs: ELTWISE
       steps:
       - uses: actions/checkout@v7
@@ -55,7 +63,9 @@ jobs:
         run: .github/scripts/ppc10.sh run ./scripts/tool_test.sh 4
 
   Fortran:
-      runs-on: self-hosted
+      runs-on:
+        group: pcl
+        labels: self-hosted
       needs: Test_4
       steps:
       - uses: actions/checkout@v7
@@ -65,7 +75,9 @@ jobs:
         run: .github/scripts/ppc10.sh run ./scripts/tool_test.sh 5
 
   Cleanup:
-      runs-on: self-hosted
+      runs-on:
+        group: pcl
+        labels: self-hosted
       needs: Fortran
       if: always()
       steps:
