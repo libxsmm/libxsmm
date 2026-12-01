@@ -1376,7 +1376,7 @@ void libxsmm_generator_gemm_setup_stack_frame_fill_ext_gemm_stack_vars_aarch64( 
 
   if (has_scf == 1) {
     libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF,
-        struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_c + 16, val_reg);
+        struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_c + LIBXSMM_MATRIX_ARG_OFFSET(tertiary), val_reg);
     libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_INT8_SCF, aux_reg, val_reg );
   }
 
@@ -1400,11 +1400,11 @@ void libxsmm_generator_gemm_setup_stack_frame_fill_ext_gemm_stack_vars_aarch64( 
 
   if (is_offset_brgemm == 1) {
     libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF,
-        struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_a + 8, val_reg);
+        struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary), val_reg);
     libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_A_OFFS_BRGEMM_PTR, aux_reg, val_reg );
 
     libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF,
-        struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_b + 8, val_reg);
+        struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary), val_reg);
     libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_B_OFFS_BRGEMM_PTR, aux_reg, val_reg );
   }
 
@@ -1414,12 +1414,12 @@ void libxsmm_generator_gemm_setup_stack_frame_fill_ext_gemm_stack_vars_aarch64( 
           struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_d, val_reg);
       libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_BIAS_PTR, aux_reg, val_reg );
       libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF,
-          struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_c + 8, val_reg);
+          struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_c + LIBXSMM_MATRIX_ARG_OFFSET(secondary), val_reg);
       libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_OUTPUT_PTR, aux_reg, val_reg );
     }
     if (i_micro_kernel_config->decompress_A == 1) {
       libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF,
-          struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_a + 16, val_reg);
+          struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(tertiary), val_reg);
       libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_BITMAP_PTR, aux_reg, val_reg );
       libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF,
           struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_e, val_reg);
@@ -1427,12 +1427,12 @@ void libxsmm_generator_gemm_setup_stack_frame_fill_ext_gemm_stack_vars_aarch64( 
     }
     if (i_micro_kernel_config->vnni_cvt_output_ext_buf == 1) {
       libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF,
-          struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_c + 8, val_reg);
+          struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_c + LIBXSMM_MATRIX_ARG_OFFSET(secondary), val_reg);
       libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_OUTPUT_PTR, aux_reg, val_reg );
     }
     if (i_micro_kernel_config->fused_relu_bwd == 1) {
       libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF,
-          struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_c + 8, val_reg);
+          struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_c + LIBXSMM_MATRIX_ARG_OFFSET(secondary), val_reg);
       libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_RELU_BITMASK_PTR, aux_reg, val_reg );
     }
     if (i_micro_kernel_config->norm_to_normT_B_ext_buf == 1) {
