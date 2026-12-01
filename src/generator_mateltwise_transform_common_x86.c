@@ -58,6 +58,8 @@ void libxsmm_generator_transform_Xway_full_load_avx_avx512( libxsmm_generated_co
                                                             const unsigned int      i_valid_ways,
                                                             const unsigned int      i_use_masking,
                                                             const unsigned int      i_mask_reg ) {
+  /* VEX ymm VPXOR needs AVX2, VXORPS is plain AVX */
+  const unsigned int l_xor_instr = ( io_generated_code->arch < LIBXSMM_X86_AVX512_VL128_SKX ) ? LIBXSMM_X86_INSTR_VXORPS : LIBXSMM_X86_INSTR_VPXORD;
   unsigned int l_i = 0;
 
   if ( (i_ways != 8) && (i_ways != 16) && (i_ways != 32) ) {
@@ -83,7 +85,7 @@ void libxsmm_generator_transform_Xway_full_load_avx_avx512( libxsmm_generated_co
                                                  i_gp_reg_in, LIBXSMM_X86_GP_REG_UNDEF, 0, l_i * i_ld,
                                                  i_vector_name, l_dst, i_use_masking, i_mask_reg, 0 );
     } else {
-      libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPXORD,
+      libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, l_xor_instr,
                                                 i_vector_name, l_dst, l_dst, l_dst );
     }
   }
