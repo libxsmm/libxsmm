@@ -30,8 +30,7 @@ MARK="@@PPC10-REMOTE-STARTED@@"
 # executed remotely (bash -s); positional args: mark action repo root runid sha cmd...
 read -r -d '' REMOTE <<'EOF'
 set -eo pipefail
-1>&2 echo "$1"; shift
-ACTION=$1; REPO=$2; ROOT=$3; RUNID=$4; SHA=$5; shift 5
+MARK=$1; ACTION=$2; REPO=$3; ROOT=$4; RUNID=$5; SHA=$6; shift 6
 cd "${HOME}"; mkdir -p "${ROOT}"
 ROOT=$(cd "${ROOT}" && pwd -P); WT=${ROOT}/${RUNID}
 # serializes all runs (small host); also guards the shared clone and worktrees,
@@ -40,17 +39,23 @@ exec 9>"${ROOT}/.run.lock"
 if ! flock -n 9; then echo "Waiting for other CI runs on $(hostname)..."; flock 9; fi
 if [ "cleanup" = "${ACTION}" ]; then
   git -C "${REPO}" worktree remove --force "${WT}" 2>/dev/null || rm -rf "${WT}"
+  rm -f "${WT}.ok"
   # drop worktrees of runs that were cancelled before their cleanup job
-  find "${ROOT}" -mindepth 1 -maxdepth 1 -type d -mtime +2 -exec rm -rf {} +
+  find "${ROOT}" -mindepth 1 -maxdepth 1 ! -name .run.lock -mtime +2 -exec rm -rf {} +
   git -C "${REPO}" worktree prune
   exit 0
 fi
-if [ ! -d "${WT}" ]; then
+# setup may be cut short by a dropped connection: redo unless it completed
+if [ ! -e "${WT}.ok" ] || [ ! -d "${WT}" ]; then
+  rm -rf "${WT}" "${WT}.ok"
   git -C "${REPO}" worktree prune
   git -C "${REPO}" fetch --all --tags --force -q
   git -C "${REPO}" worktree add --detach --force "${WT}" "${SHA}"
+  touch "${WT}.ok"
 fi
 cd "${WT}"
+# from here on the caller does not retry (no rerun of tests)
+1>&2 echo "${MARK}"
 eval "$*"
 EOF
 
