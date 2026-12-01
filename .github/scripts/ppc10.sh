@@ -39,14 +39,24 @@ ROOT=$(cd "${ROOT}" && pwd -P); WT=${ROOT}/${RUNID}; STATE=${WT}.state
 # serializes all runs (small host); also guards the shared clone and worktrees,
 # incl. against a test surviving its cancelled job (no tty, hence no SIGHUP)
 exec 9>"${ROOT}/.run.lock"
-if ! flock -n 9; then echo "Waiting for other CI runs on $(hostname)..."; flock 9; fi
+# bounded wait (1d) keeps orphaned waiters from outliving the tombstone (swept after 3d)
+if ! flock -n 9; then
+  echo "Waiting for other CI runs on $(hostname)..."
+  if ! flock -w 86400 9; then 1>&2 echo "ERROR: timed out waiting for other CI runs!"; exit 1; fi
+fi
 if [ "cleanup" = "${ACTION}" ]; then
   git -C "${REPO}" worktree remove --force "${WT}" 2>/dev/null || rm -rf "${WT}"
   rm -rf "${STATE}"
   # drop worktrees of runs that were cancelled before their cleanup job
   find "${ROOT}" -mindepth 1 -maxdepth 1 ! -name .run.lock -mtime +2 -exec rm -rf {} +
+  # tombstone: a retry still queued on the lock must not recreate and rerun
+  touch "${WT}.done"
   git -C "${REPO}" worktree prune
   exit 0
+fi
+if [ -e "${WT}.done" ]; then
+  1>&2 echo "ERROR: run ${RUNID} was already cleaned up; not rerun!"
+  exit 1
 fi
 # an earlier attempt of this invocation started the command: never run it twice
 if [ -e "${STATE}/${INVID}" ]; then
