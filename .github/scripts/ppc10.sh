@@ -29,11 +29,15 @@ ACTION=$1; shift
 # executed remotely (bash -s); positional args: action repo root runid sha cmd...
 read -r -d '' REMOTE <<'EOF'
 set -eo pipefail
+# the caller treats 255 as an ssh failure (and retries)
+trap '[ "255" != "$?" ] || exit 1' EXIT
 ACTION=$1; REPO=$2; ROOT=$3; RUNID=$4; SHA=$5; shift 5
 cd "${HOME}"; mkdir -p "${ROOT}"
-WT=${HOME}/${ROOT}/${RUNID}
-# the shared clone is only touched under this lock
-exec 8>"${ROOT}/.git.lock"; flock 8
+ROOT=$(cd "${ROOT}" && pwd -P); WT=${ROOT}/${RUNID}
+# serializes all runs (small host); also guards the shared clone and worktrees,
+# incl. against a test surviving its cancelled job (no tty, hence no SIGHUP)
+exec 9>"${ROOT}/.run.lock"
+if ! flock -n 9; then echo "Waiting for other CI runs on $(hostname)..."; flock 9; fi
 if [ "cleanup" = "${ACTION}" ]; then
   git -C "${REPO}" worktree remove --force "${WT}" 2>/dev/null || rm -rf "${WT}"
   # drop worktrees of runs that were cancelled before their cleanup job
@@ -46,10 +50,6 @@ if [ ! -d "${WT}" ]; then
   git -C "${REPO}" fetch --all --tags --force -q
   git -C "${REPO}" worktree add --detach --force "${WT}" "${SHA}"
 fi
-flock -u 8
-# the host is small: serialize test steps of all runs/branches
-exec 9>"${ROOT}/.run.lock"
-if ! flock -n 9; then echo "Waiting for other CI runs on $(hostname)..."; flock 9; fi
 cd "${WT}"
 eval "$*"
 EOF
