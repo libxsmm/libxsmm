@@ -179,3 +179,25 @@ for RED_OP in 0 1 2 3; do
     done
   done
 done
+
+# column reduction (add) of NCNC-blocked tensors, output in the input precision or mixed with F32
+if [ "$PREC" != 'F64' ]; then
+  if [ "$PREC" == 'F32' ]; then
+    PREC_OUTS="F32 BF16 F16"
+  else
+    PREC_OUTS="${PREC} F32"
+  fi
+  for PREC_OUT in ${PREC_OUTS}; do
+    if [ "$PREC_OUT" == "${PREC}" ]; then
+      PRECNAME=$(echo "$PREC" | awk '{print tolower($0)}')
+    else
+      PRECNAME=$(echo "${PREC}_${PREC_OUT}" | awk '{print tolower($0)}')
+    fi
+    OUTNAME=${HERE}/unary_reduce_add_cols_ncnc_x_overwrite_${PRECNAME}.sh
+    sed "s/PREC_IN=0/PREC_IN=\"${PREC}\"/g" ${HERE}/unary_reduce_ncnc.tpl \
+    | sed "s/PREC_OUT=0/PREC_OUT=\"${PREC_OUT}\"/g" \
+    | sed "s/SAMPLESIZE/${SAMPLESIZE}/g" \
+    >${OUTNAME}
+    chmod 755 ${OUTNAME}
+  done
+fi
