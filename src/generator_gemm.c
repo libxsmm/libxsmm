@@ -29,13 +29,12 @@ LIBXSMM_API_INLINE int libxsmm_generator_gemm_shape_fits_int32( const libxsmm_ge
   const long long l_lda = (libxsmm_is_runtime_set_lda_gemm( i_xgemm_desc ) != 0) ? 0 : (long long)i_xgemm_desc->lda;
   const long long l_ldb = (libxsmm_is_runtime_set_ldb_gemm( i_xgemm_desc ) != 0) ? 0 : (long long)i_xgemm_desc->ldb;
   const long long l_ldc = (libxsmm_is_runtime_set_ldc_gemm( i_xgemm_desc ) != 0) ? 0 : (long long)i_xgemm_desc->ldc;
-  const long long l_size_a = l_lda * (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) ? l_m : l_k)
-    * LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ) );
-  const long long l_size_b = l_ldb * (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) ? l_k : l_n)
-    * LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype ) );
-  const long long l_size_c = l_ldc * l_n * LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) );
-  const long long l_max = 0x7FFFFFFF;
-  return ((l_size_a <= l_max) && (l_size_b <= l_max) && (l_size_c <= l_max)) ? 1 : 0;
+  const long long l_size_a = LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ) );
+  const long long l_size_b = LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype ) );
+  const long long l_size_c = LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) );
+  return ( libxsmm_operand_fits_int32( l_lda, (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A)) ? l_m : l_k, l_size_a ) &&
+           libxsmm_operand_fits_int32( l_ldb, (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B)) ? l_k : l_n, l_size_b ) &&
+           libxsmm_operand_fits_int32( l_ldc, l_n, l_size_c ) ) ? 1 : 0;
 }
 
 LIBXSMM_API
@@ -552,8 +551,10 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
           }
         }
       } else if ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) ) {
-        /* VNNI-B'ed F16 only exists on the ACE tile path */
-        if ( libxsmm_generator_gemm_avx512_use_ace(io_generated_code, &l_xgemm_desc_mod) == 0 ) {
+        /* VNNI-B'ed F16: native on ACE; on GNR+ AMX and on NVL (VDPPHPS) with VNNI-A, B is converted to normal layout on the stack */
+        if ( (libxsmm_generator_gemm_avx512_use_ace(io_generated_code, &l_xgemm_desc_mod) == 0) &&
+             (((io_generated_code->arch < LIBXSMM_X86_AVX512_GNR) && (libxsmm_x86_is_f16_vnni_f32acc_gemm( io_generated_code->arch, &l_xgemm_desc_mod ) == 0)) ||
+              ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0)) ) {
           LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_VNNI_B );
           return;
         }
@@ -696,6 +697,9 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
       l_vector_length = 8;
     }
   } else if ( ( io_generated_code->arch >= LIBXSMM_X86_AVX2 ) && ( io_generated_code->arch < LIBXSMM_X86_AVX512_VL128_SKX ) &&
+              ( libxsmm_x86_is_f16_vnni_f32acc_gemm( io_generated_code->arch, &l_xgemm_desc_mod ) != 0 ) ) {
+    l_vector_length = 8;
+  } else if ( ( io_generated_code->arch >= LIBXSMM_X86_AVX2 ) && ( io_generated_code->arch < LIBXSMM_X86_AVX512_VL128_SKX ) &&
               ( (LIBXSMM_DATATYPE_BF8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) ||
                 (LIBXSMM_DATATYPE_HF8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) ) ) {
     /* BF8/HF8 on AVX2/AVX2_SRF are handled via the reference fallback (see check earlier in this function);
@@ -716,9 +720,9 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     l_vector_length = 4;
   } else if ( ( io_generated_code->arch == LIBXSMM_X86_AVX512_VL256_CLX ) && LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) ) {
     l_vector_length = 8;
-  } else if ( ( io_generated_code->arch == LIBXSMM_X86_AVX512_VL256_CPX ) && LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) ) {
+  } else if ( ( ( io_generated_code->arch == LIBXSMM_X86_AVX512_VL256_CPX ) || ( io_generated_code->arch == LIBXSMM_X86_AVX512_VL256_NVL ) ) && LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) ) {
     l_vector_length = 4;
-  } else if ( ( io_generated_code->arch == LIBXSMM_X86_AVX512_VL256_CPX ) && LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) ) {
+  } else if ( ( ( io_generated_code->arch == LIBXSMM_X86_AVX512_VL256_CPX ) || ( io_generated_code->arch == LIBXSMM_X86_AVX512_VL256_NVL ) ) && LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) ) {
     l_vector_length = 8;
   } else if ( ( io_generated_code->arch <= LIBXSMM_X86_ALLFEAT ) && LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) ) {
     l_vector_length = 8;
@@ -849,6 +853,7 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     }
   } else if ( ( io_generated_code->arch <= LIBXSMM_X86_ALLFEAT ) &&
               ( io_generated_code->arch >= LIBXSMM_X86_AVX512_GNR ) &&
+              ( (io_generated_code->arch != LIBXSMM_X86_AVX512_ACE1) || (libxsmm_x86_is_f16_vnni_f32acc_gemm( io_generated_code->arch, &l_xgemm_desc_mod ) != 0) ) &&
               ( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) && (l_xgemm_desc_mod.k % 2 == 0) && ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0)) ) {
     l_vector_length = 16;
   } else if ( ( io_generated_code->arch <= LIBXSMM_X86_ALLFEAT ) &&
@@ -895,7 +900,7 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
               ( io_generated_code->arch >= LIBXSMM_X86_AVX512_SPR ) &&
               (LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) == LIBXSMM_DATATYPE_F16) &&
               (LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc_mod.datatype ) == LIBXSMM_DATATYPE_F16 || LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc_mod.datatype ) == LIBXSMM_DATATYPE_F32) ) {
-    if ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) {
+    if ( ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) && (libxsmm_x86_is_f16_vnni_f32acc_gemm( io_generated_code->arch, &l_xgemm_desc_mod ) == 0) ) {
       LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
       return;
     } else {
@@ -909,7 +914,7 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
               ( io_generated_code->arch >= LIBXSMM_X86_AVX512_SKX ) &&
               (LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) == LIBXSMM_DATATYPE_F16) &&
               (LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc_mod.datatype ) == LIBXSMM_DATATYPE_F16 || LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc_mod.datatype ) == LIBXSMM_DATATYPE_F32) ) {
-    if ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) {
+    if ( ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) && (libxsmm_x86_is_f16_vnni_f32acc_gemm( io_generated_code->arch, &l_xgemm_desc_mod ) == 0) ) {
       LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
       return;
     } else {
@@ -919,7 +924,7 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
               ( io_generated_code->arch >= LIBXSMM_X86_AVX512_VL256_SKX ) && ( io_generated_code->arch < LIBXSMM_X86_AVX512_SKX ) &&
               (LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) == LIBXSMM_DATATYPE_F16) &&
               (LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc_mod.datatype ) == LIBXSMM_DATATYPE_F16 || LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc_mod.datatype ) == LIBXSMM_DATATYPE_F32) ) {
-    if ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) {
+    if ( ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) && (libxsmm_x86_is_f16_vnni_f32acc_gemm( io_generated_code->arch, &l_xgemm_desc_mod ) == 0) ) {
       LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
       return;
     } else {
@@ -1123,6 +1128,10 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
         (LIBXSMM_DATATYPE_BF32 != LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) ) {
         if (( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) || LIBXSMM_DATATYPE_BF8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) &&  io_generated_code->arch >= LIBXSMM_X86_AVX512_DMR) {
           /* We are good */
+        } else if ( libxsmm_x86_is_f16_amx_flat_gemm( io_generated_code, &l_xgemm_desc_mod ) != 0 ) {
+          /* F16 A transpose on GNR AMX via the SW pipeline, as BF16 on SPR */
+        } else if ( (libxsmm_x86_is_f16_vnni_f32acc_gemm( io_generated_code->arch, &l_xgemm_desc_mod ) != 0) && ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) ) {
+          /* F16 A transpose on NVL via the 16bit stack transform into VNNI2 */
         } else if (( libxsmm_x86_is_fp8_gemm( &l_xgemm_desc_mod ) != 0 ) ) {
           /* 8-bit path via upfront stack reformatting to BF16/F32: AMX (SPR+) handles via setup_f8_ABC_tensors_to_stack_for_amx,
            * non-AMX archs (pre-SPR) handle via setup_f8_AB_tensors_to_stack in the AVX wrapper. Mixed A/B FP8
@@ -1172,6 +1181,10 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
          (LIBXSMM_DATATYPE_BF32 != LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) ) {
       if (( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) || LIBXSMM_DATATYPE_BF8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) && io_generated_code->arch >= LIBXSMM_X86_AVX512_DMR) {
         /* We are good */
+      } else if ( libxsmm_x86_is_f16_amx_flat_gemm( io_generated_code, &l_xgemm_desc_mod ) != 0 ) {
+        /* F16 A transpose on GNR AMX via the SW pipeline, as BF16 on SPR */
+      } else if ( (libxsmm_x86_is_f16_vnni_f32acc_gemm( io_generated_code->arch, &l_xgemm_desc_mod ) != 0) && ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) ) {
+        /* F16 A transpose on NVL via the 16bit stack transform into VNNI2 */
       } else if (( libxsmm_x86_is_fp8_gemm( &l_xgemm_desc_mod ) != 0 ) ) {
         /* 8-bit path: upfront stack reformatting to BF16/F32 handles TRANS_A on AMX (SPR+) and non-AMX (pre-SPR) archs.
          * Mixed A/B FP8 (AB_COMMON UNSUPPORTED) also lands here; DMR resolves it to the native atrans SW-pipeline. */
@@ -1294,14 +1307,17 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
       libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel_wrapper( io_generated_code, &l_xgemm_desc_mod );
     } else if ( ( ( io_generated_code->arch >= LIBXSMM_X86_AVX512_SPR ) && ( io_generated_code->arch < LIBXSMM_X86_ALLFEAT ) ) &&
          ( ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) ) ||
-           ( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) && io_generated_code->arch >= LIBXSMM_X86_AVX512_GNR) ||
+           /* F16 on ACE v1 follows the NVL paths (VDPPHPS, flat VCVTPH2PS) */
+           ( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) && io_generated_code->arch >= LIBXSMM_X86_AVX512_GNR &&
+             io_generated_code->arch != LIBXSMM_X86_AVX512_ACE1 ) ||
            ( LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype ) ) ||
            ( l_is_Abyte_Bi8_gemm > 0 ) ) &&
          /* I8/U8 flat (VNNI_A==0) has no dedicated AMX path on DMR and onwards; keep using the classic
           * AVX512 kernel (inline VNNI shuffle) exactly as on SPR/CLX instead of misrouting to AMX. */
          (((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) ||
           ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0 && io_generated_code->arch >= LIBXSMM_X86_AVX512_DMR &&
-           (LIBXSMM_DATATYPE_I8 != LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) && (l_is_Abyte_Bi8_gemm == 0))) ) {
+           (LIBXSMM_DATATYPE_I8 != LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) && (l_is_Abyte_Bi8_gemm == 0)) ||
+          (libxsmm_x86_is_f16_amx_flat_gemm( io_generated_code, &l_xgemm_desc_mod ) != 0)) ) {
       libxsmm_generator_gemm_amx_kernel_wrapper( io_generated_code, &l_xgemm_desc_mod );
     } else if ( ( ( io_generated_code->arch >= LIBXSMM_X86_AVX512_SPR ) && ( io_generated_code->arch < LIBXSMM_X86_ALLFEAT ) ) &&
                 ( (l_is_Abf8_Bbf16_gemm > 0 || l_is_Ahf8_Bbf16_gemm > 0 || l_is_Amxfp4_Bbf16_gemm > 0) || ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) || ( LIBXSMM_DATATYPE_BF8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) || ( LIBXSMM_DATATYPE_HF8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) || (l_is_mixed_fp8_gemm > 0))) {
@@ -1383,6 +1399,8 @@ void libxsmm_generator_gemm_inlineasm( const char*                    i_file_out
     l_generated_code.arch = LIBXSMM_X86_AVX512_CLX;
   } else if ( strcmp(i_arch, "cpx") == 0  ) {
     l_generated_code.arch = LIBXSMM_X86_AVX512_CPX;
+  } else if ( strcmp(i_arch, "nvl") == 0  ) {
+    l_generated_code.arch = LIBXSMM_X86_AVX512_NVL;
   } else if ( strcmp(i_arch, "spr") == 0  ) {
     l_generated_code.arch = LIBXSMM_X86_AVX512_SPR;
   } else if ( strcmp(i_arch, "gnr") == 0  ) {
@@ -1395,6 +1413,8 @@ void libxsmm_generator_gemm_inlineasm( const char*                    i_file_out
     l_generated_code.arch = LIBXSMM_X86_AVX512_VL256_CLX;
   } else if ( strcmp(i_arch, "avx512_vl256_cpx") == 0  ) {
     l_generated_code.arch = LIBXSMM_X86_AVX512_VL256_CPX;
+  } else if ( strcmp(i_arch, "avx512_vl256_nvl") == 0  ) {
+    l_generated_code.arch = LIBXSMM_X86_AVX512_VL256_NVL;
   } else {
     l_generated_code.arch = LIBXSMM_X86_GENERIC;
   }
@@ -1472,6 +1492,8 @@ void libxsmm_generator_gemm_directasm(const char*                     i_file_out
     l_generated_code.arch = LIBXSMM_X86_AVX512_CLX;
   } else if ( strcmp(i_arch, "cpx") == 0  ) {
     l_generated_code.arch = LIBXSMM_X86_AVX512_CPX;
+  } else if ( strcmp(i_arch, "nvl") == 0  ) {
+    l_generated_code.arch = LIBXSMM_X86_AVX512_NVL;
   } else if ( strcmp(i_arch, "spr") == 0  ) {
     l_generated_code.arch = LIBXSMM_X86_AVX512_SPR;
   } else if ( strcmp(i_arch, "gnr") == 0  ) {

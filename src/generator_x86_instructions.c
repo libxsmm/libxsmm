@@ -472,6 +472,7 @@ unsigned int libxsmm_x86_instruction_vec_is_hybrid( const unsigned int i_instr )
     case LIBXSMM_X86_INSTR_VPDPWSSD:
     case LIBXSMM_X86_INSTR_VPDPWSSDS:
     case LIBXSMM_X86_INSTR_VDPBF16PS:
+    case LIBXSMM_X86_INSTR_VDPPHPS:
     case LIBXSMM_X86_INSTR_VCVTNEPS2BF16:
     case LIBXSMM_X86_INSTR_VCVTNE2PS2BF16:
     case LIBXSMM_X86_INSTR_VMOVAPD_LD:
@@ -2919,6 +2920,10 @@ void libxsmm_x86_instruction_alu_imm( libxsmm_generated_code* io_generated_code,
        i_alu_instr == LIBXSMM_X86_INSTR_SUBQ)) {
     if ( i_alu_instr == LIBXSMM_X86_INSTR_MOVQ ) {
       libxsmm_x86_instruction_alu_imm_i64( io_generated_code, i_alu_instr, i_gp_reg_number, i_immediate );
+    } else if ( i_gp_reg_number == LIBXSMM_X86_GP_REG_RSP ) {
+      /* the push/pop of the temporary below would be relative to the RSP being modified */
+      LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_UNSUP_SIZE );
+      return;
     } else {
       /* Find a temp gpr */
       unsigned int l_tmp_reg = LIBXSMM_X86_GP_REG_R15;
@@ -3005,6 +3010,17 @@ void libxsmm_x86_instruction_alu_imm( libxsmm_generated_code* io_generated_code,
       unsigned int l_imm_bytes = 1 << ( (l_alu_instr >> 8) & 0x3 );
       unsigned int l_immediate = (unsigned int)i_immediate;
       unsigned int l_i = 0;
+      /* 64-bit operations sign-extend their imm32, all others may also take the unsigned range */
+      const int l_sext64 = ( l_alu_instr == LIBXSMM_X86_INSTR_ADDQ_RM_IMM32 || l_alu_instr == LIBXSMM_X86_INSTR_ANDQ_RM_IMM32 ||
+                             l_alu_instr == LIBXSMM_X86_INSTR_CMPQ_RM_IMM32 || l_alu_instr == LIBXSMM_X86_INSTR_IMULQ_IMM32 ||
+                             l_alu_instr == LIBXSMM_X86_INSTR_MOVQ_RM_IMM32 || l_alu_instr == LIBXSMM_X86_INSTR_ORQ_RM_IMM32 ||
+                             l_alu_instr == LIBXSMM_X86_INSTR_SUBQ_RM_IMM32 || l_alu_instr == LIBXSMM_X86_INSTR_XORQ_RM_IMM32 ) ? 1 : 0;
+      const long long l_imm_min = -(1LL << (8*l_imm_bytes - 1));
+      const long long l_imm_max = (l_sext64 != 0) ? ((1LL << (8*l_imm_bytes - 1)) - 1) : ((1LL << (8*l_imm_bytes)) - 1);
+      if ( (i_immediate < l_imm_min) || (i_immediate > l_imm_max) ) {
+        LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_UNSUP_SIZE );
+        return;
+      }
       for ( l_i = 0; l_i < l_imm_bytes; ++l_i ) {
         code[io_generated_code->code_size++] = (unsigned char)l_immediate;
         l_immediate = l_immediate >> 8;

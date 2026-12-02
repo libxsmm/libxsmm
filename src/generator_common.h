@@ -522,6 +522,9 @@
 #define LIBXSMM_X86_INSTR_VCVTNEPS2BF16    0x20062672
 #define LIBXSMM_X86_INSTR_VCVTNE2PS2BF16   0xf0072672
 
+/* AVX10.2 FP16 dot-product: EVEX.512.NP.0F38.W0 52 /r */
+#define LIBXSMM_X86_INSTR_VDPPHPS          0xf0042652
+
 /* AVX512 FP16 */
 #define LIBXSMM_X86_INSTR_VADDPH           0xf1045658
 #define LIBXSMM_X86_INSTR_VADDSH           0xf0065958
@@ -733,13 +736,13 @@
 #define LIBXSMM_X86_INSTR_VCVTNEOPH2PS     0x600420b0
 /* #define LIBXSMM_X86_INSTR_VCVTNEPS2BF16 is not needed as the encoding overlaps with EVEX */
 
-/* AVX2 Int8 VNNI will all sign combinations, AVX-VNNI-INT8 */
-#define LIBXSMM_X86_INSTR_VPDPBSUD         0x70062050
-#define LIBXSMM_X86_INSTR_VPDPBSUDS        0x70062051
-#define LIBXSMM_X86_INSTR_VPDPBSSD         0x70072050
-#define LIBXSMM_X86_INSTR_VPDPBSSDS        0x70072051
-#define LIBXSMM_X86_INSTR_VPDPBUUD         0x70042050
-#define LIBXSMM_X86_INSTR_VPDPBUUDS        0x70042051
+/* Int8 VNNI with all sign combinations: VEX AVX-VNNI-INT8 (SRF), EVEX AVX10.2 (NVL) */
+#define LIBXSMM_X86_INSTR_VPDPBSUD         0x30062650
+#define LIBXSMM_X86_INSTR_VPDPBSUDS        0x30062651
+#define LIBXSMM_X86_INSTR_VPDPBSSD         0x30072650
+#define LIBXSMM_X86_INSTR_VPDPBSSDS        0x30072651
+#define LIBXSMM_X86_INSTR_VPDPBUUD         0x30042650
+#define LIBXSMM_X86_INSTR_VPDPBUUDS        0x30042651
 
 /* AVX10.2 MOVRS */
 #define LIBXSMM_X86_INSTR_VMOVRSB          0xe007566f
@@ -1477,11 +1480,14 @@
 #define LIBXSMM_ERR_BCSC_BLOCK_SIZE       90054
 #define LIBXSMM_ERR_SCHED                 90055
 
-/* define some magic numbers (in bytes) for accessing the param structs
-   in the JIT code generators */
-#define LIBXSMM_MATRIX_ARG_OFFSET_PREFETCH            40
-#define LIBXSMM_MATRIX_ARG_OFFSET_RUNTIME_LD          32
-#define LIBXSMM_MATRIX_ARG_OFFSET_BRSTRIDE             8
+/* byte offsets for accessing the param structs in the JIT code generators */
+#define LIBXSMM_PARAM_OFFSET(TYPE, MEMBER)            ((int)offsetof(TYPE, MEMBER))
+#define LIBXSMM_MATRIX_ARG_OFFSET(FIELD)              LIBXSMM_PARAM_OFFSET(libxsmm_matrix_arg, FIELD)
+#define LIBXSMM_MATRIX_OP_ARG_OFFSET(FIELD)           LIBXSMM_PARAM_OFFSET(libxsmm_matrix_op_arg, FIELD)
+#define LIBXSMM_MEQN_PARAM_OFFSET(MEMBER)             LIBXSMM_PARAM_OFFSET(libxsmm_meqn_param, MEMBER)
+#define LIBXSMM_MATRIX_ARG_OFFSET_PREFETCH            LIBXSMM_MATRIX_ARG_OFFSET(senary)
+#define LIBXSMM_MATRIX_ARG_OFFSET_RUNTIME_LD          LIBXSMM_MATRIX_ARG_OFFSET(quinary)
+#define LIBXSMM_MATRIX_ARG_OFFSET_BRSTRIDE            LIBXSMM_MATRIX_ARG_OFFSET(secondary)
 
 #define LIBXSMM_HANDLE_ERROR(GENERATED_CODE, ERROR_CODE) libxsmm_handle_error( \
   GENERATED_CODE, ERROR_CODE, LIBXSMM_FUNCNAME, __FILE__, __LINE__, 1 < libxsmm_ninit ? libxsmm_verbosity : 1)
@@ -1910,6 +1916,7 @@ LIBXSMM_EXTERN_C typedef struct libxsmm_mateltwise_kernel_config_struct {
   unsigned int vec_ones;
   unsigned int vec_neg_ones;
   unsigned int vec_halves;
+  unsigned int vec_sqrt_half;
   unsigned int mask_hi;
   unsigned int mask_lo;
   unsigned int blend_tmp_mask;
@@ -2485,12 +2492,6 @@ LIBXSMM_API_INTERN unsigned int libxsmm_compute_equalized_blocking(
   unsigned int* o_range_1, unsigned int* o_block_1,
   unsigned int* o_range_2, unsigned int* o_block_2 );
 
-typedef enum libxsmm_ulp_precision {
-  LIBXSMM_ULP_PRECISION_HALF_ULP, /* rounded correctly */
-  LIBXSMM_ULP_PRECISION_ONE_ULP, /* perfect except for last bit */
-  LIBXSMM_ULP_PRECISION_ESTIMATE /* can be pretty bad, but should have the correct order of magnitude */
-} libxsmm_ulp_precision;
-
 typedef union libxsmm_ref_code_pointer {
   void (*ptr_gemm_fn)(void*, const libxsmm_gemm_descriptor*);
   void (*ptr_eltw_fn)(void*, const libxsmm_meltw_descriptor *i_mateltwise_desc);
@@ -2500,10 +2501,11 @@ typedef union libxsmm_ref_code_pointer {
   intptr_t ival;
 } libxsmm_ref_code_pointer;
 
-/** returns the targeted precision for kernels, e.g. 1 for 1 ulp (close to perfect), 0.5 for half an ulp (perfect), or estimate for just an estimate
- * can be set with the environment variable LIBXSMM_ULP_PRECISION={0.5, 1, ESTIMATE}
+/** Library-wide approximate-math control: returns 1 (default) if fast approximations
+ * (e.g. reciprocal/rsqrt estimates, low-order exp) may be used, 0 if LIBXSMM_FAST_MATH_OFF
+ * is set to a non-zero value (IEEE div/sqrt and the most accurate available exp).
  */
-LIBXSMM_API_INTERN libxsmm_ulp_precision libxsmm_get_ulp_precision(void);
+LIBXSMM_API_INTERN int libxsmm_generator_fast_math(void);
 
 LIBXSMM_API_INTERN int LIBXSMM_GEMM_GETENUM_A_PREC(const unsigned char *datatype);
 LIBXSMM_API_INTERN int LIBXSMM_GEMM_GETENUM_B_PREC(const unsigned char *datatype);
@@ -2517,6 +2519,10 @@ LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ld_gemm( const libxsmm_gemm_descri
 LIBXSMM_API_INTERN int libxsmm_is_runtime_set_lda_gemm( const libxsmm_gemm_descriptor* i_xgemm_desc );
 LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ldb_gemm( const libxsmm_gemm_descriptor* i_xgemm_desc );
 LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ldc_gemm( const libxsmm_gemm_descriptor* i_xgemm_desc );
+/** Returns non-zero if an operand of ld * extent elements of scale bytes is smaller than 2 GiB (overflow-safe). */
+LIBXSMM_API_INTERN int libxsmm_operand_fits_int32( const long long i_ld, const long long i_extent, const long long i_scale );
+/** Returns non-zero if every packed-GEMM operand (layout: LIBXSMM_PACKED_GEMM_REFERENCE_*) is smaller than 2 GiB (32-bit displacements and immediates). */
+LIBXSMM_API_INTERN int libxsmm_packed_gemm_shape_fits_int32( const libxsmm_gemm_descriptor* i_xgemm_desc, const unsigned int i_packed_width, const unsigned int i_layout );
 
 /** Returns true if the given datatype enumerator is an unsigned integer type. */
 LIBXSMM_API_INTERN int LIBXSMM_DATATYPE_IS_UNSIGNED(const int datatype);

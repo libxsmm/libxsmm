@@ -11,6 +11,7 @@
 #include <libxsmm_cpuid.h>
 #include <libxsmm_generator.h>
 #include <libxsmm_sync.h>
+#include "generator_common.h"
 #include "libxsmm_main.h"
 #include <ctype.h>
 #if !defined(_WIN32)
@@ -288,6 +289,14 @@ LIBXSMM_API int libxsmm_cpuid_x86(libxsmm_cpuid_info* info)
                     LIBXSMM_CPUID_X86(7, 1/*ecx*/, eax, ebx, ecx2, edx2);
                     if (LIBXSMM_CPUID_CHECK(eax, 0x00000020)) { /* BF16 */
                       feature_cpu = LIBXSMM_X86_AVX512_CPX;
+                      /* AVX10(CPUID.(EAX=07H,ECX=1):EDX[19]), version: CPUID.(EAX=24H,ECX=0):EBX[7:0] */
+                      if (LIBXSMM_CPUID_CHECK(edx2, 0x00080000) && 0x24 <= maxleaf) {
+                        unsigned int eax3, ebx3, ecx3, edx3;
+                        LIBXSMM_CPUID_X86(0x24, 0/*ecx*/, eax3, ebx3, ecx3, edx3);
+                        if (2 <= (ebx3 & 0xFF)) { /* AVX10.2 */
+                          feature_cpu = LIBXSMM_X86_AVX512_NVL;
+                        }
+                      }
                       if (LIBXSMM_CPUID_CHECK(edx, 0x03400000)) { /* AMX-TILE, AMX-INT8, AMX-BF16 */
                         feature_cpu = LIBXSMM_X86_AVX512_SPR;
                         if (LIBXSMM_CPUID_CHECK(eax, 0x00200000)) { /* AMX-FP16 */
@@ -365,7 +374,7 @@ LIBXSMM_API int libxsmm_cpuid_x86(libxsmm_cpuid_info* info)
           if (LIBXSMM_CPUID_CHECK(eax, 0x00000006)) { /* OS XSAVE 256-bit */
             feature_os = LIBXSMM_MIN(LIBXSMM_X86_AVX2_SRF, feature_cpu);
             if (LIBXSMM_CPUID_CHECK(eax, 0x000000E0)) { /* OS XSAVE 512-bit */
-              feature_os = LIBXSMM_MIN(LIBXSMM_X86_AVX512_CPX, feature_cpu);
+              feature_os = LIBXSMM_MIN(LIBXSMM_X86_AVX512_NVL, feature_cpu);
               if (LIBXSMM_X86_AVX512_SPR <= feature_cpu && 7 <= maxleaf
                 && LIBXSMM_CPUID_CHECK(eax, 0x00060000)) /* OS XSAVE 512-bit */
               {
@@ -489,6 +498,9 @@ LIBXSMM_API const char* libxsmm_cpuid_name(int id)
     case LIBXSMM_X86_AVX512_SPR: {
       target_arch = "spr";
     } break;
+    case LIBXSMM_X86_AVX512_NVL: {
+      target_arch = "nvl";
+    } break;
     case LIBXSMM_X86_AVX512_CPX: {
       target_arch = "cpx";
     } break;
@@ -506,6 +518,9 @@ LIBXSMM_API const char* libxsmm_cpuid_name(int id)
     } break;
     case LIBXSMM_X86_AVX512_VL256_CPX: {
       target_arch = "avx512_vl256_cpx";
+    } break;
+    case LIBXSMM_X86_AVX512_VL256_NVL: {
+      target_arch = "avx512_vl256_nvl";
     } break;
     case LIBXSMM_X86_AVX2_SRF: {
       target_arch = "srf";
@@ -595,7 +610,10 @@ LIBXSMM_API int libxsmm_cpuid_id(const char* arch)
 {
   int target_archid = LIBXSMM_TARGET_ARCH_UNKNOWN;
 
-  if (strcmp(arch, "avx512_vl256_cpx") == 0) {
+  if (strcmp(arch, "avx512_vl256_nvl") == 0) {
+    target_archid = LIBXSMM_X86_AVX512_VL256_NVL;
+  }
+  else if (strcmp(arch, "avx512_vl256_cpx") == 0) {
     target_archid = LIBXSMM_X86_AVX512_VL256_CPX;
   }
   else if (strcmp(arch, "avx512_vl256_clx") == 0) {
@@ -618,6 +636,9 @@ LIBXSMM_API int libxsmm_cpuid_id(const char* arch)
   }
   else if (strcmp(arch, "spr") == 0) {
     target_archid = LIBXSMM_X86_AVX512_SPR;
+  }
+  else if (strcmp(arch, "nvl") == 0) {
+    target_archid = LIBXSMM_X86_AVX512_NVL;
   }
   else if (strcmp(arch, "cpx") == 0) {
     target_archid = LIBXSMM_X86_AVX512_CPX;
@@ -763,18 +784,7 @@ LIBXSMM_API int libxsmm_cpuid_vlen32(int id)
 }
 
 LIBXSMM_API int libxsmm_cpuid_x86_use_high_prec_eltwise_approx(void) {
-  int result = 0;
-#if defined(LIBXSMM_PLATFORM_X86)
-  const char *const l_env_x86_use_high_prec_eltwise_approx = getenv("LIBXSMM_X86_HINT_USE_HIGH_PREC_ELTWISE_APPROX");
-  if ( 0 == l_env_x86_use_high_prec_eltwise_approx ) {
-    result = 0;
-  } else {
-    if ( atoi(l_env_x86_use_high_prec_eltwise_approx) != 0 ) {
-      result = 1;
-    }
-  }
-#endif
-  return result;
+  return (0 == libxsmm_generator_fast_math()) ? 1 : 0;
 }
 
 LIBXSMM_API int libxsmm_cpuid_x86_amx_gemm_enforce_mx1_tile_blocking(void) {
@@ -851,43 +861,19 @@ LIBXSMM_API int libxsmm_cpuid_dot_pack_factor(libxsmm_datatype datatype)
     result = 1;
   }
 # else
-  if ( (type == LIBXSMM_DATATYPE_BF16) ||
-       (type == LIBXSMM_DATATYPE_F16)  ||
-       (type == LIBXSMM_DATATYPE_I16)     ) {
-    result = 4;
-  } else if ( (type == LIBXSMM_DATATYPE_BF8) ||
-              (type == LIBXSMM_DATATYPE_HF8) ||
-              (type == LIBXSMM_DATATYPE_I8)     ) {
-    result = 8;
-  } else {
-    result = 1;
-  }
-  if ( libxsmm_cpuid_arm_use_bfdot() != 0 ) {
-    if ( (type == LIBXSMM_DATATYPE_BF16) ||
-         (type == LIBXSMM_DATATYPE_F16)  ||
-         (type == LIBXSMM_DATATYPE_I16)     ) {
-      result = 2;
-    } else if ( (type == LIBXSMM_DATATYPE_BF8) ||
-                (type == LIBXSMM_DATATYPE_HF8) ||
-                (type == LIBXSMM_DATATYPE_I8)     ) {
-      result = 4;
-    }
-  } else if ( libxsmm_cpuid_arm_use_i8dot() != 0 ) {
-    if ( type == LIBXSMM_DATATYPE_I16 ) {
-      result = 2;
-    } else if ( (type == LIBXSMM_DATATYPE_BF8) ||
-                (type == LIBXSMM_DATATYPE_I8)     ) {
-      result = 4;
-    }
-  } else {
-    if ( (type == LIBXSMM_DATATYPE_BF16) ||
-         (type == LIBXSMM_DATATYPE_F16)  ||
-         (type == LIBXSMM_DATATYPE_I16)     ) {
-      result = 4;
-    } else if ( (type == LIBXSMM_DATATYPE_BF8) ||
-                (type == LIBXSMM_DATATYPE_HF8) ||
-                (type == LIBXSMM_DATATYPE_I8)     ) {
-      result = 8;
+  {
+    /* must match libxsmm_generator_gemm_aarch64_use_mmla: BFDOT keys 16-bit, I8DOT keys int8 */
+    const int l_bfdot = libxsmm_cpuid_arm_use_bfdot(), l_i8dot = libxsmm_cpuid_arm_use_i8dot();
+    if ( (type == LIBXSMM_DATATYPE_BF16) || (type == LIBXSMM_DATATYPE_F16) ) {
+      result = (0 != l_bfdot) ? 2 : 4;
+    } else if ( type == LIBXSMM_DATATYPE_I16 ) {
+      result = ((0 != l_bfdot) || (0 != l_i8dot)) ? 2 : 4;
+    } else if ( type == LIBXSMM_DATATYPE_I8 ) {
+      result = (0 != l_i8dot) ? 4 : 8;
+    } else if ( type == LIBXSMM_DATATYPE_BF8 ) {
+      result = ((0 != l_bfdot) || (0 != l_i8dot)) ? 4 : 8;
+    } else if ( type == LIBXSMM_DATATYPE_HF8 ) {
+      result = (0 != l_bfdot) ? 4 : 8;
     } else {
       result = 1;
     }

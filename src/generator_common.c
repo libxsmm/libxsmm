@@ -424,6 +424,10 @@ void libxsmm_get_x86_instr_name( const unsigned int i_instr_number,
     case LIBXSMM_X86_INSTR_VDPBF16PS:
       libxsmm_strncpy(o_instr_name, "vdpbf16ps", i_instr_name_max_length, 9 );
       break;
+    /* AVX10.2, FP16 dot-product */
+    case LIBXSMM_X86_INSTR_VDPPHPS:
+      libxsmm_strncpy(o_instr_name, "vdpphps", i_instr_name_max_length, 7 );
+      break;
     case LIBXSMM_X86_INSTR_VCVTNEPS2BF16:
       libxsmm_strncpy(o_instr_name, "vcvtneps2bf16", i_instr_name_max_length, 13 );
       break;
@@ -1520,20 +1524,9 @@ LIBXSMM_API_INTERN unsigned int libxsmm_compute_equalized_blocking(
   return l_ret;
 }
 
-LIBXSMM_API_INTERN libxsmm_ulp_precision libxsmm_get_ulp_precision(void) {
-  static libxsmm_ulp_precision precision = LIBXSMM_ULP_PRECISION_HALF_ULP;
-  static int hasBeenInited = 0;
-  if (0 == hasBeenInited) {
-    const char *const env = getenv("LIBXSMM_ULP_PRECISION");
-    if (NULL != env) {
-      const double p = atof(env); /* alternatively to atof, we could use strcmp */
-      if (0.5 >= p) precision = LIBXSMM_ULP_PRECISION_HALF_ULP;
-      else if (1.0 >= p) precision = LIBXSMM_ULP_PRECISION_ONE_ULP;
-      else precision = LIBXSMM_ULP_PRECISION_ESTIMATE;
-    }
-    hasBeenInited = 1;
-  }
-  return precision;
+LIBXSMM_API_INTERN int libxsmm_generator_fast_math(void) {
+  const char *const env = getenv("LIBXSMM_FAST_MATH_OFF");
+  return (NULL == env || 0 == atoi(env)) ? 1 : 0;
 }
 
 LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ld_gemm( const libxsmm_gemm_descriptor* i_xgemm_desc ) {
@@ -1577,5 +1570,30 @@ LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ldc_gemm( const libxsmm_gemm_descr
   }
 
   return result;
+}
+
+LIBXSMM_API_INTERN int libxsmm_operand_fits_int32( const long long i_ld, const long long i_extent, const long long i_scale ) {
+  /* ld * extent * scale < 2 GiB, evaluated without forming the (possibly overflowing) product */
+  const long long l_max = 0x7FFFFFFF;
+  if ( (0 >= i_ld) || (0 >= i_extent) || (0 >= i_scale) ) return 1;
+  return (i_ld <= (l_max / i_scale) / i_extent) ? 1 : 0;
+}
+
+LIBXSMM_API_INTERN int libxsmm_packed_gemm_shape_fits_int32( const libxsmm_gemm_descriptor* i_xgemm_desc, const unsigned int i_packed_width, const unsigned int i_layout ) {
+  const long long l_m = (long long)i_xgemm_desc->m, l_n = (long long)i_xgemm_desc->n, l_k = (long long)i_xgemm_desc->k;
+  const long long l_lda = (long long)i_xgemm_desc->lda, l_ldb = (long long)i_xgemm_desc->ldb, l_ldc = (long long)i_xgemm_desc->ldc;
+  const long long l_size = LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc->datatype ) );
+  const long long l_packed = (long long)i_packed_width * l_size;
+  /* operand extents follow the layouts of libxsmm_reference_packed_gemm */
+  if ( LIBXSMM_PACKED_GEMM_REFERENCE_AC_RM == i_layout ) {
+    return ( libxsmm_operand_fits_int32( l_lda, l_m, l_packed ) && libxsmm_operand_fits_int32( l_ldb, l_k, l_size ) &&
+             libxsmm_operand_fits_int32( l_ldc, l_m, l_packed ) ) ? 1 : 0;
+  } else if ( LIBXSMM_PACKED_GEMM_REFERENCE_BC_RM == i_layout ) {
+    return ( libxsmm_operand_fits_int32( l_lda, l_m, l_size ) && libxsmm_operand_fits_int32( l_ldb, l_k, l_packed ) &&
+             libxsmm_operand_fits_int32( l_ldc, l_m, l_packed ) ) ? 1 : 0;
+  } else { /* LIBXSMM_PACKED_GEMM_REFERENCE_SOA */
+    return ( libxsmm_operand_fits_int32( l_lda, l_k, l_packed ) && libxsmm_operand_fits_int32( l_ldb, l_n, l_packed ) &&
+             libxsmm_operand_fits_int32( l_ldc, l_n, l_packed ) ) ? 1 : 0;
+  }
 }
 

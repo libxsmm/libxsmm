@@ -486,6 +486,160 @@ void setup_tpp_kernel_and_param_struct( libxsmm_meltwfunction_unary *res_kernel,
   *res_unary_param2 = params2;
 }
 
+LIBXSMM_INLINE
+void ncnc_convert_from_f32( const float* in, void* out, size_t len, libxsmm_datatype dtype ) {
+  if (dtype == LIBXSMM_DATATYPE_BF16) {
+    libxsmm_rne_convert_fp32_bf16( in, (libxsmm_bfloat16*)out, len );
+  } else if (dtype == LIBXSMM_DATATYPE_F16) {
+    libxsmm_rne_convert_fp32_f16( in, (libxsmm_float16*)out, len );
+  } else if (dtype == LIBXSMM_DATATYPE_BF8) {
+    libxsmm_rne_convert_fp32_bf8( in, (libxsmm_bfloat8*)out, len );
+  } else if (dtype == LIBXSMM_DATATYPE_HF8) {
+    libxsmm_rne_convert_fp32_hf8( in, (libxsmm_hfloat8*)out, len );
+  } else {
+    memcpy( out, in, sizeof(float)*len );
+  }
+}
+
+LIBXSMM_INLINE
+void ncnc_convert_to_f32( const void* in, float* out, size_t len, libxsmm_datatype dtype ) {
+  if (dtype == LIBXSMM_DATATYPE_BF16) {
+    libxsmm_convert_bf16_f32( (const libxsmm_bfloat16*)in, out, len );
+  } else if (dtype == LIBXSMM_DATATYPE_F16) {
+    libxsmm_convert_f16_f32( (const libxsmm_float16*)in, out, len );
+  } else if (dtype == LIBXSMM_DATATYPE_BF8) {
+    libxsmm_convert_bf8_f32( (const libxsmm_bfloat8*)in, out, len );
+  } else if (dtype == LIBXSMM_DATATYPE_HF8) {
+    libxsmm_convert_hf8_f32( (const libxsmm_hfloat8*)in, out, len );
+  } else {
+    memcpy( out, in, sizeof(float)*len );
+  }
+}
+
+/* Column reduction (add) of an NCNC-blocked tensor: in is [N/bn][C/bc][bn][bc], the kernel reduces the first C-block to bc values */
+LIBXSMM_INLINE
+int test_reduce_ncnc( libxsmm_blasint bc, libxsmm_blasint N, libxsmm_blasint C, libxsmm_blasint bn,
+                      libxsmm_datatype dtype_in, libxsmm_datatype dtype_out, unsigned int iters, double check ) {
+  /* the reference fallback writes all C outputs */
+  const size_t out_len = (size_t)C + 16;
+  const size_t size_in = LIBXSMM_TYPESIZE(dtype_in), size_out = LIBXSMM_TYPESIZE(dtype_out);
+  float *sinp = NULL, *ref_out = NULL, *out_f32 = NULL;
+  char *inp = NULL, *out = NULL, *out_init = NULL, *ref_out_lp = NULL;
+  libxsmm_meltw_unary_shape unary_shape;
+  libxsmm_meltwfunction_unary kernel = NULL;
+  libxsmm_meltw_unary_param unary_param;
+  libxsmm_matdiff_info norms;
+  libxsmm_timer_tickint l_start, l_end;
+  libxsmm_blasint ic, iN, i_n;
+  unsigned int k;
+  int result = EXIT_SUCCESS;
+
+  if ( (bc <= 0) || (bn <= 0) || (N % bn != 0) || (C % bc != 0) ) {
+    fprintf(stderr, "NCNC reduce requires N %% bn == 0 and C %% bc == 0 (bc=%i N=%i C=%i bn=%i)\n", (int)bc, (int)N, (int)C, (int)bn);
+    return EXIT_FAILURE;
+  }
+  if ( ((dtype_in  != LIBXSMM_DATATYPE_F32) && (dtype_in  != LIBXSMM_DATATYPE_BF16) && (dtype_in  != LIBXSMM_DATATYPE_F16) &&
+        (dtype_in  != LIBXSMM_DATATYPE_BF8) && (dtype_in  != LIBXSMM_DATATYPE_HF8)) ||
+       ((dtype_out != LIBXSMM_DATATYPE_F32) && (dtype_out != LIBXSMM_DATATYPE_BF16) && (dtype_out != LIBXSMM_DATATYPE_F16) &&
+        (dtype_out != LIBXSMM_DATATYPE_BF8) && (dtype_out != LIBXSMM_DATATYPE_HF8)) ) {
+    fprintf(stderr, "NCNC reduce supports F32, BF16, F16, BF8 and HF8\n");
+    return EXIT_FAILURE;
+  }
+
+  sinp       = (float*) malloc( sizeof(float)*N*C );
+  ref_out    = (float*) malloc( sizeof(float)*out_len );
+  out_f32    = (float*) malloc( sizeof(float)*out_len );
+  inp        = (char*)  malloc( size_in*N*C );
+  out        = (char*)  malloc( size_out*out_len );
+  out_init   = (char*)  malloc( size_out*out_len );
+  ref_out_lp = (char*)  malloc( size_out*out_len );
+
+  /* round the input to its datatype so that the reference sees the same values */
+  sfill_matrix( sinp, (unsigned int)C, (unsigned int)C, (unsigned int)N );
+  ncnc_convert_from_f32( sinp, inp, (size_t)N*C, dtype_in );
+  ncnc_convert_to_f32( inp, sinp, (size_t)N*C, dtype_in );
+
+  /* poison the output to detect stores beyond bc */
+  for ( k = 0; k < out_len; k++ ) {
+    out_f32[k] = 1000.0f + (float)k;
+  }
+  ncnc_convert_from_f32( out_f32, out_init, out_len, dtype_out );
+  memcpy( out, out_init, size_out*out_len );
+
+  for ( ic = 0; ic < bc; ic++ ) {
+    float sum = 0.0f;
+    for ( iN = 0; iN < N/bn; iN++ ) {
+      for ( i_n = 0; i_n < bn; i_n++ ) {
+        sum += sinp[iN*C*bn + i_n*bc + ic];
+      }
+    }
+    ref_out[ic] = sum;
+  }
+  ncnc_convert_from_f32( ref_out, ref_out_lp, (size_t)bc, dtype_out );
+
+  unary_shape = libxsmm_create_meltw_unary_shape( bc, bn, C, N, dtype_in, dtype_out, LIBXSMM_DATATYPE_F32 );
+  kernel = libxsmm_dispatch_meltw_unary( LIBXSMM_MELTW_TYPE_UNARY_REDUCE_X_OP_ADD_NCNC_FORMAT, unary_shape, LIBXSMM_MELTW_FLAG_UNARY_REDUCE_COLS );
+  if ( kernel == NULL ) {
+    fprintf( stderr, "JIT for NCNC REDUCE TPP failed. Bailing...!\n");
+    exit(-1);
+  }
+  libxsmm_get_kernel_info((const void*)(uintptr_t) kernel, &info);
+  is_reference_kernel = info.is_reference_kernel;
+
+  memset( &unary_param, 0, sizeof(unary_param) );
+  unary_param.in.primary  = (void*)inp;
+  unary_param.out.primary = (void*)out;
+  kernel( &unary_param );
+
+  printf("##########################################\n");
+  printf("#   Correctness - Eltwise reduce NCNC    #\n");
+  printf("##########################################\n");
+  libxsmm_matdiff_clear( &norms );
+  libxsmm_matdiff( &norms, dtype_out, bc, 1, ref_out_lp, out, 0, 0 );
+  printf("L1 reference  : %.25g\n", norms.l1_ref);
+  printf("L1 test       : %.25g\n", norms.l1_tst);
+  printf("L2 abs.error  : %.24f\n", norms.l2_abs);
+  printf("L2 rel.error  : %.24f\n", norms.l2_rel);
+  printf("Linf abs.error: %.24f\n", norms.linf_abs);
+  printf("Linf rel.error: %.24f\n", norms.linf_rel);
+  printf("Check-norm    : %.24f\n\n", norms.normf_rel);
+
+  {
+    const char *const env_check_scale = getenv("CHECK_SCALE");
+    const double check_scale = LIBXSMM_ABS(NULL == env_check_scale ? 1.0 : atof(env_check_scale));
+    if (LIBXSMM_NEQ(0, check) && (check < 100.0 * check_scale * norms.normf_rel)) {
+      fprintf(stdout, "FAILED unary reduce NCNC with an error of %f%%!\n", 100.0 * norms.normf_rel);
+      result = EXIT_FAILURE;
+    }
+  }
+  if ( (result == EXIT_SUCCESS) && (is_reference_kernel == 0) &&
+       (0 != memcmp( out + size_out*bc, out_init + size_out*bc, size_out*(out_len - bc) )) ) {
+    fprintf(stdout, "FAILED unary reduce NCNC: stores beyond the %i outputs!\n", (int)bc);
+    result = EXIT_FAILURE;
+  }
+
+  l_start = libxsmm_timer_tick();
+  for ( k = 0; k < iters; k++ ) {
+    kernel( &unary_param );
+  }
+  l_end = libxsmm_timer_tick();
+  if ( iters > 0 ) printf("Optimized time = %.5g\n", libxsmm_timer_duration(l_start, l_end));
+
+  free( sinp );
+  free( ref_out );
+  free( out_f32 );
+  free( inp );
+  free( out );
+  free( out_init );
+  free( ref_out_lp );
+
+  if ( result != EXIT_SUCCESS ) {
+    exit(EXIT_FAILURE);
+  }
+  printf("SUCCESS unary reduce NCNC\n");
+  return libxsmm_return_success_code(is_reference_kernel);
+}
+
 int main(int argc, char* argv[])
 {
   unsigned int m = 64, n = 64, reduce_elts = 1, reduce_elts_squared = 1, reduce_rows = 1, result_size, result_size_check, j, k, iters = 0, reduce_op = 0;
@@ -513,7 +667,9 @@ int main(int argc, char* argv[])
   libxsmm_timer_tickint l_start, l_end;
   double l_total = 0.0, l_total2 = 0.0;
   unsigned int reduce_on_outputs = 0;
+  unsigned int ncnc_bn = 0;
   char* dt = NULL;
+  char* dt_out = NULL;
   libxsmm_datatype dtype = LIBXSMM_DATATYPE_UNSUPPORTED;
 
   const char *const env_check = getenv("CHECK");
@@ -538,6 +694,15 @@ int main(int argc, char* argv[])
   if ( argc > 11 ) record_idx = atoi(argv[11]);
   if ( argc > 12 ) reduce_on_outputs = atoi(argv[12]);
   if ( argc > 13 ) iters = atoi(argv[13]);
+  /* NCNC column reduction: m = bc, n = N, ld_in = C, argv[14] = bn, argv[15] = optional output datatype */
+  if ( argc > 14 ) ncnc_bn = atoi(argv[14]);
+  if ( argc > 15 ) dt_out = argv[15];
+
+  if ( ncnc_bn > 0 ) {
+    const libxsmm_datatype dtype_in = char_to_libxsmm_datatype( dt );
+    printf("CL is: %u %u %i NCNC bn=%u %s %s %u\n", m, n, ld_in, ncnc_bn, dt, (NULL != dt_out) ? dt_out : dt, iters);
+    return test_reduce_ncnc( m, n, ld_in, ncnc_bn, dtype_in, (NULL != dt_out) ? char_to_libxsmm_datatype( dt_out ) : dtype_in, iters, check );
+  }
 
   printf("CL is: %u %u %i %u %u %u %u %s %llu %u %u %u %u\n", m, n, ld_in, reduce_elts, reduce_elts_squared, reduce_rows, reduce_op, dt, n_cols_idx, idx_type, record_idx, reduce_on_outputs, iters);
 

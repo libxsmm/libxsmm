@@ -2971,8 +2971,8 @@ LIBXSMM_INLINE void NAME(const TYPE* a, const TYPE* b, TYPE* c, \
     for (mi = 0; mi < m; ++mi) { \
       for (ni = 0; ni < n; ++ni) { \
         for (ri = 0; ri < r; ++ri) { \
-          const libxsmm_blasint ci = (LIBXSMM_PACKED_GEMM_REFERENCE_SOA == layout) \
-            ? (ni*ldc*r + mi*r + ri) : (mi*ldc*r + ni*r + ri); \
+          const long long ci = (LIBXSMM_PACKED_GEMM_REFERENCE_SOA == layout) \
+            ? ((long long)ni*ldc*r + (long long)mi*r + ri) : ((long long)mi*ldc*r + (long long)ni*r + ri); \
           c[ci] = (TYPE)0; \
         } \
       } \
@@ -2982,13 +2982,13 @@ LIBXSMM_INLINE void NAME(const TYPE* a, const TYPE* b, TYPE* c, \
     for (mi = 0; mi < m; ++mi) { \
       for (ni = 0; ni < n; ++ni) { \
         for (ri = 0; ri < r; ++ri) { \
-          libxsmm_blasint ai, bi, ci; \
+          long long ai, bi, ci; /* 64-bit: this kernel is also the fallback for operands of 2 GiB or more */ \
           if (LIBXSMM_PACKED_GEMM_REFERENCE_AC_RM == layout) { \
-            ai = mi*lda*r + ki*r + ri; bi = ki*ldb + ni;         ci = mi*ldc*r + ni*r + ri; \
+            ai = (long long)mi*lda*r + (long long)ki*r + ri; bi = (long long)ki*ldb + ni; ci = (long long)mi*ldc*r + (long long)ni*r + ri; \
           } else if (LIBXSMM_PACKED_GEMM_REFERENCE_BC_RM == layout) { \
-            ai = mi*lda + ki;          bi = ki*ldb*r + ni*r + ri; ci = mi*ldc*r + ni*r + ri; \
+            ai = (long long)mi*lda + ki; bi = (long long)ki*ldb*r + (long long)ni*r + ri; ci = (long long)mi*ldc*r + (long long)ni*r + ri; \
           } else { /* LIBXSMM_PACKED_GEMM_REFERENCE_SOA */ \
-            ai = ki*lda*r + mi*r + ri; bi = ni*ldb*r + ki*r + ri; ci = ni*ldc*r + mi*r + ri; \
+            ai = (long long)ki*lda*r + (long long)mi*r + ri; bi = (long long)ni*ldb*r + (long long)ki*r + ri; ci = (long long)ni*ldc*r + (long long)mi*r + ri; \
           } \
           c[ci] += a[ai] * b[bi]; \
         } \
