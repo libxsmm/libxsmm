@@ -182,7 +182,8 @@ LIBXSMM_API int libxsmm_cpuid_arm_m4_use_neon_non_gemm(void){
 
 LIBXSMM_API int libxsmm_cpuid_arm(libxsmm_cpuid_info* info)
 {
-  int result = LIBXSMM_TARGET_ARCH_UNKNOWN;
+  /* volatile: modified across the setjmp-based feature probes */
+  volatile int result = LIBXSMM_TARGET_ARCH_UNKNOWN;
 #if defined(LIBXSMM_PLATFORM_AARCH64)
   /* the first caller detects; concurrent callers wait until the result including all features is published */
   static int detected = LIBXSMM_TARGET_ARCH_UNKNOWN, detect_ticket = 0, detect_done = 0;
