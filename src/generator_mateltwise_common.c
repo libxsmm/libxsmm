@@ -119,3 +119,14 @@ unsigned int libxsmm_generator_mateltwise_is_binary_cmp_op( const libxsmm_meltw_
   }
   return result;
 }
+
+LIBXSMM_API_INTERN
+unsigned int libxsmm_generator_mateltwise_is_int_select( const libxsmm_meltw_descriptor*         i_mateltwise_desc) {
+  const int l_dtype = LIBXSMM_GETENUM_SIGNED_DATATYPE(libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0));
+  return ( (LIBXSMM_MELTW_OPERATION_TERNARY == libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc)) &&
+           (LIBXSMM_MELTW_TYPE_TERNARY_SELECT == libxsmm_meltw_descriptor_get_param(i_mateltwise_desc)) &&
+           ((LIBXSMM_DATATYPE_I8 == l_dtype) || (LIBXSMM_DATATYPE_I16 == l_dtype) || (LIBXSMM_DATATYPE_I32 == l_dtype) || (LIBXSMM_DATATYPE_I64 == l_dtype)) &&
+           (l_dtype == LIBXSMM_GETENUM_SIGNED_DATATYPE(libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1))) &&
+           (l_dtype == LIBXSMM_GETENUM_SIGNED_DATATYPE(libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT))) &&
+           (l_dtype == LIBXSMM_GETENUM_SIGNED_DATATYPE(libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP))) ) ? 1 : 0;
+}
