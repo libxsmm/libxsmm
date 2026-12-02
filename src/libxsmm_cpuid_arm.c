@@ -189,8 +189,8 @@ LIBXSMM_API int libxsmm_cpuid_arm(libxsmm_cpuid_info* info)
   static int detected = LIBXSMM_TARGET_ARCH_UNKNOWN, detect_ticket = 0, detect_done = 0;
   libxsmm_cpuid_info cpuid_info;
   size_t model_size = 0;
+  LIBXSMM_UNUSED(model_size); /* only read by the register-probe path's MODEL_FALLBACK */
 # if !defined(LIBXSMM_CPUID_ARM_MODEL_FALLBACK)
-  LIBXSMM_UNUSED(model_size);
   if (NULL != info)
 # endif
   {
