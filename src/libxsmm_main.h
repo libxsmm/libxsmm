@@ -130,6 +130,7 @@
       (((CRN) & 15) << 7) | \
       (((CRM) & 15) << 3) | \
       (((OP2) & 7) << 0))
+#   define ID_AA64ISAR0_EL1 LIBXSMM_ARM_ENC16(0b11, 0b000, 0b0000, 0b0110, 0b000)
 #   define ID_AA64ISAR1_EL1 LIBXSMM_ARM_ENC16(0b11, 0b000, 0b0000, 0b0110, 0b001)
 #   define ID_AA64PFR0_EL1  LIBXSMM_ARM_ENC16(0b11, 0b000, 0b0000, 0b0100, 0b000)
 #   define MIDR_EL1         LIBXSMM_ARM_ENC16(0b11, 0b000, 0b0000, 0b0000, 0b000)
