@@ -49,26 +49,34 @@ void libxsmm_generator_vcvt_f32bf16_aarch64_asimd( libxsmm_generated_code* io_ge
     const unsigned int o_vec_out,
     const unsigned int i_vec_tmp0,
     const unsigned int i_vec_tmp1 ) {
-  /* out = (in + inc + 0x8000) >> 16 with inc = lsb - 1 (RNE) for numbers, and for NaN inc = -0x8000 (truncate)
+  /* x = in with zero/subnormal flushed to signed zero (DAZ, as libxsmm_convert_f32_to_bf16_rne)
+   * out = (x + inc + 0x8000) >> 16 with inc = lsb - 1 (RNE) for numbers, and for NaN inc = -0x8000 (truncate)
    * plus 0x400000 if bit 22 is clear (quiet NaN, a set mantissa bit survives the truncation) */
+  const unsigned int l_vec_x = o_vec_out; /* in-place (out == in) or otherwise free until the final RADDHN */
   if ( (i_vec_tmp0 == LIBXSMM_AARCH64_ASIMD_REG_UNDEF) || (i_vec_tmp1 == LIBXSMM_AARCH64_ASIMD_REG_UNDEF) ||
-       (i_vec_tmp0 == i_vec_in) || (i_vec_tmp1 == i_vec_in) || (i_vec_tmp0 == i_vec_tmp1) ) {
+       (i_vec_tmp0 == i_vec_in) || (i_vec_tmp1 == i_vec_in) || (i_vec_tmp0 == i_vec_tmp1) ||
+       (o_vec_out == i_vec_tmp0) || (o_vec_out == i_vec_tmp1) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
     return;
   }
-  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, i_vec_in, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 15, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, i_vec_in, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 1, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_USHR_I_V, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 24, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_CMEQ_Z_V, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 0, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_USHR_I_V, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 1, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_BIC_V, i_vec_in, i_vec_tmp0, 0, l_vec_x, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, l_vec_x, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 15, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
   libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SSHR_I_V, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 31, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
-  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_FCMEQ_R_V, i_vec_in, i_vec_in, 0, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_FCMEQ_R_V, l_vec_x, l_vec_x, 0, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
   libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_BIC_V, i_vec_tmp1, i_vec_tmp0, 0, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
   libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_NOT_V, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 0, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
   libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 15, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
   libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_ORR_V, i_vec_tmp0, i_vec_tmp1, 0, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
-  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_BIC_V, i_vec_tmp1, i_vec_in, 0, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_BIC_V, i_vec_tmp1, l_vec_x, 0, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
   libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 9, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
   libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_USHR_I_V, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 31, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
   libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 22, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
   libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_ADD_V, i_vec_tmp0, i_vec_tmp1, 0, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
-  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_RADDHN_V, i_vec_in, i_vec_tmp0, 0, o_vec_out, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4H );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_RADDHN_V, l_vec_x, i_vec_tmp0, 0, o_vec_out, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4H );
 }
 
 LIBXSMM_API_INTERN
