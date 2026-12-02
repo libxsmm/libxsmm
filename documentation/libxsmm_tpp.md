@@ -38,6 +38,8 @@ In any of those operations:
 * If one input has a lower rank than the other, and the dimensions are compatible, a broadcast is performed before the operation.
 * If one input has a smaller type (of the same family) than the other, a (safe) type promotion is performed before the operation.
 
+**Approximate math**: by default, TPPs and matrix equations may use fast approximations, e.g., hardware reciprocal and reciprocal square-root estimates (with a Newton step where the estimate alone is too coarse) or a low-order polynomial for the exponential function. Setting the environment variable `LIBXSMM_FAST_MATH_OFF=1` disables these approximations on all platforms: reciprocal, (reciprocal) square-root use IEEE division and square-root instructions, and the most accurate available exponential is used. The setting is evaluated when a kernel is generated (JIT).
+
 ### Unary Operations
 
 ```

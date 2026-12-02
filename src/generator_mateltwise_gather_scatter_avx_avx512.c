@@ -243,7 +243,7 @@ void libxsmm_generator_gather_scatter_offs_avx_avx512_microkernel( libxsmm_gener
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_a + 8,
+        l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         i_gp_reg_mapping->gp_reg_ind_base,
         0 );
 
@@ -279,7 +279,7 @@ void libxsmm_generator_gather_scatter_offs_avx_avx512_microkernel( libxsmm_gener
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_b + 8,
+        l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         i_gp_reg_mapping->gp_reg_ind_base,
         0 );
 
@@ -796,7 +796,7 @@ void libxsmm_generator_gather_scatter_cols_avx_avx512_microkernel( libxsmm_gener
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_a + 8,
+        l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         i_gp_reg_mapping->gp_reg_ind_base,
         0 );
 
@@ -833,7 +833,7 @@ void libxsmm_generator_gather_scatter_cols_avx_avx512_microkernel( libxsmm_gener
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_b + 8,
+        l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         i_gp_reg_mapping->gp_reg_ind_base,
         0 );
 
@@ -1000,7 +1000,7 @@ void libxsmm_generator_gather_scatter_rows_scalar_x86_microkernel( libxsmm_gener
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_a + 8,
+        l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         i_gp_reg_mapping->gp_reg_ind_base,
         0 );
 
@@ -1037,7 +1037,7 @@ void libxsmm_generator_gather_scatter_rows_scalar_x86_microkernel( libxsmm_gener
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_b + 8,
+        l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         i_gp_reg_mapping->gp_reg_ind_base,
         0 );
 
@@ -1127,7 +1127,7 @@ void libxsmm_generator_gather_scatter_offs_scalar_x86_microkernel( libxsmm_gener
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_a + 8,
+        l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         i_gp_reg_mapping->gp_reg_ind_base,
         0 );
 
@@ -1163,7 +1163,7 @@ void libxsmm_generator_gather_scatter_offs_scalar_x86_microkernel( libxsmm_gener
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_b + 8,
+        l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         i_gp_reg_mapping->gp_reg_ind_base,
         0 );
 
@@ -1283,7 +1283,7 @@ void libxsmm_generator_gather_scatter_rows_avx_avx512_microkernel( libxsmm_gener
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_a + 8,
+        l_offset_ptr_a + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         i_gp_reg_mapping->gp_reg_ind_base,
         0 );
 
@@ -1320,7 +1320,7 @@ void libxsmm_generator_gather_scatter_rows_avx_avx512_microkernel( libxsmm_gener
         i_micro_kernel_config->alu_mov_instruction,
         i_gp_reg_mapping->gp_reg_param_struct,
         LIBXSMM_X86_GP_REG_UNDEF, 0,
-        l_offset_ptr_b + 8,
+        l_offset_ptr_b + LIBXSMM_MATRIX_ARG_OFFSET(secondary),
         i_gp_reg_mapping->gp_reg_ind_base,
         0 );
 

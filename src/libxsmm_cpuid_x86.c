@@ -11,6 +11,7 @@
 #include <libxsmm_cpuid.h>
 #include <libxsmm_generator.h>
 #include <libxsmm_sync.h>
+#include "generator_common.h"
 #include "libxsmm_main.h"
 #include <ctype.h>
 #if !defined(_WIN32)
@@ -763,18 +764,7 @@ LIBXSMM_API int libxsmm_cpuid_vlen32(int id)
 }
 
 LIBXSMM_API int libxsmm_cpuid_x86_use_high_prec_eltwise_approx(void) {
-  int result = 0;
-#if defined(LIBXSMM_PLATFORM_X86)
-  const char *const l_env_x86_use_high_prec_eltwise_approx = getenv("LIBXSMM_X86_HINT_USE_HIGH_PREC_ELTWISE_APPROX");
-  if ( 0 == l_env_x86_use_high_prec_eltwise_approx ) {
-    result = 0;
-  } else {
-    if ( atoi(l_env_x86_use_high_prec_eltwise_approx) != 0 ) {
-      result = 1;
-    }
-  }
-#endif
-  return result;
+  return (0 == libxsmm_generator_fast_math()) ? 1 : 0;
 }
 
 LIBXSMM_API int libxsmm_cpuid_x86_amx_gemm_enforce_mx1_tile_blocking(void) {
@@ -851,43 +841,19 @@ LIBXSMM_API int libxsmm_cpuid_dot_pack_factor(libxsmm_datatype datatype)
     result = 1;
   }
 # else
-  if ( (type == LIBXSMM_DATATYPE_BF16) ||
-       (type == LIBXSMM_DATATYPE_F16)  ||
-       (type == LIBXSMM_DATATYPE_I16)     ) {
-    result = 4;
-  } else if ( (type == LIBXSMM_DATATYPE_BF8) ||
-              (type == LIBXSMM_DATATYPE_HF8) ||
-              (type == LIBXSMM_DATATYPE_I8)     ) {
-    result = 8;
-  } else {
-    result = 1;
-  }
-  if ( libxsmm_cpuid_arm_use_bfdot() != 0 ) {
-    if ( (type == LIBXSMM_DATATYPE_BF16) ||
-         (type == LIBXSMM_DATATYPE_F16)  ||
-         (type == LIBXSMM_DATATYPE_I16)     ) {
-      result = 2;
-    } else if ( (type == LIBXSMM_DATATYPE_BF8) ||
-                (type == LIBXSMM_DATATYPE_HF8) ||
-                (type == LIBXSMM_DATATYPE_I8)     ) {
-      result = 4;
-    }
-  } else if ( libxsmm_cpuid_arm_use_i8dot() != 0 ) {
-    if ( type == LIBXSMM_DATATYPE_I16 ) {
-      result = 2;
-    } else if ( (type == LIBXSMM_DATATYPE_BF8) ||
-                (type == LIBXSMM_DATATYPE_I8)     ) {
-      result = 4;
-    }
-  } else {
-    if ( (type == LIBXSMM_DATATYPE_BF16) ||
-         (type == LIBXSMM_DATATYPE_F16)  ||
-         (type == LIBXSMM_DATATYPE_I16)     ) {
-      result = 4;
-    } else if ( (type == LIBXSMM_DATATYPE_BF8) ||
-                (type == LIBXSMM_DATATYPE_HF8) ||
-                (type == LIBXSMM_DATATYPE_I8)     ) {
-      result = 8;
+  {
+    /* must match libxsmm_generator_gemm_aarch64_use_mmla: BFDOT keys 16-bit, I8DOT keys int8 */
+    const int l_bfdot = libxsmm_cpuid_arm_use_bfdot(), l_i8dot = libxsmm_cpuid_arm_use_i8dot();
+    if ( (type == LIBXSMM_DATATYPE_BF16) || (type == LIBXSMM_DATATYPE_F16) ) {
+      result = (0 != l_bfdot) ? 2 : 4;
+    } else if ( type == LIBXSMM_DATATYPE_I16 ) {
+      result = ((0 != l_bfdot) || (0 != l_i8dot)) ? 2 : 4;
+    } else if ( type == LIBXSMM_DATATYPE_I8 ) {
+      result = (0 != l_i8dot) ? 4 : 8;
+    } else if ( type == LIBXSMM_DATATYPE_BF8 ) {
+      result = ((0 != l_bfdot) || (0 != l_i8dot)) ? 4 : 8;
+    } else if ( type == LIBXSMM_DATATYPE_HF8 ) {
+      result = (0 != l_bfdot) ? 4 : 8;
     } else {
       result = 1;
     }

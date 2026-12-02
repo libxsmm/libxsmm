@@ -20,6 +20,7 @@ for PREC in 'F32_F32_F32_F32' 'BF16_BF16_F32_BF16' 'U8_I8_I32_I32' 'I8_U8_I32_I3
           MSTEP=1
           BN_LIST=(1)
           BK_LIST=(1)
+          ENVVAR=LIBXSMM_ENV_VAR
 
           if [[ ("$PREC" == 'F32_F32_F32_F32') && ( "$AVNNI" == '1' || "$BVNNI" == '1' || "$TRB" == '1') ]]; then
             continue
@@ -63,6 +64,8 @@ for PREC in 'F32_F32_F32_F32' 'BF16_BF16_F32_BF16' 'U8_I8_I32_I32' 'I8_U8_I32_I3
               OUTNAME=$OUTNAME"_avnni1_bvnni1_trb1"
               BN_LIST=(1 2 4 8 16 32)
               BK_LIST=(8 16 32)
+              # int8 MMLA must not depend on BFDOT
+              ENVVAR=LIBXSMM_AARCH64_USE_BFDOT
             else
               OUTNAME=$OUTNAME"_avnni1_bvnni0_trb0"
               BN_LIST=(1 2 4 8 16 32)
@@ -80,6 +83,7 @@ for PREC in 'F32_F32_F32_F32' 'BF16_BF16_F32_BF16' 'U8_I8_I32_I32' 'I8_U8_I32_I3
             for NSTEP in "${BN_LIST[@]}"; do
               OUTNAMEFINAL=$OUTNAME"_bk"$KSTEP"_bn"$NSTEP".slurm"
               sed "s/PREC=0/PREC=\"${PREC}\"/g" spmm_kernel.tpl \
+              | sed "s/LIBXSMM_ENV_VAR/${ENVVAR}/g" \
               | sed "s/TRB=0/TRB=${TRB}/g" \
               | sed "s/TRA=0/TRA=${TRA}/g" \
               | sed "s/AVNNI=0/AVNNI=${AVNNI}/g" \
