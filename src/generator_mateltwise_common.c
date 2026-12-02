@@ -130,3 +130,9 @@ unsigned int libxsmm_generator_mateltwise_is_int_select( const libxsmm_meltw_des
            (l_dtype == LIBXSMM_GETENUM_SIGNED_DATATYPE(libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT))) &&
            (l_dtype == LIBXSMM_GETENUM_SIGNED_DATATYPE(libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP))) ) ? 1 : 0;
 }
+
+LIBXSMM_API_INTERN
+unsigned int libxsmm_generator_mateltwise_select_bitmask_tsize( const libxsmm_meltw_descriptor*         i_mateltwise_desc) {
+  const int l_comp = libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP);
+  return LIBXSMM_TYPESIZE( (LIBXSMM_DATATYPE_IMPLICIT == l_comp) ? libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) : l_comp );
+}

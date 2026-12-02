@@ -337,16 +337,17 @@ void libxsmm_generator_configure_aarch64_M_N_blocking( libxsmm_generated_code*  
   unsigned int m_range, m_block_size, foo1, foo2;
   unsigned int l_bitmask_2byte_mult = (((i_mateltwise_desc->flags & LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT) > 0) || ((i_mateltwise_desc->flags & LIBXSMM_MELTW_FLAG_BINARY_BITMASK_2BYTEMULT) > 0) || ((i_mateltwise_desc->flags & LIBXSMM_MELTW_FLAG_TERNARY_BITMASK_2BYTEMULT) > 0)) ? 1 : 0;
 
-  /* in order to work with bitmasks we need at least 8 entries, on ASIMD, that means 2 registers */
+  /* in order to work with bitmasks we need at least 8 entries, on ASIMD, that means 2 (4 for 64-bit types) registers */
   /* TODO: for SVE, we maybe could use the predicate registers, so we do not need to half the count; however, we only have 15 predicate registers, so this still may be correct*/
-  if ( (l_bitmask_2byte_mult > 0) && (vlen == 4) ) {
-    vlen *= 2;
-    if ( available_vregs < 3 ) {
+  if ( (l_bitmask_2byte_mult > 0) && (vlen < 8) ) {
+    const unsigned int l_vecs_per_byte = 8 / vlen;
+    vlen *= l_vecs_per_byte;
+    if ( available_vregs < (l_vecs_per_byte + 1) ) {
       LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_BITMASK_REQUIRED );
       return;
     }
-    available_vregs /= 2;
-    m_chunk_boundary /= 2;
+    available_vregs /= l_vecs_per_byte;
+    m_chunk_boundary /= l_vecs_per_byte;
   }
 
   m_chunks = LIBXSMM_UPDIV(m, vlen); /* (m+vlen-1)/vlen; */
@@ -482,6 +483,7 @@ void libxsmm_load_aarch64_2d_reg_block( libxsmm_generated_code*                 
     libxsmm_generator_set_p_register_aarch64_sve( io_generated_code, 1, i_mask_last_m_chunk * i_micro_kernel_config->datatype_size_in, i_gp_reg_mapping->gp_reg_scratch_0 );
     if (LIBXSMM_DATATYPE_BF16 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) ||
         LIBXSMM_DATATYPE_I8 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) ||
+        LIBXSMM_DATATYPE_U8 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) ||
         LIBXSMM_DATATYPE_U16 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) ||
         LIBXSMM_DATATYPE_I16 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) ||
         ((libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_BINARY || libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_TERNARY) &&
@@ -566,7 +568,8 @@ void libxsmm_load_aarch64_2d_reg_block( libxsmm_generated_code*                 
 
   for (in = 0; in < i_n_blocking; in++) {
     for (im = 0; im < i_m_blocking; im++) {
-      unsigned int l_is_f32_or_f64 = (LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) || LIBXSMM_DATATYPE_U32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) || LIBXSMM_DATATYPE_I32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) || LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0)) ? 1 : 0;
+      unsigned int l_is_f32_or_f64 = (LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) || LIBXSMM_DATATYPE_U32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) || LIBXSMM_DATATYPE_I32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) || LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) ||
+                                     LIBXSMM_DATATYPE_I64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) || LIBXSMM_DATATYPE_U64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0)) ? 1 : 0;
       unsigned int l_masked_elements = (l_is_f32_or_f64) ? (im == i_m_blocking - 1) ? i_mask_last_m_chunk : 0
                                                          : (im == i_m_blocking - 1) ? (i_mask_last_m_chunk > 0) ? i_mask_last_m_chunk : i_vlen : i_vlen;
       unsigned int l_mask_load = (l_is_f32_or_f64) ? (im == i_m_blocking - 1) ? (i_mask_last_m_chunk > 0) ? 1 : 0 : 0
@@ -886,7 +889,8 @@ void libxsmm_store_aarch64_2d_reg_block( libxsmm_generated_code*                
   } else {
     for (in = 0; in < i_n_blocking; in++) {
       for (im = 0; im < i_m_blocking; im++) {
-        unsigned int l_is_f32_or_f64 = (LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) || LIBXSMM_DATATYPE_I32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) || LIBXSMM_DATATYPE_U32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) || LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT)) ? 1 : 0;
+        unsigned int l_is_f32_or_f64 = (LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) || LIBXSMM_DATATYPE_I32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) || LIBXSMM_DATATYPE_U32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) || LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) ||
+                                       LIBXSMM_DATATYPE_I64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) || LIBXSMM_DATATYPE_U64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT)) ? 1 : 0;
         unsigned int l_masked_elements = (l_is_f32_or_f64) ? (im == i_m_blocking - 1) ? i_mask_last_m_chunk : 0
                                                            : (im == i_m_blocking - 1) ? (i_mask_last_m_chunk > 0) ? i_mask_last_m_chunk : i_vlen : i_vlen;
         unsigned int l_mask_store = (l_is_f32_or_f64) ? (im == i_m_blocking - 1) ? (i_mask_last_m_chunk > 0) ? 1 : 0 : 0
@@ -1722,7 +1726,7 @@ void libxsmm_compute_unary_aarch64_2d_reg_block_relu_inv( libxsmm_generated_code
                                                                              LIBXSMM_CAST_UCHAR(i_gp_reg_mapping->gp_reg_relumask),
                                                                              l_blend_reg,
                                                                              LIBXSMM_CAST_UCHAR(i_gp_reg_mapping->gp_reg_scratch_0),
-                                                                             l_tmp_pred_reg,
+                                                                             l_tmp_pred_reg, 4,
                                                                              &l_mask_adv );
         } else if ( libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_UNARY_ELU_INV ) {
           libxsmm_generator_vloadstore_masked_vreg_aarch64( io_generated_code, i_gp_reg_mapping->gp_reg_relumask, i_gp_reg_mapping->gp_reg_scratch_1, i_micro_kernel_config->tmp_vreg,
@@ -1999,15 +2003,18 @@ void libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( libxsmm_
                                                                         const unsigned char     i_blend_reg,
                                                                         const unsigned char     i_scratch_gp_reg,
                                                                         const unsigned char     i_tmp_pred_reg,
+                                                                        const unsigned int      i_tsize,
                                                                         unsigned int* const     io_mask_adv ) {
 
   unsigned int l_vector_length = libxsmm_cpuid_vlen(io_generated_code->arch); /* in bytes, 512 bit -> 64 bytes */
-  unsigned int l_predicate_length = l_vector_length / 8; /* 4 bytes/float, 8 bits in 1 byte, 512 bit -> 64 bytes -> 8 bytes*/
-  unsigned int l_data_length = l_predicate_length / 4; /* only every 4th bit needs to be read, 512 bit -> .. -> 2 bytes */
-  unsigned char im_mod = im & 3; /* 4 = number of bits per float within predicate register */
+  unsigned int l_predicate_length = l_vector_length / 8; /* one predicate bit per vector byte, 512 bit -> 64 bytes -> 8 bytes*/
+  unsigned int l_data_length = (i_tsize > 0) ? l_predicate_length / i_tsize : 0; /* only every i_tsize-th bit needs to be read, 512 bit, fp32 -> .. -> 2 bytes */
+  unsigned char im_mod = LIBXSMM_CAST_UCHAR((i_tsize > 0) ? im % i_tsize : 0); /* i_tsize = number of bits per element within predicate register */
 
-  if ( !( (io_generated_code->arch >= LIBXSMM_AARCH64_SVE256) && (io_generated_code->arch < LIBXSMM_AARCH64_ALLFEAT ) ) ) {
+  if ( !( (io_generated_code->arch >= LIBXSMM_AARCH64_SVE256) && (io_generated_code->arch < LIBXSMM_AARCH64_ALLFEAT ) ) ||
+       ( (i_tsize != 1) && (i_tsize != 2) && (i_tsize != 4) && (i_tsize != 8) ) || (l_data_length == 0) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH );
+    return;
   }
 
 #if defined(SVE_SLOW_COPY)
@@ -2033,24 +2040,26 @@ void libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( libxsmm_
   /* warning! this only works for the vector length 256 and 512; 128 needs byte-mixing
  *    * 1024 needs to respect the size of the mask data array */
   if (im_mod == 0) {
-    /* count of sections, that will be loaded: max 4, max i_m_blocking & 3 at the end */
-    unsigned int copied_sections = i_m_blocking - im < 3 ? i_m_blocking & 3 : 4;
+    /* count of sections, that will be loaded: max i_tsize, max the remaining vectors at the end */
+    unsigned int copied_sections = LIBXSMM_MIN(i_tsize, i_m_blocking - im);
     unsigned int l_mask_length_bytes = LIBXSMM_UPDIV(m,16)*2;
     unsigned int l_remaining_data = l_mask_length_bytes - io_mask_adv[0];
     unsigned int copied_length = LIBXSMM_MIN(copied_sections * l_data_length, l_remaining_data);
     unsigned int stack_offset = LIBXSMM_UPDIV(copied_length,16)*16; /* stack addresses need to be aligned to 16 bytes */
+    /* 8-bit elements use the predicate as loaded, otherwise it is unpacked below */
+    unsigned char l_pred_reg = LIBXSMM_CAST_UCHAR((i_tsize == 1) ? i_blend_reg : i_tmp_pred_reg);
     /* starting a new "chunk", sp -= pl */
     libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_SUB,
                                                    LIBXSMM_AARCH64_GP_REG_XSP, i_scratch_gp_reg, LIBXSMM_AARCH64_GP_REG_XSP, stack_offset );
     /* copy gp_mask_reg to sp */
-    libxsmm_generator_set_p_register_aarch64_sve( io_generated_code, i_tmp_pred_reg, copied_length, i_scratch_gp_reg );
+    libxsmm_generator_set_p_register_aarch64_sve( io_generated_code, l_pred_reg, copied_length, i_scratch_gp_reg );
     libxsmm_aarch64_instruction_sve_move( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_LD1B_I_OFF,
-                                          i_gp_reg_mask, 0, 0, i_tmp0_vreg, i_tmp_pred_reg );
+                                          i_gp_reg_mask, 0, 0, i_tmp0_vreg, l_pred_reg );
     libxsmm_aarch64_instruction_sve_move( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_ST1B_I_OFF,
-                                          LIBXSMM_AARCH64_GP_REG_XSP, 0, 0, i_tmp0_vreg, i_tmp_pred_reg );
+                                          LIBXSMM_AARCH64_GP_REG_XSP, 0, 0, i_tmp0_vreg, l_pred_reg );
     /* load data, and adjust pointer; sp will be reset automatically */
     libxsmm_aarch64_instruction_sve_move( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_LDR_P_I_OFF,
-                                          LIBXSMM_AARCH64_GP_REG_XSP, 0, 0, i_tmp_pred_reg, 0 );
+                                          LIBXSMM_AARCH64_GP_REG_XSP, 0, 0, l_pred_reg, 0 );
     /* adjust gp_reg_mask pointers */
     libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_ADD,
                                                    i_gp_reg_mask, i_scratch_gp_reg, i_gp_reg_mask, copied_length );
@@ -2059,15 +2068,18 @@ void libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( libxsmm_
     io_mask_adv[0] += copied_length;
   }
 
-  /* zip, 8 bits, low */
-  libxsmm_aarch64_instruction_sve_compute( io_generated_code, im & 2 ? LIBXSMM_AARCH64_INSTR_SVE_ZIP_P_H : LIBXSMM_AARCH64_INSTR_SVE_ZIP_P_L,
-                                           i_tmp_pred_reg, i_tmp_pred_reg, 0, i_blend_reg,
-                                           0, LIBXSMM_AARCH64_SVE_TYPE_B );
-
-  /* zip, 16 bits, low */
-  libxsmm_aarch64_instruction_sve_compute( io_generated_code, im & 1 ? LIBXSMM_AARCH64_INSTR_SVE_ZIP_P_H : LIBXSMM_AARCH64_INSTR_SVE_ZIP_P_L,
-                                           i_blend_reg, i_blend_reg, 0, i_blend_reg,
-                                           0, LIBXSMM_AARCH64_SVE_TYPE_H );
+  /* unpack the section of this vector: one zip per doubling of the element size (8 -> 16 -> 32 -> 64 bits) */
+  if ( i_tsize > 1 ) {
+    const libxsmm_aarch64_sve_type l_zip_type[3] = { LIBXSMM_AARCH64_SVE_TYPE_B, LIBXSMM_AARCH64_SVE_TYPE_H, LIBXSMM_AARCH64_SVE_TYPE_S };
+    const unsigned int l_levels = (i_tsize == 2) ? 1 : ((i_tsize == 4) ? 2 : 3);
+    unsigned int l_level;
+    for ( l_level = 0; l_level < l_levels; ++l_level ) {
+      const unsigned int l_bit = 1u << (l_levels - 1 - l_level);
+      libxsmm_aarch64_instruction_sve_compute( io_generated_code, ((im_mod & l_bit) != 0) ? LIBXSMM_AARCH64_INSTR_SVE_ZIP_P_H : LIBXSMM_AARCH64_INSTR_SVE_ZIP_P_L,
+                                               (l_level == 0) ? i_tmp_pred_reg : i_blend_reg, (l_level == 0) ? i_tmp_pred_reg : i_blend_reg, 0, i_blend_reg,
+                                               0, l_zip_type[l_level] );
+    }
+  }
 
 #endif
 
@@ -2462,7 +2474,7 @@ void libxsmm_compute_unary_aarch64_2d_reg_block_dropout_inv( libxsmm_generated_c
                                                                            LIBXSMM_CAST_UCHAR(i_gp_reg_mapping->gp_reg_dropoutmask),
                                                                            l_blend_reg,
                                                                            LIBXSMM_CAST_UCHAR(i_gp_reg_mapping->gp_reg_scratch_0),
-                                                                           l_tmp_pred_reg,
+                                                                           l_tmp_pred_reg, 4,
                                                                            &l_mask_adv );
 
         /* weight */
@@ -2529,6 +2541,12 @@ void libxsmm_compute_ternary_aarch64_2d_reg_block( libxsmm_generated_code*      
   unsigned int _in_blocking = (bcast_col == 1) ? 1 : i_n_blocking;
   unsigned char l_is_sve = (io_generated_code->arch >= LIBXSMM_AARCH64_SVE128) && (io_generated_code->arch <= LIBXSMM_AARCH64_ALLFEAT);
   libxsmm_aarch64_sve_type l_sve_type = libxsmm_generator_aarch64_get_sve_type(LIBXSMM_TYPESIZE(libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP)));
+  /* select: one selector bit per element of the compute type */
+  const unsigned int l_sel_tsize = libxsmm_generator_mateltwise_select_bitmask_tsize(i_mateltwise_desc);
+  const libxsmm_aarch64_asimd_tupletype l_sel_tuple = (l_sel_tsize == 1) ? LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B : ((l_sel_tsize == 2) ? LIBXSMM_AARCH64_ASIMD_TUPLETYPE_8H :
+                                                      ((l_sel_tsize == 4) ? LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S : LIBXSMM_AARCH64_ASIMD_TUPLETYPE_2D));
+  /* predicates are only used beyond 128-bit vectors; SVE128 registers alias the ASIMD registers */
+  const unsigned int l_sve_bitmask = ((l_is_sve > 0) && (libxsmm_cpuid_vlen(io_generated_code->arch) > 16)) ? 1 : 0;
   LIBXSMM_UNUSED(i_mask_reg);
 
   if ( l_is_sve ) {
@@ -2554,7 +2572,9 @@ void libxsmm_compute_ternary_aarch64_2d_reg_block( libxsmm_generated_code*      
         }
       }
       if ( bcast_input == 0 || bcast_col == 1) {
-        unsigned int l_is_f32_or_f64 = (LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1) || LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1)) ? 1 : 0;
+        unsigned int l_is_f32_or_f64 = (LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1) || LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1) ||
+                                        LIBXSMM_DATATYPE_I32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1) || LIBXSMM_DATATYPE_U32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1) ||
+                                        LIBXSMM_DATATYPE_I64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1) || LIBXSMM_DATATYPE_U64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1)) ? 1 : 0;
         unsigned int l_masked_elements = (l_is_f32_or_f64) ? (im == i_m_blocking - 1) ? i_mask_last_m_chunk : 0
                                                            : (im == i_m_blocking - 1) ? (i_mask_last_m_chunk > 0) ? i_mask_last_m_chunk : i_vlen : i_vlen;
         unsigned int l_mask_load = (l_is_f32_or_f64) ? (im == i_m_blocking - 1) ? (i_mask_last_m_chunk > 0) ? 1 : 0 : 0
@@ -2573,24 +2593,43 @@ void libxsmm_compute_ternary_aarch64_2d_reg_block( libxsmm_generated_code*      
         unsigned char l_tmp_pred_reg = 6;
         unsigned char l_blend_reg = 7;
         /* Load mask and perform select operations */
-        if (l_is_sve) {
+        if (l_sve_bitmask) {
           libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( io_generated_code, i_mateltwise_desc->m, im, i_m_blocking,
                                                                              LIBXSMM_CAST_UCHAR(i_micro_kernel_config->tmp_vreg2),
                                                                              LIBXSMM_CAST_UCHAR(i_gp_reg_mapping->gp_reg_in3),
                                                                              l_blend_reg,
                                                                              LIBXSMM_CAST_UCHAR(i_gp_reg_mapping->gp_reg_scratch_0),
-                                                                             l_tmp_pred_reg,
+                                                                             l_tmp_pred_reg, l_sel_tsize,
                                                                              &l_mask_adv );
           libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_SEL_V_P,
                                                    i_micro_kernel_config->tmp_vreg, cur_vreg, 0, cur_vreg,
                                                    l_blend_reg, l_sve_type );
         } else {
-          libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_asimd( io_generated_code, im, i_m_blocking,
-                                                                               LIBXSMM_CAST_UCHAR(i_micro_kernel_config->mask_helper0_vreg),
-                                                                               LIBXSMM_CAST_UCHAR(i_micro_kernel_config->mask_helper1_vreg),
-                                                                               LIBXSMM_CAST_UCHAR(i_micro_kernel_config->tmp_vreg2),
-                                                                               LIBXSMM_CAST_UCHAR(i_gp_reg_mapping->gp_reg_in3),
-                                                                               &l_mask_adv );
+          /* 128-bit vectors (ASIMD, SVE128): broadcast the selector byte(s) of this vector, isolate one bit per lane and compare */
+          const unsigned int l_vecs_per_byte = (l_sel_tsize >= 4) ? l_sel_tsize / 2 : 1;
+          const unsigned int l_mask_ld_instr = (((im % l_vecs_per_byte) == (l_vecs_per_byte - 1)) || (im == i_m_blocking - 1)) ? LIBXSMM_AARCH64_INSTR_ASIMD_LD1R_R_POST : LIBXSMM_AARCH64_INSTR_ASIMD_LD1R;
+          const unsigned int l_bits_vreg[4] = { i_micro_kernel_config->mask_helper0_vreg, i_micro_kernel_config->mask_helper1_vreg,
+                                                i_micro_kernel_config->vec_tmp0, i_micro_kernel_config->vec_tmp1 };
+          const unsigned int l_bits = (l_sel_tsize >= 4) ? l_bits_vreg[im % l_vecs_per_byte] : l_bits_vreg[0];
+          libxsmm_aarch64_instruction_asimd_struct_r_move( io_generated_code, l_mask_ld_instr, i_gp_reg_mapping->gp_reg_in3,
+                                                           (l_mask_ld_instr == LIBXSMM_AARCH64_INSTR_ASIMD_LD1R_R_POST) ? LIBXSMM_AARCH64_GP_REG_XZR : LIBXSMM_AARCH64_GP_REG_UNDEF,
+                                                           i_micro_kernel_config->tmp_vreg2,
+                                                           (l_sel_tsize == 1) ? LIBXSMM_AARCH64_ASIMD_TUPLETYPE_8H : LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+          if (l_mask_ld_instr == LIBXSMM_AARCH64_INSTR_ASIMD_LD1R_R_POST) {
+            l_mask_adv += (l_sel_tsize == 1) ? 2 : 1;
+          }
+          if (l_sel_tsize == 1) {
+            /* lane k takes selector byte k/8 */
+            libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_TBL_1,
+                                                       i_micro_kernel_config->tmp_vreg2, i_micro_kernel_config->mask_helper1_vreg, 0, i_micro_kernel_config->tmp_vreg2,
+                                                       LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+          }
+          libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_AND_V,
+                                                     i_micro_kernel_config->tmp_vreg2, l_bits, 0, i_micro_kernel_config->tmp_vreg2,
+                                                     LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+          libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_CMEQ_R_V,
+                                                     i_micro_kernel_config->tmp_vreg2, l_bits, 0, i_micro_kernel_config->tmp_vreg2,
+                                                     l_sel_tuple );
           libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_BIT_V,
                                                      i_micro_kernel_config->tmp_vreg, i_micro_kernel_config->tmp_vreg2, 0, cur_vreg,
                                                      LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
@@ -3059,7 +3098,7 @@ void libxsmm_configure_microkernel_aarch64_loops( libxsmm_generated_code*       
 
   max_nm_unrolling  = max_nm_unrolling - reserved_zmms;
 
-  if ( (l_bitmask_2byte_mult > 0) && (i_vlen_in == 4) ) {
+  if ( (l_bitmask_2byte_mult > 0) && (i_vlen_in < 8) ) {
     m_unroll_factor = m_trips;
   } else {
     if (i_use_m_input_masking != 0) {
@@ -3075,6 +3114,17 @@ void libxsmm_configure_microkernel_aarch64_loops( libxsmm_generated_code*       
 
   while (m_trips % m_unroll_factor != 0) {
     m_unroll_factor--;
+  }
+
+  /* bitmasks with less than 8 entries per register: an M-loop iteration has to cover full mask bytes */
+  if ( (l_bitmask_2byte_mult > 0) && (i_vlen_in < 8) && (m_unroll_factor < m_trips) ) {
+    const unsigned int l_vecs_per_byte = 8 / i_vlen_in;
+    while ( (m_unroll_factor > 1) && ((m_trips % m_unroll_factor != 0) || (m_unroll_factor % l_vecs_per_byte != 0)) ) {
+      m_unroll_factor--;
+    }
+    if ( m_unroll_factor % l_vecs_per_byte != 0 ) {
+      LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_BITMASK_REQUIRED );
+    }
   }
 
   n_unroll_factor = n_trips;
@@ -3864,7 +3914,38 @@ void libxsmm_configure_aarch64_kernel_vregs_masks( libxsmm_generated_code*      
         i_micro_kernel_config->tmp_vreg3 = i_micro_kernel_config->reserved_zmms;
         i_micro_kernel_config->reserved_zmms = i_micro_kernel_config->reserved_zmms + 1;
       }
-      if ( l_is_sve == 0 ) {
+      if ( (libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_TERNARY) && (libxsmm_generator_mateltwise_select_bitmask_tsize(i_mateltwise_desc) != 4) &&
+           ((l_is_sve == 0) || (libxsmm_cpuid_vlen(io_generated_code->arch) == 16)) ) {
+        /* 128-bit select with 8-, 16- or 64-bit elements: per-lane selector bits (and the byte shuffle for 8-bit elements) */
+        const unsigned int l_tsize = libxsmm_generator_mateltwise_select_bitmask_tsize(i_mateltwise_desc);
+        unsigned long long l_bits_lo[4] = { 0x8040201008040201ULL, 0x0ULL, 0, 0 };
+        unsigned long long l_bits_hi[4] = { 0x8040201008040201ULL, 0x0101010101010101ULL, 0, 0 };
+        unsigned int l_vreg[4], l_count = 2, l_i;
+        if (l_tsize == 2) {
+          l_bits_lo[0] = 0x0008000400020001ULL;
+          l_bits_hi[0] = 0x0080004000200010ULL;
+          l_count = 1;
+        } else if (l_tsize == 8) {
+          for (l_i = 0; l_i < 4; ++l_i) {
+            l_bits_lo[l_i] = 1ULL << (2 * l_i);
+            l_bits_hi[l_i] = 2ULL << (2 * l_i);
+          }
+          l_count = 4;
+          i_micro_kernel_config->vec_tmp0 = i_micro_kernel_config->reserved_zmms;
+          i_micro_kernel_config->vec_tmp1 = i_micro_kernel_config->reserved_zmms + 1;
+          i_micro_kernel_config->reserved_zmms = i_micro_kernel_config->reserved_zmms + 2;
+        }
+        l_vreg[0] = i_micro_kernel_config->mask_helper0_vreg;
+        l_vreg[1] = i_micro_kernel_config->mask_helper1_vreg;
+        l_vreg[2] = i_micro_kernel_config->vec_tmp0;
+        l_vreg[3] = i_micro_kernel_config->vec_tmp1;
+        for (l_i = 0; l_i < l_count; ++l_i) {
+          libxsmm_aarch64_instruction_alu_set_imm64( io_generated_code, i_gp_reg_tmp0, l_bits_lo[l_i] );
+          libxsmm_aarch64_instruction_asimd_gpr_move( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_MOV_G_V, i_gp_reg_tmp0, l_vreg[l_i], 0, LIBXSMM_AARCH64_ASIMD_WIDTH_D );
+          libxsmm_aarch64_instruction_alu_set_imm64( io_generated_code, i_gp_reg_tmp0, l_bits_hi[l_i] );
+          libxsmm_aarch64_instruction_asimd_gpr_move( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_MOV_G_V, i_gp_reg_tmp0, l_vreg[l_i], 1, LIBXSMM_AARCH64_ASIMD_WIDTH_D );
+        }
+      } else if ( (l_is_sve == 0) || ((libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_TERNARY) && (libxsmm_cpuid_vlen(io_generated_code->arch) == 16)) ) {
         /* load 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80 into mask_helper0/1_vreg */
         /* stack pointer -= 32, so prepare to use 32 bytes = 8 floats of stack memory */
         /* while LIBXSMM_AARCH64_INSTR_GP_STP_I_OFF supports a signed offset, LIBXSMM_AARCH64_INSTR_ASIMD_LDR_I_OFF does not */
@@ -4159,6 +4240,7 @@ void libxsmm_generator_unary_binary_aarch64_microkernel( libxsmm_generated_code*
        ( LIBXSMM_DATATYPE_I8 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) && LIBXSMM_DATATYPE_F32  == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) ) ||
        ( LIBXSMM_DATATYPE_F32 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) && LIBXSMM_DATATYPE_I8  == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) ) ||
        ( (libxsmm_generator_mateltwise_is_binary_cmp_op(i_mateltwise_desc) > 0) && (LIBXSMM_DATATYPE_IMPLICIT == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT)) ) ||
+       ( libxsmm_generator_mateltwise_is_int_select(i_mateltwise_desc) > 0 ) ||
        ( LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN0) && LIBXSMM_DATATYPE_F64 == libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT) ) ) {
     /* fine */
   } else {

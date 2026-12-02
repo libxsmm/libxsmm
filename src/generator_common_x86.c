@@ -322,7 +322,8 @@ void libxsmm_x86_instruction_unified_vec_move( libxsmm_generated_code* io_genera
         }
         libxsmm_x86_instruction_pop_reg( io_generated_code, LIBXSMM_X86_GP_REG_RCX );
       } else {
-        libxsmm_x86_instruction_vex_evex_mask_mov( io_generated_code, LIBXSMM_X86_INSTR_VMOVSD, i_gp_reg_base, i_reg_idx, i_scale, i_displacement, i_vector_name, i_vec_reg_number_0, i_use_masking, i_mask_reg_number, i_is_store );
+        /* full ymm: plain 32-byte move; xmm: the low 8 bytes */
+        libxsmm_x86_instruction_vex_evex_mask_mov( io_generated_code, (i_vector_name == 'y') ? LIBXSMM_X86_INSTR_VMOVUPS : LIBXSMM_X86_INSTR_VMOVSD, i_gp_reg_base, i_reg_idx, i_scale, i_displacement, i_vector_name, i_vec_reg_number_0, i_use_masking, i_mask_reg_number, i_is_store );
       }
     } else {
       libxsmm_x86_instruction_vex_evex_mask_mov( io_generated_code, vmove_instr, i_gp_reg_base, i_reg_idx, i_scale, i_displacement, i_vector_name, i_vec_reg_number_0, i_use_masking, i_mask_reg_number, i_is_store );

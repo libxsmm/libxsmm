@@ -34,13 +34,5 @@ void libxsmm_generator_replicate_col_var_avx_avx512_microkernel( libxsmm_generat
     libxsmm_mateltwise_kernel_config*              i_micro_kernel_config,
     const libxsmm_meltw_descriptor*                i_mateltwise_desc );
 
-/** Bit-exact ternary SELECT (bitmask selector) for in0/in1/out of one 1/2/4/8-byte type (AVX2 and AVX512). */
-LIBXSMM_API_INTERN
-void libxsmm_generator_select_bitmask_avx_avx512_microkernel( libxsmm_generated_code*                        io_generated_code,
-    libxsmm_loop_label_tracker*                    io_loop_label_tracker,
-    libxsmm_mateltwise_gp_reg_mapping*             i_gp_reg_mapping,
-    libxsmm_mateltwise_kernel_config*              i_micro_kernel_config,
-    const libxsmm_meltw_descriptor*                i_mateltwise_desc );
-
 #endif /* GENERATOR_MATELTWISE_MISC_AVX_AVX512_H */
 
