@@ -1572,3 +1572,28 @@ LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ldc_gemm( const libxsmm_gemm_descr
   return result;
 }
 
+LIBXSMM_API_INTERN int libxsmm_operand_fits_int32( const long long i_ld, const long long i_extent, const long long i_scale ) {
+  /* ld * extent * scale < 2 GiB, evaluated without forming the (possibly overflowing) product */
+  const long long l_max = 0x7FFFFFFF;
+  if ( (0 >= i_ld) || (0 >= i_extent) || (0 >= i_scale) ) return 1;
+  return (i_ld <= (l_max / i_scale) / i_extent) ? 1 : 0;
+}
+
+LIBXSMM_API_INTERN int libxsmm_packed_gemm_shape_fits_int32( const libxsmm_gemm_descriptor* i_xgemm_desc, const unsigned int i_packed_width, const unsigned int i_layout ) {
+  const long long l_m = (long long)i_xgemm_desc->m, l_n = (long long)i_xgemm_desc->n, l_k = (long long)i_xgemm_desc->k;
+  const long long l_lda = (long long)i_xgemm_desc->lda, l_ldb = (long long)i_xgemm_desc->ldb, l_ldc = (long long)i_xgemm_desc->ldc;
+  const long long l_size = LIBXSMM_TYPESIZE( LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc->datatype ) );
+  const long long l_packed = (long long)i_packed_width * l_size;
+  /* operand extents follow the layouts of libxsmm_reference_packed_gemm */
+  if ( LIBXSMM_PACKED_GEMM_REFERENCE_AC_RM == i_layout ) {
+    return ( libxsmm_operand_fits_int32( l_lda, l_m, l_packed ) && libxsmm_operand_fits_int32( l_ldb, l_k, l_size ) &&
+             libxsmm_operand_fits_int32( l_ldc, l_m, l_packed ) ) ? 1 : 0;
+  } else if ( LIBXSMM_PACKED_GEMM_REFERENCE_BC_RM == i_layout ) {
+    return ( libxsmm_operand_fits_int32( l_lda, l_m, l_size ) && libxsmm_operand_fits_int32( l_ldb, l_k, l_packed ) &&
+             libxsmm_operand_fits_int32( l_ldc, l_m, l_packed ) ) ? 1 : 0;
+  } else { /* LIBXSMM_PACKED_GEMM_REFERENCE_SOA */
+    return ( libxsmm_operand_fits_int32( l_lda, l_k, l_packed ) && libxsmm_operand_fits_int32( l_ldb, l_n, l_packed ) &&
+             libxsmm_operand_fits_int32( l_ldc, l_n, l_packed ) ) ? 1 : 0;
+  }
+}
+

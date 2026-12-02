@@ -320,8 +320,8 @@ void libxsmm_generator_packed_spgemm_csr_asparse_avx_avx2_avx512_m_loop( libxsmm
   unsigned int l_n;
   unsigned int l_z;
   unsigned int l_row_elements;
-  unsigned int l_b_offset;
-  unsigned int l_b_total_offset;
+  int l_b_offset;
+  long long l_b_total_offset;
   unsigned int l_avx_mask_instr;
 
   LIBXSMM_UNUSED(i_values);
@@ -408,14 +408,17 @@ void libxsmm_generator_packed_spgemm_csr_asparse_avx_avx2_avx512_m_loop( libxsmm
                                           i_num_c_cols, 0, 1, 0 );
         /* multiply with B */
         for ( l_n = 0; l_n < i_num_c_cols; l_n++ ) {
-          l_b_offset = ((i_column_idx[i_row_idx[l_m] + l_z]*i_micro_kernel_config->datatype_size_in*i_packed_width*i_xgemm_desc->ldb)
-                                                     +(l_n*i_packed_width*i_micro_kernel_config->datatype_size_in))-l_b_total_offset;
+          const long long l_b_delta = ((long long)i_column_idx[i_row_idx[l_m] + l_z]*i_micro_kernel_config->datatype_size_in*i_packed_width*i_xgemm_desc->ldb)
+                                      + ((long long)l_n*i_packed_width*i_micro_kernel_config->datatype_size_in) - l_b_total_offset;
 
-          if (l_b_offset >= 8192) {
-            l_b_total_offset += l_b_offset;
+          /* column indices need not be sorted, so the delta may be negative */
+          if ( (l_b_delta >= 8192) || (l_b_delta <= -8192) ) {
+            l_b_total_offset += l_b_delta;
             libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_b,
-                                             l_b_offset);
+                                             l_b_delta);
             l_b_offset = 0;
+          } else {
+            l_b_offset = (int)l_b_delta;
           }
 
           if ( ( io_generated_code->arch >= LIBXSMM_X86_AVX512_SKX ) && ( io_generated_code->arch <= LIBXSMM_X86_ALLFEAT ) ) {
@@ -552,7 +555,7 @@ void libxsmm_generator_packed_spgemm_csr_asparse_avx_avx2_avx512_m_loop( libxsmm
     }
 
     /* adjust B pointer */
-    if (l_b_total_offset > 0) {
+    if (l_b_total_offset != 0) {
       libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_sub_instruction, i_gp_reg_mapping->gp_reg_b,
                                        l_b_total_offset);
     }
