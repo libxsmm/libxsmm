@@ -2608,9 +2608,9 @@ void libxsmm_compute_ternary_aarch64_2d_reg_block( libxsmm_generated_code*      
           /* 128-bit vectors (ASIMD, SVE128): broadcast the selector byte(s) of this vector, isolate one bit per lane and compare */
           const unsigned int l_vecs_per_byte = (l_sel_tsize >= 4) ? l_sel_tsize / 2 : 1;
           const unsigned int l_mask_ld_instr = (((im % l_vecs_per_byte) == (l_vecs_per_byte - 1)) || (im == i_m_blocking - 1)) ? LIBXSMM_AARCH64_INSTR_ASIMD_LD1R_R_POST : LIBXSMM_AARCH64_INSTR_ASIMD_LD1R;
-          const unsigned int l_bits_vreg[4] = { i_micro_kernel_config->mask_helper0_vreg, i_micro_kernel_config->mask_helper1_vreg,
-                                                i_micro_kernel_config->vec_tmp0, i_micro_kernel_config->vec_tmp1 };
-          const unsigned int l_bits = (l_sel_tsize >= 4) ? l_bits_vreg[im % l_vecs_per_byte] : l_bits_vreg[0];
+          const unsigned int l_bits_idx = (l_sel_tsize >= 4) ? (im % l_vecs_per_byte) : 0;
+          const unsigned int l_bits = (l_bits_idx == 0) ? i_micro_kernel_config->mask_helper0_vreg : ((l_bits_idx == 1) ? i_micro_kernel_config->mask_helper1_vreg :
+                                      ((l_bits_idx == 2) ? i_micro_kernel_config->vec_tmp0 : i_micro_kernel_config->vec_tmp1));
           libxsmm_aarch64_instruction_asimd_struct_r_move( io_generated_code, l_mask_ld_instr, i_gp_reg_mapping->gp_reg_in3,
                                                            (l_mask_ld_instr == LIBXSMM_AARCH64_INSTR_ASIMD_LD1R_R_POST) ? LIBXSMM_AARCH64_GP_REG_XZR : LIBXSMM_AARCH64_GP_REG_UNDEF,
                                                            i_micro_kernel_config->tmp_vreg2,
