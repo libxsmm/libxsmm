@@ -1496,6 +1496,30 @@ void libxsmm_generator_exp_ps_5dts_avx512( libxsmm_generated_code*              
 }
 
 LIBXSMM_API_INTERN
+void libxsmm_generator_sqrt_fast_avx512( libxsmm_generated_code*                        io_generated_code,
+    const unsigned int                             i_vec_x,
+    const unsigned int                             i_vec_tmp0,
+    const unsigned int                             i_vec_tmp1,
+    const unsigned int                             i_vec_half,
+    const unsigned int                             i_mask_tmp,
+    const unsigned int                             i_is_f64,
+    const unsigned char                            i_vname ) {
+  /* sqrt(x) = s*(3-s*y)/2 with y = rsqrt(x), s = x*y: no intermediate over/underflows (same as SVE) */
+  const unsigned int y = i_vec_tmp0, s = i_vec_tmp1;
+  libxsmm_x86_instruction_vec_compute_3reg_mask_sae_imm8( io_generated_code, (0 != i_is_f64) ? LIBXSMM_X86_INSTR_VRSQRT14PD : LIBXSMM_X86_INSTR_VRSQRT14PS,
+                                                          i_vname, i_vec_x, LIBXSMM_X86_VEC_REG_UNDEF, y, 0, 0, 0, 0 );
+  libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, (0 != i_is_f64) ? LIBXSMM_X86_INSTR_VMULPD : LIBXSMM_X86_INSTR_VMULPS, i_vname, i_vec_x, y, s );
+  libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, (0 != i_is_f64) ? LIBXSMM_X86_INSTR_VMULPD : LIBXSMM_X86_INSTR_VMULPS, i_vname, y, i_vec_half, i_vec_x );
+  /* x = 0.5 - s*(y/2), then x = s + s*x */
+  libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, (0 != i_is_f64) ? LIBXSMM_X86_INSTR_VFNMADD213PD : LIBXSMM_X86_INSTR_VFNMADD213PS, i_vname, i_vec_half, s, i_vec_x );
+  libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, (0 != i_is_f64) ? LIBXSMM_X86_INSTR_VFMADD213PD : LIBXSMM_X86_INSTR_VFMADD213PS, i_vname, s, s, i_vec_x );
+  /* s = 0*Inf = NaN for x = +-0 and +Inf, where 1/y is exact (and NaN for x < 0) */
+  libxsmm_x86_instruction_vec_compute_3reg_imm8( io_generated_code, (0 != i_is_f64) ? LIBXSMM_X86_INSTR_VCMPPD : LIBXSMM_X86_INSTR_VCMPPS, i_vname, i_vec_x, i_vec_x, i_mask_tmp, 3 /* UNORD_Q */ );
+  libxsmm_x86_instruction_vec_compute_3reg_mask_sae_imm8( io_generated_code, (0 != i_is_f64) ? LIBXSMM_X86_INSTR_VRCP14PD : LIBXSMM_X86_INSTR_VRCP14PS,
+                                                          i_vname, y, LIBXSMM_X86_VEC_REG_UNDEF, i_vec_x, i_mask_tmp, 0, 0, 0 );
+}
+
+LIBXSMM_API_INTERN
 void libxsmm_generator_exp_ps_3dts_avx512( libxsmm_generated_code*                        io_generated_code,
     const unsigned int                             i_vec_x,
     const unsigned int                             i_vec_y,
