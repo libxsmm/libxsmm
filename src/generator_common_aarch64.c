@@ -370,6 +370,39 @@ void libxsmm_generator_vloadstore_masked_vreg_aarch64( libxsmm_generated_code* i
     unsigned int l_vstore_instr  = (  i_adv_gpr == 0 ) ? LIBXSMM_AARCH64_INSTR_ASIMD_STR_I_OFF : LIBXSMM_AARCH64_INSTR_ASIMD_STR_I_POST;
     unsigned int l_vmove_instr   = ( i_is_store == 0 ) ? l_vload_instr : l_vstore_instr;
 
+    /* 8-bit elements: compose the partial vector from 8/4/2/1-byte pieces */
+    if ( (i_datatype_size == 1) && (i_masked_elems > 0) && (i_masked_elems < 16) ) {
+      const unsigned int l_piece[4] = { 8, 4, 2, 1 };
+      const libxsmm_aarch64_asimd_width l_lane_width[4] = { LIBXSMM_AARCH64_ASIMD_WIDTH_D, LIBXSMM_AARCH64_ASIMD_WIDTH_S, LIBXSMM_AARCH64_ASIMD_WIDTH_H, LIBXSMM_AARCH64_ASIMD_WIDTH_B };
+      const unsigned int l_gp_load[4]  = { 0, LIBXSMM_AARCH64_INSTR_GP_LDR_I_POST, LIBXSMM_AARCH64_INSTR_GP_LDRH_I_POST, LIBXSMM_AARCH64_INSTR_GP_LDRB_I_POST };
+      const unsigned int l_gp_store[4] = { 0, LIBXSMM_AARCH64_INSTR_GP_STR_I_POST, LIBXSMM_AARCH64_INSTR_GP_STRH_I_POST, LIBXSMM_AARCH64_INSTR_GP_STRB_I_POST };
+      unsigned int l_p, l_off = 0;
+      if ( i_is_store == 0 ) {
+        libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_EOR_V, i_vec_reg, i_vec_reg, 0, i_vec_reg, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+      }
+      for ( l_p = 0; l_p < 4; ++l_p ) {
+        if ( i_masked_elems - l_off >= l_piece[l_p] ) {
+          if ( l_p == 0 ) {
+            libxsmm_aarch64_instruction_asimd_move( io_generated_code, ( i_is_store == 0 ) ? LIBXSMM_AARCH64_INSTR_ASIMD_LDR_I_POST : LIBXSMM_AARCH64_INSTR_ASIMD_STR_I_POST,
+                                                    i_gp_reg_addr, LIBXSMM_AARCH64_GP_REG_UNDEF, 8, i_vec_reg, LIBXSMM_AARCH64_ASIMD_WIDTH_D );
+          } else if ( i_is_store == 0 ) {
+            libxsmm_aarch64_instruction_alu_move( io_generated_code, l_gp_load[l_p], i_gp_reg_addr, LIBXSMM_AARCH64_GP_REG_UNDEF, (int)l_piece[l_p], 0x1f & i_gp_reg_scratch );
+            libxsmm_aarch64_instruction_asimd_gpr_move( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_MOV_G_V, i_gp_reg_scratch, i_vec_reg,
+                                                        LIBXSMM_CAST_SHORT(l_off / l_piece[l_p]), l_lane_width[l_p] );
+          } else {
+            libxsmm_aarch64_instruction_asimd_gpr_move( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_UMOV_V_G, i_gp_reg_scratch, i_vec_reg,
+                                                        LIBXSMM_CAST_SHORT(l_off / l_piece[l_p]), l_lane_width[l_p] );
+            libxsmm_aarch64_instruction_alu_move( io_generated_code, l_gp_store[l_p], i_gp_reg_addr, LIBXSMM_AARCH64_GP_REG_UNDEF, (int)l_piece[l_p], 0x1f & i_gp_reg_scratch );
+          }
+          l_off += l_piece[l_p];
+        }
+      }
+      if ( i_adv_gpr == 0 ) {
+        libxsmm_aarch64_instruction_alu_compute_imm12( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_SUB_I, i_gp_reg_addr, i_gp_reg_addr, i_masked_elems, 0 );
+      }
+      return;
+    }
+
     switch(i_masked_elems){
       case 1: {
         const unsigned char l_offset = LIBXSMM_CAST_UCHAR(i_adv_gpr == 0 ? 0 : i_datatype_size);

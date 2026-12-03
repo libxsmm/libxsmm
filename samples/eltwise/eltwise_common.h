@@ -28,6 +28,8 @@ libxsmm_datatype char_to_libxsmm_datatype( const char* dt ) {
     dtype = LIBXSMM_DATATYPE_F64;
   } else if ( (strcmp(dt, "I64") == 0) ) {
     dtype = LIBXSMM_DATATYPE_I64;
+  } else if ( (strcmp(dt, "U64") == 0) ) {
+    dtype = LIBXSMM_DATATYPE_U64;
   } else if ( (strcmp(dt, "F32") == 0) ) {
     dtype = LIBXSMM_DATATYPE_F32;
   } else if ( (strcmp(dt, "U32") == 0) ) {
@@ -48,6 +50,8 @@ libxsmm_datatype char_to_libxsmm_datatype( const char* dt ) {
     dtype = LIBXSMM_DATATYPE_HF8;
   } else if ( (strcmp(dt, "I8") == 0) ) {
     dtype = LIBXSMM_DATATYPE_I8;
+  } else if ( (strcmp(dt, "U8") == 0) ) {
+    dtype = LIBXSMM_DATATYPE_U8;
   } else if ( (strcmp(dt, "IMPLICIT") == 0) ) {
     dtype = LIBXSMM_DATATYPE_IMPLICIT;
   } else {
