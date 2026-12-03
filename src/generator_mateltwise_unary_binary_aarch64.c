@@ -1721,7 +1721,7 @@ void libxsmm_compute_unary_aarch64_2d_reg_block_relu_inv( libxsmm_generated_code
         }
 
         if ( ((i_mateltwise_desc->flags & LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT) > 0) && (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) != LIBXSMM_MELTW_TYPE_UNARY_ELU_INV) ) {
-          libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( io_generated_code, i_mateltwise_desc->m, im, i_m_blocking,
+          libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( io_generated_code, (i_mask_last_m_chunk > 0) ? (i_m_blocking-1)*i_vlen + i_mask_last_m_chunk : i_m_blocking*i_vlen, im, i_m_blocking,
                                                                              LIBXSMM_CAST_UCHAR(i_micro_kernel_config->tmp_vreg),
                                                                              LIBXSMM_CAST_UCHAR(i_gp_reg_mapping->gp_reg_relumask),
                                                                              l_blend_reg,
@@ -2007,12 +2007,14 @@ void libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( libxsmm_
                                                                         unsigned int* const     io_mask_adv ) {
 
   unsigned int l_vector_length = libxsmm_cpuid_vlen(io_generated_code->arch); /* in bytes, 512 bit -> 64 bytes */
-  unsigned int l_predicate_length = l_vector_length / 8; /* one predicate bit per vector byte, 512 bit -> 64 bytes -> 8 bytes*/
-  unsigned int l_data_length = (i_tsize > 0) ? l_predicate_length / i_tsize : 0; /* only every i_tsize-th bit needs to be read, 512 bit, fp32 -> .. -> 2 bytes */
+  unsigned int l_vec_bits = (i_tsize > 0) ? l_vector_length / i_tsize : 0; /* selector bits per vector, may be less than a byte */
+#if defined(SVE_MASKS_HAVE_PADDING) || defined(SVE_SLOW_COPY)
+  unsigned int l_data_length = l_vector_length / 32; /* fp32: only every 4th predicate bit needs to be read */
+#endif
   unsigned char im_mod = LIBXSMM_CAST_UCHAR((i_tsize > 0) ? im % i_tsize : 0); /* i_tsize = number of bits per element within predicate register */
 
   if ( !( (io_generated_code->arch >= LIBXSMM_AARCH64_SVE256) && (io_generated_code->arch < LIBXSMM_AARCH64_ALLFEAT ) ) ||
-       ( (i_tsize != 1) && (i_tsize != 2) && (i_tsize != 4) && (i_tsize != 8) ) || (l_data_length == 0) ) {
+       ( (i_tsize != 1) && (i_tsize != 2) && (i_tsize != 4) && (i_tsize != 8) ) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH );
     return;
   }
@@ -2042,9 +2044,10 @@ void libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( libxsmm_
   if (im_mod == 0) {
     /* count of sections, that will be loaded: max i_tsize, max the remaining vectors at the end */
     unsigned int copied_sections = LIBXSMM_MIN(i_tsize, i_m_blocking - im);
-    unsigned int l_mask_length_bytes = LIBXSMM_UPDIV(m,16)*2;
+    /* m: elements of the register block, never read selector bytes beyond them */
+    unsigned int l_mask_length_bytes = LIBXSMM_UPDIV(m,8);
     unsigned int l_remaining_data = l_mask_length_bytes - io_mask_adv[0];
-    unsigned int copied_length = LIBXSMM_MIN(copied_sections * l_data_length, l_remaining_data);
+    unsigned int copied_length = LIBXSMM_MIN(LIBXSMM_UPDIV(copied_sections * l_vec_bits, 8), l_remaining_data);
     unsigned int stack_offset = LIBXSMM_UPDIV(copied_length,16)*16; /* stack addresses need to be aligned to 16 bytes */
     /* 8-bit elements use the predicate as loaded, otherwise it is unpacked below */
     unsigned char l_pred_reg = LIBXSMM_CAST_UCHAR((i_tsize == 1) ? i_blend_reg : i_tmp_pred_reg);
@@ -2469,7 +2472,7 @@ void libxsmm_compute_unary_aarch64_2d_reg_block_dropout_inv( libxsmm_generated_c
         unsigned char l_tmp_pred_reg = 6;
         unsigned char l_blend_reg = 7;
 
-        libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( io_generated_code, i_mateltwise_desc->m, im, i_m_blocking,
+        libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( io_generated_code, (i_mask_last_m_chunk > 0) ? (i_m_blocking-1)*i_vlen + i_mask_last_m_chunk : i_m_blocking*i_vlen, im, i_m_blocking,
                                                                            LIBXSMM_CAST_UCHAR(i_micro_kernel_config->dropout_vreg_tmp0),
                                                                            LIBXSMM_CAST_UCHAR(i_gp_reg_mapping->gp_reg_dropoutmask),
                                                                            l_blend_reg,
@@ -2594,7 +2597,7 @@ void libxsmm_compute_ternary_aarch64_2d_reg_block( libxsmm_generated_code*      
         unsigned char l_blend_reg = 7;
         /* Load mask and perform select operations */
         if (l_sve_bitmask) {
-          libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( io_generated_code, i_mateltwise_desc->m, im, i_m_blocking,
+          libxsmm_generator_unary_binary_aarch64_load_bitmask_2bytemult_sve( io_generated_code, (i_mask_last_m_chunk > 0) ? (i_m_blocking-1)*i_vlen + i_mask_last_m_chunk : i_m_blocking*i_vlen, im, i_m_blocking,
                                                                              LIBXSMM_CAST_UCHAR(i_micro_kernel_config->tmp_vreg2),
                                                                              LIBXSMM_CAST_UCHAR(i_gp_reg_mapping->gp_reg_in3),
                                                                              l_blend_reg,

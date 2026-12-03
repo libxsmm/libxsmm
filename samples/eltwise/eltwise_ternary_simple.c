@@ -70,7 +70,8 @@ unsigned char extract_bit(const char *bit_matrix, libxsmm_blasint i, libxsmm_bla
 
 LIBXSMM_INLINE
 unsigned int is_int_dtype(const libxsmm_datatype dtype) {
-  return ( (dtype == LIBXSMM_DATATYPE_I8) || (dtype == LIBXSMM_DATATYPE_I16) || (dtype == LIBXSMM_DATATYPE_I32) || (dtype == LIBXSMM_DATATYPE_I64) ) ? 1 : 0;
+  const int l_dtype = LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype);
+  return ( (l_dtype == LIBXSMM_DATATYPE_I8) || (l_dtype == LIBXSMM_DATATYPE_I16) || (l_dtype == LIBXSMM_DATATYPE_I32) || (l_dtype == LIBXSMM_DATATYPE_I64) ) ? 1 : 0;
 }
 
 LIBXSMM_INLINE
@@ -232,6 +233,9 @@ int test_ternary_op( const libxsmm_blasint M, const libxsmm_blasint N, const lib
   libxsmm_matdiff_info norms_out;
   libxsmm_meltw_ternary_type  ternary_type;
   libxsmm_blasint l_ld2 = (op == SELECT_OP) ? LIBXSMM_UPDIV(ldi, 16)*16 : ldi;
+  /* the broadcast helpers only know the signed integer types */
+  const libxsmm_datatype l_dt_in  = is_int_dtype(dtype_in)  ? (libxsmm_datatype)LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_in)  : dtype_in;
+  const libxsmm_datatype l_dt_in1 = is_int_dtype(dtype_in1) ? (libxsmm_datatype)LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_in1) : dtype_in1;
 
   char opname[256];
 
@@ -281,22 +285,22 @@ int test_ternary_op( const libxsmm_blasint M, const libxsmm_blasint N, const lib
 
   if (use_bcast != NO_BCAST) {
     if (use_bcast == ROW_BCAST_IN0) {
-      apply_row_bcast_matrix( dtype_in, in, ldi, M, N );
+      apply_row_bcast_matrix( l_dt_in, in, ldi, M, N );
     }
     if (use_bcast == COL_BCAST_IN0) {
-      apply_col_bcast_matrix( dtype_in, in, ldi, M, N );
+      apply_col_bcast_matrix( l_dt_in, in, ldi, M, N );
     }
     if (use_bcast == SCALAR_BCAST_IN0) {
-      apply_scalar_bcast_matrix( dtype_in, in, ldi, M, N );
+      apply_scalar_bcast_matrix( l_dt_in, in, ldi, M, N );
     }
     if (use_bcast == ROW_BCAST_IN1) {
-      apply_row_bcast_matrix( dtype_in1, in2, ldi, M, N );
+      apply_row_bcast_matrix( l_dt_in1, in2, ldi, M, N );
     }
     if (use_bcast == COL_BCAST_IN1) {
-      apply_col_bcast_matrix( dtype_in1, in2, ldi, M, N );
+      apply_col_bcast_matrix( l_dt_in1, in2, ldi, M, N );
     }
     if (use_bcast == SCALAR_BCAST_IN1) {
-      apply_scalar_bcast_matrix( dtype_in1, in2, ldi, M, N );
+      apply_scalar_bcast_matrix( l_dt_in1, in2, ldi, M, N );
     }
   }
 
@@ -365,7 +369,7 @@ int test_ternary_op( const libxsmm_blasint M, const libxsmm_blasint N, const lib
   ternary_kernel( &ternary_param );
 
   /* compare result */
-  norms_out = check_matrix( dtype_out, out_gold, out, ldo, M, N );
+  norms_out = check_matrix( is_int_dtype(dtype_out) ? (libxsmm_datatype)LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_out) : dtype_out, out_gold, out, ldo, M, N );
   printf("##########################################\n");
   printf("#   Correctness  - Output                #\n");
   printf("##########################################\n");
@@ -380,8 +384,16 @@ int test_ternary_op( const libxsmm_blasint M, const libxsmm_blasint N, const lib
   if ( norms_out.normf_rel > 0.00001 ) {
     ret = EXIT_FAILURE;
   }
-  if ( is_int_dtype(dtype_out) && (norms_out.linf_abs != 0.0) ) {
-    ret = EXIT_FAILURE;
+  /* integer data is moved bit-exact: compare bytes, the norms above go through double */
+  if ( is_int_dtype(dtype_out) ) {
+    const size_t tsize = (size_t)LIBXSMM_TYPESIZE(dtype_out);
+    libxsmm_blasint j;
+    for ( j = 0; j < N; ++j ) {
+      const size_t offset = (size_t)j * ldo * tsize;
+      if ( memcmp(out_gold + offset, out + offset, (size_t)M * tsize) != 0 ) {
+        ret = EXIT_FAILURE;
+      }
+    }
   }
 
   if (rnd_mode == RND_STOCHASTIC) {
@@ -523,8 +535,9 @@ int main( int argc, char* argv[] ) {
          ( (dtype_in0 == LIBXSMM_DATATYPE_HF8 ) && (dtype_in1 == LIBXSMM_DATATYPE_F32 ) && (dtype_out == LIBXSMM_DATATYPE_HF8 ) && (dtype_comp == LIBXSMM_DATATYPE_F32 ) ) ||
          ( (dtype_in0 == LIBXSMM_DATATYPE_HF8 ) && (dtype_in1 == LIBXSMM_DATATYPE_HF8 ) && (dtype_out == LIBXSMM_DATATYPE_F32 ) && (dtype_comp == LIBXSMM_DATATYPE_F32 ) ) ||
          ( (dtype_in0 == LIBXSMM_DATATYPE_HF8 ) && (dtype_in1 == LIBXSMM_DATATYPE_HF8 ) && (dtype_out == LIBXSMM_DATATYPE_HF8 ) && (dtype_comp == LIBXSMM_DATATYPE_F32 ) ) ||
-         /* integer: data is moved bit-exact, compute type names the element type */
-         ( is_int_dtype(dtype_in0) && (dtype_in1 == dtype_in0) && (dtype_out == dtype_in0) && (dtype_comp == dtype_in0) ) ) ){
+         /* integer: data is moved bit-exact, signed and unsigned types of equal width may be mixed */
+         ( is_int_dtype(dtype_in0) && (LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_in1) == LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_in0)) &&
+           (LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_out) == LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_in0)) && (LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_comp) == LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_in0)) ) ) ){
       printf("Testing ternary (in0:%s in1:%s in2:%s out:%s comp:%s) %s - M=%i, N=%i, LDI=%i, LDO=%i\n",
         libxsmm_get_typename(dtype_in0), libxsmm_get_typename(dtype_in1), libxsmm_get_typename(dtype_in2), libxsmm_get_typename(dtype_out), libxsmm_get_typename(dtype_comp), opname, M, N, ldi, ldo);
       res = test_ternary_op( M, N, ldi, ldo, op, use_bcast, dtype_in0, dtype_in1, dtype_in2, dtype_out, dtype_comp, rnd_mode);
