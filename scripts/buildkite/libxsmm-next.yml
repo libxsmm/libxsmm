@@ -45,3 +45,15 @@ steps:
       LIBXSMM_TARGET: "ace2"
       BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -future --"
     label: "SMMs MXBF8/MXHF8/MXBF6/MXHF6/MXFP4 Prec. (ACEv2)"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_ace_hpc_f32.sh"
+    env:
+      LIBXSMM_TARGET: "ace2_hpc"
+      BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -future --"
+    label: "SMMs FP32 Prec. (ACEv2 HPC)"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_ace_hpc_f64.sh"
+    env:
+      LIBXSMM_TARGET: "ace2_hpc"
+      BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -future --"
+    label: "SMMs FP64 Prec. (ACEv2 HPC)"
