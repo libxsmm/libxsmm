@@ -242,6 +242,35 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_ace_fp32_via_b
                                                                                        const unsigned int                 i_m_blocking,
                                                                                        const unsigned int                 i_n_blocking );
 
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_ace_hpc_load_trans_32bit( libxsmm_generated_code*            io_generated_code,
+                                                                                 const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                                                                 const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                                 const unsigned int                 i_gp_reg_base,
+                                                                                 const long long                    i_offset,
+                                                                                 const long long                    i_ld_bytes,
+                                                                                 const unsigned int                 i_valid_rows,
+                                                                                 const unsigned int                 i_k_count,
+                                                                                 const unsigned int                 i_dst_start );
+
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_ace_hpc_load_trans_64bit( libxsmm_generated_code*            io_generated_code,
+                                                                                 const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                                                                 const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                                 const unsigned int                 i_gp_reg_base,
+                                                                                 const long long                    i_offset,
+                                                                                 const long long                    i_ld_bytes,
+                                                                                 const unsigned int                 i_valid_rows,
+                                                                                 const unsigned int                 i_k_count,
+                                                                                 const unsigned int                 i_dst_k0,
+                                                                                 const unsigned int                 i_dst_k1 );
+
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_ace_hpc( libxsmm_generated_code*            io_generated_code,
+                                                                           const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                                                           const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                           const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                                           const unsigned int                 i_m_blocking,
+                                                                           const unsigned int                 i_n_blocking,
+                                                                           const unsigned int                 i_k_blocking );
+
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_ace_mxfp4_via_mxfp8( libxsmm_generated_code*            io_generated_code,
                                                                                          const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
                                                                                          const libxsmm_micro_kernel_config* i_micro_kernel_config,

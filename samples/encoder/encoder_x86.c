@@ -188,6 +188,25 @@ void test_evex_compute_3reg_general( char* test_name, libxsmm_generated_code* my
   dump_code_buffer( mycode, test_name );
 }
 
+/* TOP1PD takes its A-source as an even-aligned zmm pair, only even base registers are valid */
+void test_evex_compute_3reg_tile_zmmpair( char* test_name, libxsmm_generated_code* mycode, unsigned int instr ) {
+  unsigned int i;
+
+  reset_code_buffer( mycode, test_name );
+
+  for (i = 0; i < 32; i += 2 ) {
+    libxsmm_x86_instruction_vec_compute_3reg( mycode, instr, 'z', i, 0, 0 );
+  }
+  for (i = 0; i < 32; ++i ) {
+    libxsmm_x86_instruction_vec_compute_3reg( mycode, instr, 'z', 0, i, 0 );
+  }
+  for (i = 1; i < 8; ++i ) {
+    libxsmm_x86_instruction_vec_compute_3reg( mycode, instr, 'z', 0, 0, i );
+  }
+
+  dump_code_buffer( mycode, test_name );
+}
+
 void test_mask_compute_reg( char* test_name, libxsmm_generated_code* mycode, unsigned int instr, unsigned int twoops, unsigned short imm8 ) {
   unsigned int i;
 
@@ -1334,6 +1353,10 @@ int main( /*int argc, char* argv[]*/ ) {
   test_evex_compute_3reg_general( "evex_reg_TOP8MXNSUPS", &mycode, LIBXSMM_X86_INSTR_TOP8MXNSUPS, 0, 0x01, 8 );
   test_evex_compute_3reg_general( "evex_reg_TOP8MXNUSPS", &mycode, LIBXSMM_X86_INSTR_TOP8MXNUSPS, 0, 0x01, 8 );
   test_evex_compute_3reg_general( "evex_reg_TOP8MXNUUPS", &mycode, LIBXSMM_X86_INSTR_TOP8MXNUUPS, 0, 0x01, 8 );
+
+  /* ACEv2 optional FP32/FP64 outer products */
+  test_evex_compute_3reg_general( "evex_reg_TOP1PS", &mycode, LIBXSMM_X86_INSTR_TOP1PS, 0, LIBXSMM_X86_IMM_UNDEF, 8 );
+  test_evex_compute_3reg_tile_zmmpair( "evex_reg_TOP1PD", &mycode, LIBXSMM_X86_INSTR_TOP1PD );
 
   /* VEX only */
   mycode.arch = LIBXSMM_X86_AVX2_SRF;

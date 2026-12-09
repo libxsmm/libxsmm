@@ -194,6 +194,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel_wrappe
          ( LIBXSMM_DATATYPE_MXFP4X2 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
          ( LIBXSMM_DATATYPE_NVFP4X2 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
          ( libxsmm_x86_is_Amxint4_Bmxint4_gemm( i_xgemm_desc ) != 0 ) ||
+         ( libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0 ) ||
          ( libxsmm_generator_gemm_use_ace_fp32_via_bf16( i_xgemm_desc ) != 0 ) ) ) {
     /* saving current tileconfig */
     if ( (((LIBXSMM_GEMM_FLAG_NO_RESET_TILECONFIG & i_xgemm_desc->flags) == 0) && ((LIBXSMM_GEMM_FLAG_NO_SETUP_TILECONFIG & i_xgemm_desc->flags) == 0)) ) {
@@ -469,6 +470,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
     if ( ( libxsmm_generator_gemm_avx512_use_ace(io_generated_code, i_xgemm_desc) != 0 ) &&
                 ( ( libxsmm_x86_is_16bit_ace_gemm( io_generated_code->arch, &l_xgemm_desc_mod ) != 0 ) ||
                   ( libxsmm_x86_is_fp8_gemm( &l_xgemm_desc_mod ) != 0 ) ||
+                  ( libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, &l_xgemm_desc_mod ) != 0 ) ||
                   ( libxsmm_generator_gemm_use_ace_fp32_via_bf16( &l_xgemm_desc_mod ) != 0 ) ) ) {
       /* we have native support */
     } else if ((LIBXSMM_DATATYPE_F32 == (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC(l_xgemm_desc->datatype)) || (LIBXSMM_DATATYPE_F64 == (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC(l_xgemm_desc->datatype))) {
@@ -625,9 +627,15 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
          ( LIBXSMM_DATATYPE_MXFP4X2 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
          ( LIBXSMM_DATATYPE_NVFP4X2 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
          ( libxsmm_x86_is_Amxint4_Bmxint4_gemm( i_xgemm_desc ) != 0 ) ||
+         ( libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0 ) ||
        ( libxsmm_generator_gemm_use_ace_fp32_via_bf16( i_xgemm_desc ) != 0 ) ) ) {
     const unsigned int init_m_blocking = libxsmm_generator_gemm_sse_avx_avx2_avx512_get_m_blocking( &l_micro_kernel_config, l_xgemm_desc, io_generated_code->arch, 0 );
     l_max_n_blocking = ( (init_m_blocking <= 32) && (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_B) == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0)) ) ? 64 : 32;
+    if ( libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0 ) {
+      /* at most 8 tiles: a tile covers 16 columns of C and 16 (FP32) or 8 (FP64) rows */
+      const unsigned int l_m_tiles = LIBXSMM_UPDIV( init_m_blocking, l_micro_kernel_config.vector_length );
+      l_max_n_blocking = ( (l_m_tiles <= 2) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0) ) ? 64 : 32;
+    }
     if (i_xgemm_desc->n < l_max_n_blocking) {
       l_n_N[0] = i_xgemm_desc->n;
       l_n_n[0] = i_xgemm_desc->n;
@@ -1873,6 +1881,10 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kloop( libxsm
 #endif
     }
   }
+  if ( libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0 ) {
+    l_k_blocking = 8;
+    l_k_threshold = (l_k_blocking*2)-1;
+  }
 
   /* for uu ss int 8 we need to limit the unrolling, software emulation code is very large */
   if ( ( l_is_i8_uu_ss_gemm != 0) && ((io_generated_code->arch == LIBXSMM_X86_AVX512_SKX) || (io_generated_code->arch == LIBXSMM_X86_AVX512_VL256_SKX)) ) {
@@ -2128,6 +2140,13 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_sse_avx_avx2_avx512_get_m
     libxsmm_generator_gemm_get_blocking_and_mask( i_xgemm_desc->m, 64, 16, &l_m_blocking, &l_use_masking_a_c );
   } else if ( ((i_arch >= LIBXSMM_X86_AVX512_SKX) && (i_arch <= LIBXSMM_X86_AVX512_DMR)) && ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0 ) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK) == 0 ) ) {
     libxsmm_generator_gemm_get_blocking_and_mask( i_xgemm_desc->m, 16, 16, &l_m_blocking, &l_use_masking_a_c );
+  } else if ( libxsmm_x86_is_ace_hpc_gemm( i_arch, i_xgemm_desc ) != 0 ) {
+    /* up to 4 tiles in M: 16 FP32 or 8 FP64 rows of C per tile */
+    if ( LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) ) {
+      libxsmm_generator_gemm_get_blocking_and_mask( i_xgemm_desc->m, 32, 8, &l_m_blocking, &l_use_masking_a_c );
+    } else {
+      libxsmm_generator_gemm_get_blocking_and_mask( i_xgemm_desc->m, 64, 16, &l_m_blocking, &l_use_masking_a_c );
+    }
   } else if ( (( i_arch >= LIBXSMM_X86_AVX512_ACE1 ) && ( i_arch <= LIBXSMM_X86_ALLFEAT )) &&
                ( ( libxsmm_x86_is_16bit_ace_gemm( i_arch, i_xgemm_desc ) != 0 ) ||
                  ( LIBXSMM_DATATYPE_BF8  == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
@@ -2278,6 +2297,30 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_setup_ace_inl
                                                                                              const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                                                              const unsigned int                 i_m_blocking,
                                                                                              const unsigned int                 i_n_blocking ) {
+  if ( libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0 ) {
+    const unsigned int l_is_f64 = ( LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) ) ? 1 : 0;
+    LIBXSMM_UNUSED( i_micro_kernel_config );
+    LIBXSMM_UNUSED( i_m_blocking );
+    /* lane masks 4-7 of the inline transposes: one 128-bit lane, i.e. 4 FP32 or 2 FP64 values of a row */
+    if ( ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) != 0) || ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) == 0) ) {
+      unsigned int l_lane = 0;
+      for ( l_lane = 0; l_lane < 4; ++l_lane ) {
+        const long long l_mask = (l_is_f64 != 0) ? (0x3LL << (2*l_lane)) : (0xfLL << (4*l_lane));
+        libxsmm_x86_instruction_alu_imm( io_generated_code, LIBXSMM_X86_INSTR_MOVQ, i_gp_reg_mapping->gp_reg_help_2, l_mask );
+        libxsmm_x86_instruction_mask_move( io_generated_code, LIBXSMM_X86_INSTR_KMOVW_GPR_LD, i_gp_reg_mapping->gp_reg_help_2, 4 + l_lane );
+      }
+    }
+    /* n-remainder mask 2 for the direct loads of a transposed B: FP64 splits 16 columns into two zmm */
+    if ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0 ) {
+      if ( (l_is_f64 != 0) && ((i_n_blocking % 8) != 0) ) {
+        libxsmm_generator_initialize_avx512_mask( io_generated_code, i_gp_reg_mapping->gp_reg_help_2, 2, 8 - (i_n_blocking % 8), LIBXSMM_DATATYPE_F64 );
+      } else if ( (l_is_f64 == 0) && ((i_n_blocking % 16) != 0) ) {
+        libxsmm_generator_initialize_avx512_mask( io_generated_code, i_gp_reg_mapping->gp_reg_help_2, 2, 16 - (i_n_blocking % 16), LIBXSMM_DATATYPE_F32 );
+      }
+    }
+    return;
+  }
+
   if ( libxsmm_generator_gemm_use_inline_transform_ace( io_generated_code, i_xgemm_desc ) != 0 ) {
     /* set the masks for the load+blend stage */
     if ( ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) == LIBXSMM_GEMM_FLAG_TRANS_A) || ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) == 0) ) {

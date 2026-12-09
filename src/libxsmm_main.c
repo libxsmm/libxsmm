@@ -1582,6 +1582,9 @@ LIBXSMM_API void libxsmm_set_target_archid(int id)
 {
   int target_archid = LIBXSMM_TARGET_ARCH_UNKNOWN;
   switch (id) {
+    case LIBXSMM_X86_AVX512_ACE2_HPC:
+    case LIBXSMM_X86_AVX512_ACE2:
+    case LIBXSMM_X86_AVX512_ACE1:
     case LIBXSMM_X86_AVX512_DMR:
     case LIBXSMM_X86_AVX512_GNR:
     case LIBXSMM_X86_AVX512_SPR:

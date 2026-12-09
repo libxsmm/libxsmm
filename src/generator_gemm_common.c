@@ -99,6 +99,30 @@ LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_16bit_ace_gemm ( unsigned int i_a
            ((LIBXSMM_DATATYPE_F32 == l_comp) || (LIBXSMM_DATATYPE_IMPLICIT == l_comp)) ) ? 1 : 0;
 }
 
+/* Plain F32 or F64 GEMM served by the rank-1 ACE v2 outer products TOP1PS/TOP1PD. These ops take
+ * flat operands (no VNNI), so A/B transposes are handled by inline 32-bit/64-bit transposes. */
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_ace_hpc_gemm ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
+  const int l_prec = LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc->datatype );
+  const int l_comp = LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype );
+  if ( (i_arch < LIBXSMM_X86_AVX512_ACE2_HPC) || (i_arch > LIBXSMM_X86_ALLFEAT) ) {
+    return 0;
+  }
+  if ( (LIBXSMM_DATATYPE_F32 != l_prec) && (LIBXSMM_DATATYPE_F64 != l_prec) ) {
+    return 0;
+  }
+  if ( (l_comp != l_prec) && (LIBXSMM_DATATYPE_IMPLICIT != l_comp) ) {
+    return 0;
+  }
+  if ( (i_xgemm_desc->flags & (LIBXSMM_GEMM_FLAG_VNNI_A | LIBXSMM_GEMM_FLAG_VNNI_B | LIBXSMM_GEMM_FLAG_VNNI_C |
+                               LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI | LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK)) != 0 ) {
+    return 0;
+  }
+  if ( (libxsmm_is_runtime_set_ld_gemm( i_xgemm_desc ) != 0) || (i_xgemm_desc->m == 0) || (i_xgemm_desc->n == 0) || (i_xgemm_desc->k == 0) ) {
+    return 0;
+  }
+  return 1;
+}
+
 /* Flat-A F16 x F16 with F32 compute on GNR: AMX (TDPFP16PS) with the BF16-SPR SW-pipeline A/B transforms */
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_amx_flat_gemm ( const libxsmm_generated_code* i_generated_code, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
   return ( (i_generated_code->arch >= LIBXSMM_X86_AVX512_GNR) && (i_generated_code->arch < LIBXSMM_X86_AVX512_DMR) &&
@@ -887,7 +911,8 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_apply_opA_opB( libxsmm_generated_
                                                               const libxsmm_gemm_descriptor* i_xgemm_desc_orig ) {
   if ( ((LIBXSMM_DATATYPE_F32 == (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC(i_xgemm_desc_orig->datatype)) || (LIBXSMM_DATATYPE_F64 == (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC(i_xgemm_desc_orig->datatype))) && ( i_xgemm_desc_orig->flags & LIBXSMM_GEMM_FLAG_TRANS_A) && (i_xgemm_desc_orig->m != 0) && (i_xgemm_desc_orig->k != 0) &&
        !( ( libxsmm_generator_gemm_avx512_use_ace(io_generated_code, i_xgemm_desc_orig) != 0 ) &&
-          (libxsmm_generator_gemm_use_ace_fp32_via_bf16( i_xgemm_desc_orig ) != 0) ) ) {
+          ( (libxsmm_generator_gemm_use_ace_fp32_via_bf16( i_xgemm_desc_orig ) != 0) ||
+            (libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc_orig ) != 0) ) ) ) {
     /* if A needs to be transposed, use scratch in stack */
     libxsmm_generator_gemm_setup_A_vnni_or_trans_B_vnni_or_trans_tensor_to_stack( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, (libxsmm_datatype) ((libxsmm_x86_is_mixed_fp8_gemm( i_xgemm_desc_orig ) != 0) ? LIBXSMM_GEMM_GETENUM_A_PREC_RAW( i_xgemm_desc_orig->datatype ) : LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc_orig->datatype )), 0);
   } else if ( (i_micro_kernel_config->avnni_gemm_stack_alloc_tensors !=0) || (i_micro_kernel_config->avnni_btrans_gemm_stack_alloc_tensors !=0) || (i_micro_kernel_config->atvnni_gemm_stack_alloc_tensors !=0) || (i_micro_kernel_config->atvnni_btrans_gemm_stack_alloc_tensors !=0) ) {
@@ -4835,6 +4860,7 @@ void libxsmm_generator_gemm_load_C( libxsmm_generated_code*             io_gener
           ( LIBXSMM_DATATYPE_MXFP4X2  == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
           ( LIBXSMM_DATATYPE_NVFP4X2  == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
           ( libxsmm_x86_is_Amxint4_Bmxint4_gemm( i_xgemm_desc ) != 0 ) ||
+          ( libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0 ) ||
           ( libxsmm_generator_gemm_use_ace_fp32_via_bf16( i_xgemm_desc ) != 0 ) ) ) {
     libxsmm_generator_gemm_load_C_ace( io_generated_code, i_gp_reg_mapping, i_micro_kernel_config,
                                          i_xgemm_desc, i_m_blocking, i_n_blocking );
@@ -5267,6 +5293,7 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
          ( LIBXSMM_DATATYPE_MXFP4X2  == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
          ( LIBXSMM_DATATYPE_NVFP4X2  == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
          ( libxsmm_x86_is_Amxint4_Bmxint4_gemm( i_xgemm_desc ) != 0 ) ||
+         ( libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0 ) ||
          ( libxsmm_generator_gemm_use_ace_fp32_via_bf16( i_xgemm_desc ) != 0 ) ) ) {
     libxsmm_generator_gemm_store_C_ace( io_generated_code, i_gp_reg_mapping, i_micro_kernel_config,
                                           i_xgemm_desc, i_m_blocking, i_n_blocking );
@@ -6549,8 +6576,8 @@ void libxsmm_generator_gemm_load_C_ace( libxsmm_generated_code*             io_g
     const unsigned int                 i_m_blocking,
     const unsigned int                 i_n_blocking ) {
   unsigned int l_m_blocking, l_n_blocking;
-  /* m per reg */
-  unsigned int l_m_per_reg = 16; /* @TODO: harcoded for BF16 */
+  /* m per reg: a 64-byte tile row holds 16 FP32 or 8 FP64 accumulators */
+  unsigned int l_m_per_reg = ( LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ? 8 : 16;
   /* n per reg */
   unsigned int l_n_per_reg = 16; /* @TODO: check if it need to be dynamic */
   /* more helper */
@@ -6587,8 +6614,8 @@ void libxsmm_generator_gemm_store_C_ace( libxsmm_generated_code*             io_
     const unsigned int                 i_m_blocking,
     const unsigned int                 i_n_blocking ) {
   unsigned int l_m_blocking, l_n_blocking;
-  /* m per reg */
-  unsigned int l_m_per_reg = 16; /* @TODO: harcoded for BF16 */
+  /* m per reg: a 64-byte tile row holds 16 FP32 or 8 FP64 accumulators */
+  unsigned int l_m_per_reg = ( LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ? 8 : 16;
   /* n per reg */
   unsigned int l_n_per_reg = 16; /* @TODO: check if it need to be dynamic */
   /* local variable for fusion */
@@ -6789,6 +6816,7 @@ void libxsmm_generator_gemm_store_C_ace( libxsmm_generated_code*             io_
     unsigned int l_ld_st_instr = ( (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) || (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) ) ? LIBXSMM_X86_INSTR_VMOVDQU16 : LIBXSMM_X86_INSTR_VMOVDQU32;
     l_st_vec_name = ( (LIBXSMM_DATATYPE_BF8 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) || (LIBXSMM_DATATYPE_HF8 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) ) ? 'x' : l_st_vec_name;
     l_ld_st_instr = ( (LIBXSMM_DATATYPE_BF8 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) || (LIBXSMM_DATATYPE_HF8 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) ) ? LIBXSMM_X86_INSTR_VMOVDQU8 : l_ld_st_instr;
+    l_ld_st_instr = ( LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ? LIBXSMM_X86_INSTR_VMOVDQU64 : l_ld_st_instr;
 
     /* load bias */
     for ( l_m = 0; l_m < l_m_blocking; l_m++ ) {
@@ -6912,7 +6940,8 @@ void libxsmm_generator_gemm_store_C_ace( libxsmm_generated_code*             io_
         }
 
         libxsmm_x86_instruction_vec_compute_3reg( io_generated_code,
-                                                  ( ( libxsmm_x86_is_int8_gemm( i_xgemm_desc ) != 0 ) && ( LIBXSMM_DATATYPE_I32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ) ? LIBXSMM_X86_INSTR_VPADDD : LIBXSMM_X86_INSTR_VADDPS, i_micro_kernel_config->vector_name,
+                                                  ( ( libxsmm_x86_is_int8_gemm( i_xgemm_desc ) != 0 ) && ( LIBXSMM_DATATYPE_I32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ) ? LIBXSMM_X86_INSTR_VPADDD :
+                                                  ( ( LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ? LIBXSMM_X86_INSTR_VADDPD : LIBXSMM_X86_INSTR_VADDPS ), i_micro_kernel_config->vector_name,
                                                   l_vec_reg_tmp + l_m, l_vec_reg_c + l_m, l_vec_reg_c + l_m );
       }
 
@@ -7144,6 +7173,7 @@ unsigned int libxsmm_generator_gemm_avx512_use_ace( libxsmm_generated_code*     
          /* the block-scaled int4 types are ACE v2 only, everything else falls back to reference */
          ( ( libxsmm_x86_is_Amxint4_Bmxint4_gemm( i_xgemm_desc ) != 0 ) &&
            ( io_generated_code->arch >= LIBXSMM_X86_AVX512_ACE2 ) ) ||
+         ( libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0 ) ||
          ( libxsmm_generator_gemm_use_ace_fp32_via_bf16( i_xgemm_desc ) != 0 ) ) {
       return 1;
     }
@@ -7179,6 +7209,7 @@ LIBXSMM_API_INTERN
 unsigned int libxsmm_generator_gemm_use_inline_transform_ace( libxsmm_generated_code*        io_generated_code,
                                                               const libxsmm_gemm_descriptor* i_xgemm_desc ) {
   if (  (libxsmm_cpuid_x86_use_ace_disable_inline_transform() != 0) ||
+       (libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0) ||
        ((libxsmm_cpuid_x86_use_ace_disable_inline_transform() == 0) && (i_xgemm_desc->k % 8 != 0) && ( libxsmm_x86_is_16bit_ace_gemm( io_generated_code->arch, i_xgemm_desc ) != 0 )) ||
        ((libxsmm_cpuid_x86_use_ace_disable_inline_transform() == 0) && (i_xgemm_desc->k % 16 != 0) && ( libxsmm_x86_is_fp8_gemm( i_xgemm_desc ) != 0 )) ||
        ((libxsmm_cpuid_x86_use_ace_disable_inline_transform() == 0) && (i_xgemm_desc->k % 16 != 0) && ( libxsmm_x86_is_int8_gemm( i_xgemm_desc ) != 0 )) ) {
