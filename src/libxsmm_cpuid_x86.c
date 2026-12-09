@@ -165,7 +165,7 @@ LIBXSMM_API int libxsmm_cpuid_x86_use_ace_disable_inline_transform(void)
       result = 0;
     }
   }
-  if ( (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE1) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2) ) {
+  if ( (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE1) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2_HPC) ) {
     result = 0;
   }
   return result;
@@ -189,7 +189,7 @@ LIBXSMM_API int libxsmm_cpuid_x86_use_ace_disable_vnni_via_unpack(void)
       result = 0;
     }
   }
-  if ( (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE1) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2) ) {
+  if ( (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE1) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2_HPC) ) {
     result = 0;
   }
   return result;
@@ -213,7 +213,7 @@ LIBXSMM_API int libxsmm_cpuid_x86_use_ace_disable_swpf_a(void)
       result = 0;
     }
   }
-  if ( (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE1) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2) ) {
+  if ( (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE1) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2_HPC) ) {
     result = 0;
   }
   return result;
@@ -237,7 +237,7 @@ LIBXSMM_API int libxsmm_cpuid_x86_use_ace_disable_swpf_b(void)
       result = 0;
     }
   }
-  if ( (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE1) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2) ) {
+  if ( (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE1) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2) && (libxsmm_target_archid != LIBXSMM_X86_AVX512_ACE2_HPC) ) {
     result = 0;
   }
   return result;
@@ -314,8 +314,9 @@ LIBXSMM_API int libxsmm_cpuid_x86(libxsmm_cpuid_info* info)
                                 LIBXSMM_CPUID_X86(0x1d, 2/*ecx*/, eax, ebx, ecx2, edx2);
                                 if ((eax & 0xFF) == 1) {
                                   feature_cpu = LIBXSMM_X86_AVX512_ACE1;
-                                } else if ((eax & 0xFF) == 2) {
-                                  feature_cpu = LIBXSMM_X86_AVX512_ACE2;
+                                } else if ((eax & 0xFF) >= 2) {
+                                  /* ACE_OP_FP32 (EAX[17]) and ACE_OP_FP64 (EAX[18]): TOP1PS/TOP1PD */
+                                  feature_cpu = (LIBXSMM_CPUID_CHECK(eax, 0x00060000) ? LIBXSMM_X86_AVX512_ACE2_HPC : LIBXSMM_X86_AVX512_ACE2);
                                 } else {
                                   feature_cpu = LIBXSMM_X86_AVX512_DMR;
                                 }
@@ -483,6 +484,9 @@ LIBXSMM_API const char* libxsmm_cpuid_name(int id)
 {
   const char* target_arch = NULL;
   switch (id) {
+    case LIBXSMM_X86_AVX512_ACE2_HPC: {
+      target_arch = "ace2_hpc";
+    } break;
     case LIBXSMM_X86_AVX512_ACE2: {
       target_arch = "ace2";
     } break;
@@ -621,6 +625,9 @@ LIBXSMM_API int libxsmm_cpuid_id(const char* arch)
   }
   else if (strcmp(arch, "avx512_vl256") == 0) {
     target_archid = LIBXSMM_X86_AVX512_VL256_SKX;
+  }
+  else if (strcmp(arch, "ace2_hpc") == 0) {
+    target_archid = LIBXSMM_X86_AVX512_ACE2_HPC;
   }
   else if (strcmp(arch, "ace2") == 0) {
     target_archid = LIBXSMM_X86_AVX512_ACE2;

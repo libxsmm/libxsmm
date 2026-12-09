@@ -43,6 +43,7 @@
 #define LIBXSMM_X86_AVX512_DMR        1107
 #define LIBXSMM_X86_AVX512_ACE1       1108
 #define LIBXSMM_X86_AVX512_ACE2       1109
+#define LIBXSMM_X86_AVX512_ACE2_HPC   1110 /* ACE v2 plus FP32/FP64 outer products (TOP1PS/TOP1PD) */
 #define LIBXSMM_X86_ALLFEAT           1999
 #define LIBXSMM_AARCH64_V81           2001 /* Baseline */
 #define LIBXSMM_AARCH64_V82           2002 /* A64FX minus SVE */
