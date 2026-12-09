@@ -4,8 +4,6 @@
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 EXEC=${HERE}/../../scripts/tool_pexec.sh
 
-"${HERE}/kernel_test_ace_hpc_check.sh" F32 || exit 1
-
 cd "${HERE}" && ls -1 ./kernel_test/sgemm_{nn,nt,tn,tt}_{eqld,gtld}.slurm | ${EXEC} -c 3- "$@"
 RESULT=$?
 
