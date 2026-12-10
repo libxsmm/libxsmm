@@ -535,6 +535,13 @@ int main( /*int argc, char* argv[]*/ ) {
   test_asimd_compute( "asimd_comp_USMMLA_V",  &mycode, LIBXSMM_AARCH64_INSTR_ASIMD_USMMLA_V,  0, 0 );
   test_asimd_compute( "asimd_comp_BFDOT_V",    &mycode, LIBXSMM_AARCH64_INSTR_ASIMD_BFDOT_V,    0, 0 );
   test_asimd_compute( "asimd_comp_BFDOT_E_V",  &mycode, LIBXSMM_AARCH64_INSTR_ASIMD_BFDOT_E_V,  1, 0 );
+  test_asimd_compute( "asimd_comp_SHLL_V",     &mycode, LIBXSMM_AARCH64_INSTR_ASIMD_SHLL_V,     0, 1 );
+  test_asimd_compute( "asimd_comp_RADDHN_V",   &mycode, LIBXSMM_AARCH64_INSTR_ASIMD_RADDHN_V,   0, 0 );
+  test_asimd_compute( "asimd_comp_SDOT_V",     &mycode, LIBXSMM_AARCH64_INSTR_ASIMD_SDOT_V,     0, 0 );
+  test_asimd_compute( "asimd_comp_UDOT_V",     &mycode, LIBXSMM_AARCH64_INSTR_ASIMD_UDOT_V,     0, 0 );
+  test_asimd_compute( "asimd_comp_USDOT_V",    &mycode, LIBXSMM_AARCH64_INSTR_ASIMD_USDOT_V,    0, 0 );
+  test_asimd_compute( "asimd_comp_SUB_V",      &mycode, LIBXSMM_AARCH64_INSTR_ASIMD_SUB_V,      0, 0 );
+  test_asimd_compute( "asimd_comp_SCVTF_V",    &mycode, LIBXSMM_AARCH64_INSTR_ASIMD_SCVTF_V,    0, 1 );
 
   mycode.arch = LIBXSMM_AARCH64_A64FX;
   /* testing asimd ldr/str instructions */
@@ -585,6 +592,8 @@ int main( /*int argc, char* argv[]*/ ) {
   test_sve_compute( "sve_comp_SMIN_V_I",  &mycode, LIBXSMM_AARCH64_INSTR_SVE_SMIN_V_I,    0 );
   test_sve_compute( "sve_comp_BFDOT_V",   &mycode, LIBXSMM_AARCH64_INSTR_SVE_BFDOT_V,   0 );
   test_sve_compute( "sve_comp_USDOT_V",   &mycode, LIBXSMM_AARCH64_INSTR_SVE_USDOT_V,   0 );
+  test_sve_compute( "sve_comp_SDOT_V",    &mycode, LIBXSMM_AARCH64_INSTR_SVE_SDOT_V,    0 );
+  test_sve_compute( "sve_comp_UDOT_V",    &mycode, LIBXSMM_AARCH64_INSTR_SVE_UDOT_V,    0 );
   test_sve_compute( "sve_comp_BFDOT_V_I", &mycode, LIBXSMM_AARCH64_INSTR_SVE_BFDOT_V_I, 0 );
 
   test_sve_pcompute( "sve_pcomp_PTRUE",  &mycode, LIBXSMM_AARCH64_INSTR_SVE_PTRUE );
@@ -599,6 +608,8 @@ int main( /*int argc, char* argv[]*/ ) {
   test_alu_move( "alu_mov_STR_I_OFF", &mycode, LIBXSMM_AARCH64_INSTR_GP_STR_I_OFF );
   test_alu_move( "alu_mov_STR_I_POST", &mycode, LIBXSMM_AARCH64_INSTR_GP_STR_I_POST );
   test_alu_move( "alu_mov_STR_I_PRE", &mycode, LIBXSMM_AARCH64_INSTR_GP_STR_I_PRE );
+  test_alu_move( "alu_mov_LDRB_I_POST", &mycode, LIBXSMM_AARCH64_INSTR_GP_LDRB_I_POST );
+  test_alu_move( "alu_mov_STRB_I_POST", &mycode, LIBXSMM_AARCH64_INSTR_GP_STRB_I_POST );
 
   test_alu_pair_move( "alu_movp_LDP_I_OFF", &mycode, LIBXSMM_AARCH64_INSTR_GP_LDP_I_OFF );
   test_alu_pair_move( "alu_movp_LDP_I_POST", &mycode, LIBXSMM_AARCH64_INSTR_GP_LDP_I_POST );
