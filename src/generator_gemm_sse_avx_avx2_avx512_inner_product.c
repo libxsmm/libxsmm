@@ -74,13 +74,12 @@ LIBXSMM_API_INLINE unsigned int libxsmm_generator_gemm_ip_setup_config( unsigned
     return 0;
   }
   if ( (LIBXSMM_DATATYPE_F32 == l_prec) || (LIBXSMM_DATATYPE_F64 == l_prec) ) {
-    if ( (l_prec != LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) || ((l_comp != l_prec) && (LIBXSMM_DATATYPE_IMPLICIT != l_comp)) ) {
+    if ( (l_prec != LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) || (l_comp != l_prec) ) {
       return 0;
     }
   } else if ( l_is_16bit != 0 ) {
     /* BF16/F16 inputs accumulate into F32 */
-    if ( (LIBXSMM_DATATYPE_F32 != LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) ||
-         ((LIBXSMM_DATATYPE_F32 != l_comp) && (LIBXSMM_DATATYPE_IMPLICIT != l_comp)) ) {
+    if ( (LIBXSMM_DATATYPE_F32 != LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) || (LIBXSMM_DATATYPE_F32 != l_comp) ) {
       return 0;
     }
     /* F16 needs at least F16C, F16 GEMMs on SSE and AVX targets are left to the reference code */
