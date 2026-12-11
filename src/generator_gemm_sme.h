@@ -7,8 +7,7 @@
 * Further information: https://github.com/libxsmm/libxsmm/                    *
 * SPDX-License-Identifier: BSD-3-Clause                                       *
 ******************************************************************************/
-/* Stefan Remke (Univ. Jena)
-******************************************************************************/
+
 #ifndef GENERATOR_GEMM_SME_H
 #define GENERATOR_GEMM_SME_H
 

@@ -7,8 +7,7 @@
 * Further information: https://github.com/libxsmm/libxsmm/                    *
 * SPDX-License-Identifier: BSD-3-Clause                                       *
 ******************************************************************************/
-/* Stefan Remke (Univ. Jena)
-******************************************************************************/
+
 /*
  * GEMM on SME (Apple M4): fp32, fp64 and int8 -> int32, op(A) and op(B), beta = 0/1, stride batch-reduce.
  * The C traffic and the transposition of op(B) are hidden in the MOPA stream where possible.
@@ -24,25 +23,12 @@
  *    computed in k-, n- (and m-) chunks, each planned as a problem of its own
  *  - stride batch-reduce: in ZA mode, every block loops over the batches with C in ZA (what has to be packed,
  *    for groups of batches); otherwise a loop over the batches around the chunks
- *
- * Element types (libxsmm_sme_type):
- *  - fp32: FMOPA into ZA.S, VL = 16
- *  - fp64: FMOPA into ZA.D, VL = 8; only 4 of the 8 ZA.D tiles are used, i.e., the same patterns as for fp32
- *  - int8 -> int32: SMOPA/UMOPA/SUMOPA/USMOPA into ZA.S, VL = 16. A k-step consumes a 32-bit element with
- *    4 consecutive k of a row of A (VNNI4-packed A) and of a column of B (plain B, 4 k are contiguous in
- *    a column; or the VNNI4-packed B^T), i.e., the kernel sees k/4 k-steps of 32-bit elements. A plain
- *    (column-major) A is packed into the VNNI4 format up front: a byte zip of 4 columns gives the elements
- *    of a k-step (in row groups if needed)
  */
 #include "generator_aarch64_instructions.h"
 #include "generator_common_aarch64.h"
 #include "generator_gemm_sme.h"
 #include "generator_common.h"
 
-/* ------------------------------------------------------------------------------------ machine */
-/* Counts fixed by the instruction forms are written as literals: the multi-vector ld1/st1, mova, zip and the
- * vgx4 ZA operand take 4 (or 2) vectors, the slice index registers are w12-w15, the vector group offset of a
- * ZA array operand is 0..7, the immediate of add/sub has 12 bits (optionally shifted by 12 bits). */
 #define LIBXSMM_SME_VBYTES      64   /* bytes per vector (streaming vector length of the M4: 512 bit) */
 #define LIBXSMM_SME_EB_S         4   /* bytes per element of ZA.S: fp32, int32 */
 #define LIBXSMM_SME_EB_D         8   /* bytes per element of ZA.D: fp64 */
@@ -61,7 +47,7 @@
 #define LIBXSMM_SME_NPART        2   /* parts of a dimension: the full blocks (looped), the edge block */
 #define LIBXSMM_SME_NONE  0xffffffffU   /* no index / no cost yet */
 
-/* ------------------------------------------------------------------------------------ tuning */
+/* tuning */
 #define LIBXSMM_SME_DIST         2   /* operand load-to-use distance in k-steps */
 #define LIBXSMM_SME_NSETS        3   /* operand register sets (> LIBXSMM_SME_DIST) */
 #define LIBXSMM_SME_KUNROLL     12   /* k-steps per iteration of the rolled k-loop */
@@ -118,7 +104,7 @@
 #define LIBXSMM_SME_MAX_EXTRA    16  /* background ops per k-step at most */
 #define LIBXSMM_SME_MAX_VEC      1   /* background ops on the vector (shuffle/FP) pipe per k-step at most */
 
-/* ------------------------------------------------------------------------------------ registers */
+/* registers */
 #define LIBXSMM_SME_X(N)    (LIBXSMM_AARCH64_GP_REG_X0 + (N))
 #define LIBXSMM_SME_XZR     LIBXSMM_AARCH64_GP_REG_XZR
 
@@ -317,7 +303,7 @@ LIBXSMM_API_INLINE unsigned int libxsmm_sme_rup( unsigned int a, unsigned int b 
 /* bytes between two columns of the non-transposed B */
 LIBXSMM_API_INLINE long long libxsmm_sme_bcol( const libxsmm_sme_ctx* x ) { return (long long)x->t.b_ld * x->ldb; }
 
-/* ------------------------------------------------------------------------------------ element types */
+/* element types */
 LIBXSMM_API_INLINE void libxsmm_sme_type_init( libxsmm_sme_type* t, unsigned int kind, unsigned int a_unsigned, unsigned int b_unsigned ) {
   const unsigned int l_dp = (LIBXSMM_SME_KIND_F64 == kind) ? 1 : 0;
   t->kind = kind;
