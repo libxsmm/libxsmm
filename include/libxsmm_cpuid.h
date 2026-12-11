@@ -43,6 +43,7 @@
 #define LIBXSMM_X86_AVX512_DMR        1107
 #define LIBXSMM_X86_AVX512_ACE1       1108
 #define LIBXSMM_X86_AVX512_ACE2       1109
+#define LIBXSMM_X86_AVX512_ACE2_HPC   1110 /* ACE v2 plus FP32/FP64 outer products (TOP1PS/TOP1PD) */
 #define LIBXSMM_X86_ALLFEAT           1999
 #define LIBXSMM_AARCH64_V81           2001 /* Baseline */
 #define LIBXSMM_AARCH64_V82           2002 /* A64FX minus SVE */
@@ -100,6 +101,8 @@ LIBXSMM_API int libxsmm_cpuid_x86_amx_gemm_enforce_mx1_tile_blocking(void);
 LIBXSMM_API int libxsmm_cpuid_x86_amx_gemm_panel_sw_pipeline_granularity(void);
 LIBXSMM_API unsigned int libxsmm_cpuid_x86_srf_gemm_set_n_max_blocking(void);
 LIBXSMM_API int libxsmm_cpuid_arm_use_i8dot(void);
+/** Non-zero if the host CPU implements SDOT/UDOT (FEAT_DotProd); always non-zero on non-ARM hosts. */
+LIBXSMM_API int libxsmm_cpuid_arm_has_dotprod(void);
 
 /**
  * return the VNNI/Dot-product/Matmul blocking for a specific

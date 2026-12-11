@@ -19,40 +19,99 @@
 
 LIBXSMM_API_INTERN
 void libxsmm_generator_vcvt_bf16f32_aarch64_sve( libxsmm_generated_code* io_generated_code,
-    const unsigned int i_vec_inout,
+    const unsigned int i_vec_in,
+    const unsigned int o_vec_out,
     const unsigned int i_pred_reg) {
   LIBXSMM_UNUSED( i_pred_reg );
-  libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_UUNPKLO_V, i_vec_inout, LIBXSMM_AARCH64_SVE_REG_UNDEF, 0, i_vec_inout, 0, libxsmm_generator_aarch64_get_sve_type(4) );
-  libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_LSL_I_V, i_vec_inout, LIBXSMM_AARCH64_SVE_REG_UNDEF, 16, i_vec_inout, 0, libxsmm_generator_aarch64_get_sve_type(4) );
+  libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_UUNPKLO_V, i_vec_in, LIBXSMM_AARCH64_SVE_REG_UNDEF, 0, o_vec_out, 0, libxsmm_generator_aarch64_get_sve_type(4) );
+  libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_LSL_I_V, o_vec_out, LIBXSMM_AARCH64_SVE_REG_UNDEF, 16, o_vec_out, 0, libxsmm_generator_aarch64_get_sve_type(4) );
 }
 
 LIBXSMM_API_INTERN
 void libxsmm_generator_vcvt_f32bf16_aarch64_sve( libxsmm_generated_code* io_generated_code,
-    const unsigned int i_vec_inout,
+    const unsigned int i_vec_in,
+    const unsigned int o_vec_out,
     const unsigned int i_pred_reg) {
-  libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_BFCVT_V_P, i_vec_inout, LIBXSMM_AARCH64_SVE_REG_UNDEF, 0, i_vec_inout, i_pred_reg, libxsmm_generator_aarch64_get_sve_type(4) );
-  libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_UZP1_V, i_vec_inout, i_vec_inout, 0, i_vec_inout, 0, libxsmm_generator_aarch64_get_sve_type(2) );
+  libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_BFCVT_V_P, i_vec_in, LIBXSMM_AARCH64_SVE_REG_UNDEF, 0, o_vec_out, i_pred_reg, libxsmm_generator_aarch64_get_sve_type(4) );
+  libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_UZP1_V, o_vec_out, o_vec_out, 0, o_vec_out, 0, libxsmm_generator_aarch64_get_sve_type(2) );
+}
+
+LIBXSMM_API_INTERN
+void libxsmm_generator_vcvt_bf16f32_aarch64_asimd( libxsmm_generated_code* io_generated_code,
+    const unsigned int i_vec_in,
+    const unsigned int o_vec_out ) {
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHLL_V, i_vec_in, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 0, o_vec_out, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4H );
+}
+
+LIBXSMM_API_INTERN
+void libxsmm_generator_vcvt_f32bf16_aarch64_asimd( libxsmm_generated_code* io_generated_code,
+    const unsigned int i_vec_in,
+    const unsigned int o_vec_out,
+    const unsigned int i_vec_tmp0,
+    const unsigned int i_vec_tmp1 ) {
+  /* x = in with zero/subnormal flushed to signed zero (DAZ, as libxsmm_convert_f32_to_bf16_rne)
+   * out = (x + inc + 0x8000) >> 16 with inc = lsb - 1 (RNE) for numbers, and for NaN inc = -0x8000 (truncate)
+   * plus 0x400000 if bit 22 is clear (quiet NaN, a set mantissa bit survives the truncation) */
+  const unsigned int l_vec_x = o_vec_out; /* in-place (out == in) or otherwise free until the final RADDHN */
+  if ( (i_vec_tmp0 == LIBXSMM_AARCH64_ASIMD_REG_UNDEF) || (i_vec_tmp1 == LIBXSMM_AARCH64_ASIMD_REG_UNDEF) ||
+       (i_vec_tmp0 == i_vec_in) || (i_vec_tmp1 == i_vec_in) || (i_vec_tmp0 == i_vec_tmp1) ||
+       (o_vec_out == i_vec_tmp0) || (o_vec_out == i_vec_tmp1) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
+    return;
+  }
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, i_vec_in, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 1, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_USHR_I_V, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 24, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_CMEQ_Z_V, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 0, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_USHR_I_V, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 1, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_BIC_V, i_vec_in, i_vec_tmp0, 0, l_vec_x, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, l_vec_x, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 15, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SSHR_I_V, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 31, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_FCMEQ_R_V, l_vec_x, l_vec_x, 0, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_BIC_V, i_vec_tmp1, i_vec_tmp0, 0, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_NOT_V, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 0, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 15, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_ORR_V, i_vec_tmp0, i_vec_tmp1, 0, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_BIC_V, i_vec_tmp1, l_vec_x, 0, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 9, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_USHR_I_V, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 31, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_SHL_I_V, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_REG_UNDEF, 22, i_vec_tmp1, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_ADD_V, i_vec_tmp0, i_vec_tmp1, 0, i_vec_tmp0, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+  libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_RADDHN_V, l_vec_x, i_vec_tmp0, 0, o_vec_out, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4H );
+}
+
+LIBXSMM_API_INTERN
+int libxsmm_generator_aarch64_gemm_use_i8dot( const unsigned int i_arch ) {
+  return ( (libxsmm_cpuid_arm_use_i8dot() != 0) || ((i_arch >= LIBXSMM_AARCH64_V81) && (i_arch < LIBXSMM_AARCH64_SVE128)) || (i_arch == LIBXSMM_AARCH64_APPL_M4) ) ? 1 : 0;
+}
+
+LIBXSMM_API_INTERN
+int libxsmm_generator_aarch64_asimd_has_i8mm( const unsigned int i_arch ) {
+  return ( i_arch == LIBXSMM_AARCH64_APPL_M4 ) ? 1 : 0;
 }
 
 LIBXSMM_API_INTERN
 void libxsmm_generator_vcvt_bf16f32_aarch64( libxsmm_generated_code* io_generated_code,
-    const unsigned int i_vec_inout,
+    const unsigned int i_vec_in,
+    const unsigned int o_vec_out,
     const unsigned int i_pred_reg) {
   if ( io_generated_code->arch == LIBXSMM_AARCH64_V81 || io_generated_code->arch == LIBXSMM_AARCH64_V82 || io_generated_code->arch == LIBXSMM_AARCH64_APPL_M1 ) {
-    /* TODO */
+    libxsmm_generator_vcvt_bf16f32_aarch64_asimd( io_generated_code, i_vec_in, o_vec_out );
   } else if ( (io_generated_code->arch >= LIBXSMM_AARCH64_SVE128) && (io_generated_code->arch <= LIBXSMM_AARCH64_ALLFEAT) ) {
-    libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, i_vec_inout, i_pred_reg );
+    libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, i_vec_in, o_vec_out, i_pred_reg );
   }
 }
 
 LIBXSMM_API_INTERN
 void libxsmm_generator_vcvt_f32bf16_aarch64( libxsmm_generated_code* io_generated_code,
-    const unsigned int i_vec_inout,
+    const unsigned int i_vec_in,
+    const unsigned int o_vec_out,
+    const unsigned int i_vec_tmp0,
+    const unsigned int i_vec_tmp1,
     const unsigned int i_pred_reg) {
   if ( io_generated_code->arch == LIBXSMM_AARCH64_V81 || io_generated_code->arch == LIBXSMM_AARCH64_V82 || io_generated_code->arch == LIBXSMM_AARCH64_APPL_M1 ) {
-    /* TODO */
+    libxsmm_generator_vcvt_f32bf16_aarch64_asimd( io_generated_code, i_vec_in, o_vec_out, i_vec_tmp0, i_vec_tmp1 );
   } else if ( (io_generated_code->arch >= LIBXSMM_AARCH64_SVE128) && (io_generated_code->arch <= LIBXSMM_AARCH64_ALLFEAT) ) {
-    libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code, i_vec_inout, i_pred_reg );
+    libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code, i_vec_in, o_vec_out, i_pred_reg );
   }
 }
 
@@ -310,6 +369,39 @@ void libxsmm_generator_vloadstore_masked_vreg_aarch64( libxsmm_generated_code* i
     unsigned int l_vload_instr   = (  i_adv_gpr == 0 ) ? LIBXSMM_AARCH64_INSTR_ASIMD_LDR_I_OFF : LIBXSMM_AARCH64_INSTR_ASIMD_LDR_I_POST;
     unsigned int l_vstore_instr  = (  i_adv_gpr == 0 ) ? LIBXSMM_AARCH64_INSTR_ASIMD_STR_I_OFF : LIBXSMM_AARCH64_INSTR_ASIMD_STR_I_POST;
     unsigned int l_vmove_instr   = ( i_is_store == 0 ) ? l_vload_instr : l_vstore_instr;
+
+    /* 8-bit elements: compose the partial vector from 8/4/2/1-byte pieces */
+    if ( (i_datatype_size == 1) && (i_masked_elems > 0) && (i_masked_elems < 16) ) {
+      const unsigned int l_piece[4] = { 8, 4, 2, 1 };
+      const libxsmm_aarch64_asimd_width l_lane_width[4] = { LIBXSMM_AARCH64_ASIMD_WIDTH_D, LIBXSMM_AARCH64_ASIMD_WIDTH_S, LIBXSMM_AARCH64_ASIMD_WIDTH_H, LIBXSMM_AARCH64_ASIMD_WIDTH_B };
+      const unsigned int l_gp_load[4]  = { 0, LIBXSMM_AARCH64_INSTR_GP_LDR_I_POST, LIBXSMM_AARCH64_INSTR_GP_LDRH_I_POST, LIBXSMM_AARCH64_INSTR_GP_LDRB_I_POST };
+      const unsigned int l_gp_store[4] = { 0, LIBXSMM_AARCH64_INSTR_GP_STR_I_POST, LIBXSMM_AARCH64_INSTR_GP_STRH_I_POST, LIBXSMM_AARCH64_INSTR_GP_STRB_I_POST };
+      unsigned int l_p, l_off = 0;
+      if ( i_is_store == 0 ) {
+        libxsmm_aarch64_instruction_asimd_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_EOR_V, i_vec_reg, i_vec_reg, 0, i_vec_reg, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_16B );
+      }
+      for ( l_p = 0; l_p < 4; ++l_p ) {
+        if ( i_masked_elems - l_off >= l_piece[l_p] ) {
+          if ( l_p == 0 ) {
+            libxsmm_aarch64_instruction_asimd_move( io_generated_code, ( i_is_store == 0 ) ? LIBXSMM_AARCH64_INSTR_ASIMD_LDR_I_POST : LIBXSMM_AARCH64_INSTR_ASIMD_STR_I_POST,
+                                                    i_gp_reg_addr, LIBXSMM_AARCH64_GP_REG_UNDEF, 8, i_vec_reg, LIBXSMM_AARCH64_ASIMD_WIDTH_D );
+          } else if ( i_is_store == 0 ) {
+            libxsmm_aarch64_instruction_alu_move( io_generated_code, l_gp_load[l_p], i_gp_reg_addr, LIBXSMM_AARCH64_GP_REG_UNDEF, (int)l_piece[l_p], 0x1f & i_gp_reg_scratch );
+            libxsmm_aarch64_instruction_asimd_gpr_move( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_MOV_G_V, i_gp_reg_scratch, i_vec_reg,
+                                                        LIBXSMM_CAST_SHORT(l_off / l_piece[l_p]), l_lane_width[l_p] );
+          } else {
+            libxsmm_aarch64_instruction_asimd_gpr_move( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_UMOV_V_G, i_gp_reg_scratch, i_vec_reg,
+                                                        LIBXSMM_CAST_SHORT(l_off / l_piece[l_p]), l_lane_width[l_p] );
+            libxsmm_aarch64_instruction_alu_move( io_generated_code, l_gp_store[l_p], i_gp_reg_addr, LIBXSMM_AARCH64_GP_REG_UNDEF, (int)l_piece[l_p], 0x1f & i_gp_reg_scratch );
+          }
+          l_off += l_piece[l_p];
+        }
+      }
+      if ( i_adv_gpr == 0 ) {
+        libxsmm_aarch64_instruction_alu_compute_imm12( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_SUB_I, i_gp_reg_addr, i_gp_reg_addr, i_masked_elems, 0 );
+      }
+      return;
+    }
 
     switch(i_masked_elems){
       case 1: {
@@ -696,9 +788,8 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_asimd( libxsmm_generated_cod
   LIBXSMM_UNUSED( i_xgemm_desc );
   LIBXSMM_UNUSED( i_vec_reg_count );
 
+  /* row-major: interleave 32-bit elements (inverse of the UZP used in the store) */
   if ( i_zip_row_major ) {
-    l_instr_zip[0] = LIBXSMM_AARCH64_INSTR_ASIMD_UZP1;
-    l_instr_zip[1] = LIBXSMM_AARCH64_INSTR_ASIMD_UZP2;
     l_type_zip = LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S;
   }
 
@@ -897,6 +988,7 @@ void libxsmm_generator_load_2dregblock_aarch64_sve( libxsmm_generated_code* io_g
         if ( LIBXSMM_DATATYPE_BF16 == i_datatype ) {
           libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code,
                                                       l_vec_reg_acc_start + l_m_total_blocks * l_n + l_m,
+                                                      l_vec_reg_acc_start + l_m_total_blocks * l_n + l_m,
                                                       LIBXSMM_AARCH64_SVE_REG_UNDEF );
         }
         /* increase pointer in m-dimension.
@@ -929,6 +1021,7 @@ void libxsmm_generator_load_2dregblock_aarch64_sve( libxsmm_generated_code* io_g
                                               l_partial_vector_mask );
         if ( LIBXSMM_DATATYPE_BF16 == i_datatype ) {
           libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code,
+                                                      l_vec_reg_acc_start + l_m_total_blocks * l_n + l_m_blocks[0],
                                                       l_vec_reg_acc_start + l_m_total_blocks * l_n + l_m_blocks[0],
                                                       LIBXSMM_AARCH64_SVE_REG_UNDEF );
         }
@@ -1017,14 +1110,11 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
   libxsmm_aarch64_sve_type l_sve_type = libxsmm_generator_aarch64_get_sve_type(LIBXSMM_CAST_UCHAR(sizeof(float)));
 
   LIBXSMM_UNUSED( i_vec_reg_count );
-  LIBXSMM_UNUSED( i_zip_row_major );
 
-  /* TODO (MMLA): implement */
-  /* if ( i_zip_row_major ) {
-    l_instr_zip[0] = LIBXSMM_AARCH64_INSTR_SVE_UZP1_V;
-    l_instr_zip[1] = LIBXSMM_AARCH64_INSTR_SVE_UZP2_V;
+  /* flipped MMLA operands give row-major 2x2 tiles: interleave single columns elements */
+  if ( i_zip_row_major ) {
     l_type_zip = LIBXSMM_AARCH64_SVE_TYPE_S;
-  } */
+  }
 
   /* derive register blocking from kernel config */
   l_m_blocks[0] = i_m_blocking / i_vec_length;
@@ -1074,7 +1164,7 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
                   0,
                   l_m,
                   l_output_bf16_mask );
-              libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_m, 0);
+              libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_m, l_m, 0);
             }
             if ( l_m_blocks[1] != 0 || l_m != l_m_blocks[0] - 1 ) {
               libxsmm_aarch64_instruction_alu_compute_imm12( io_generated_code,
@@ -1104,7 +1194,7 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
                                                 0,
                                                 l_vec_reg_tmp[0],
                                                 l_output_bf16_mask );
-          libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_vec_reg_tmp[0], 0);
+          libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_vec_reg_tmp[0], l_vec_reg_tmp[0], 0);
         }
 
         /* Add column bias if requested */
@@ -1140,7 +1230,7 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
                                                   0,
                                                   l_vec_reg_tmp[1],
                                                   l_output_bf16_mask );
-            libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_vec_reg_tmp[1], 0);
+            libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_vec_reg_tmp[1], l_vec_reg_tmp[1], 0);
           }
         }
 
@@ -1196,7 +1286,7 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
                   0,
                   l_m,
                   LIBXSMM_AARCH64_SVE_REG_P1 );
-              libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_m, 0);
+              libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_m, l_m, 0);
             }
           }
         }
@@ -1218,7 +1308,7 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
                                                 0,
                                                 l_vec_reg_tmp[0],
                                                 LIBXSMM_AARCH64_SVE_REG_P1 );
-          libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_vec_reg_tmp[0], 0);
+          libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_vec_reg_tmp[0], l_vec_reg_tmp[0], 0);
         }
 
         /* Add column bias if requested */
@@ -1254,7 +1344,7 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
                                                   0,
                                                   l_vec_reg_tmp[1],
                                                   LIBXSMM_AARCH64_SVE_REG_P1 );
-            libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_vec_reg_tmp[1], 0);
+            libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_vec_reg_tmp[1], l_vec_reg_tmp[1], 0);
           }
         }
 
@@ -1337,7 +1427,7 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
                   0,
                   l_m,
                   l_output_bf16_mask );
-              libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_m, 0);
+              libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_m, l_m, 0);
             }
             if ( l_m_blocks[1] != 0 || l_m != l_m_blocks[0] - 1 ) {
               libxsmm_aarch64_instruction_alu_compute_imm12( io_generated_code,
@@ -1392,7 +1482,7 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
                   0,
                   l_m,
                   LIBXSMM_AARCH64_SVE_REG_P1 );
-              libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_m, 0);
+              libxsmm_generator_vcvt_bf16f32_aarch64_sve( io_generated_code, l_m, l_m, 0);
             }
           }
           /* zip data to target vector registers */
@@ -1695,14 +1785,11 @@ void libxsmm_generator_store_2dregblock_mmla_aarch64_sve( libxsmm_generated_code
 
   LIBXSMM_UNUSED( i_vec_reg_count );
   LIBXSMM_UNUSED( i_zero );
-  LIBXSMM_UNUSED( i_zip_row_major );
 
-  /* TODO (MMLA): implement */
-  /* if ( i_zip_row_major ) {
-    l_instr_zip[0] = LIBXSMM_AARCH64_INSTR_SVE_UZP1_V;
-    l_instr_zip[1] = LIBXSMM_AARCH64_INSTR_SVE_UZP2_V;
+  /* flipped MMLA operands give row-major 2x2 tiles: de-interleave single elements */
+  if ( i_zip_row_major ) {
     l_type_zip = LIBXSMM_AARCH64_SVE_TYPE_S;
-  } */
+  }
 
   /* derive register blocking from kernel config */
   l_m_blocks[0] = i_m_blocking / i_vec_length;
@@ -1821,7 +1908,7 @@ void libxsmm_generator_store_2dregblock_mmla_aarch64_sve( libxsmm_generated_code
                                               l_vec_reg_tmp[0],
                                               LIBXSMM_AARCH64_SVE_REG_UNDEF );
       } else {
-        libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code, l_vec_reg_tmp[0], 0);
+        libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code, l_vec_reg_tmp[0], l_vec_reg_tmp[0], 0);
         libxsmm_aarch64_instruction_sve_move( io_generated_code,
                                               LIBXSMM_AARCH64_INSTR_SVE_ST1H_I_OFF,
                                               i_gp_reg_addr,
@@ -1886,7 +1973,7 @@ void libxsmm_generator_store_2dregblock_mmla_aarch64_sve( libxsmm_generated_code
                                                   l_vec_reg_tmp[1],
                                                   LIBXSMM_AARCH64_SVE_REG_UNDEF );
         } else {
-          libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code, l_vec_reg_tmp[1], 0);
+          libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code, l_vec_reg_tmp[1], l_vec_reg_tmp[1], 0);
           libxsmm_aarch64_instruction_sve_move( io_generated_code,
                                                 LIBXSMM_AARCH64_INSTR_SVE_ST1H_I_OFF,
                                                 i_gp_reg_scratch,
@@ -1969,7 +2056,7 @@ void libxsmm_generator_store_2dregblock_mmla_aarch64_sve( libxsmm_generated_code
                                               l_vec_reg_tmp[0],
                                               LIBXSMM_AARCH64_SVE_REG_P1 );
       } else {
-        libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code, l_vec_reg_tmp[0], 0);
+        libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code, l_vec_reg_tmp[0], l_vec_reg_tmp[0], 0);
         libxsmm_aarch64_instruction_sve_move( io_generated_code,
                                               LIBXSMM_AARCH64_INSTR_SVE_ST1H_I_OFF,
                                               i_gp_reg_addr,
@@ -2036,7 +2123,7 @@ void libxsmm_generator_store_2dregblock_mmla_aarch64_sve( libxsmm_generated_code
                                                   l_vec_reg_tmp[1],
                                                   LIBXSMM_AARCH64_SVE_REG_P1 );
         } else {
-          libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code, l_vec_reg_tmp[1], 0);
+          libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code, l_vec_reg_tmp[1], l_vec_reg_tmp[1], 0);
           libxsmm_aarch64_instruction_sve_move( io_generated_code,
                                                 LIBXSMM_AARCH64_INSTR_SVE_ST1H_I_OFF,
                                                 i_gp_reg_scratch,
@@ -2152,6 +2239,7 @@ void libxsmm_generator_store_2dregblock_aarch64_sve( libxsmm_generated_code* io_
       if ( LIBXSMM_DATATYPE_BF16 == i_datatype ) {
         libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code,
                                                     l_vec_reg_acc_start + l_m_total_blocks * l_n + l_m,
+                                                    l_vec_reg_acc_start + l_m_total_blocks * l_n + l_m,
                                                     LIBXSMM_AARCH64_SVE_REG_P0 );
       }
       if (l_cvt_i32f32 > 0) {
@@ -2204,6 +2292,7 @@ void libxsmm_generator_store_2dregblock_aarch64_sve( libxsmm_generated_code* io_
     if ( l_m_blocks[1] != 0 ) {
       if ( LIBXSMM_DATATYPE_BF16 == i_datatype ) {
         libxsmm_generator_vcvt_f32bf16_aarch64_sve( io_generated_code,
+                                                    l_vec_reg_acc_start + l_m_total_blocks * l_n + l_m_blocks[0],
                                                     l_vec_reg_acc_start + l_m_total_blocks * l_n + l_m_blocks[0],
                                                     LIBXSMM_AARCH64_SVE_REG_P0 );
       }

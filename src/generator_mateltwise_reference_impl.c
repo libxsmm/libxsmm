@@ -2581,7 +2581,18 @@ void libxsmm_reference_ternary_elementwise(libxsmm_meltw_ternary_param *param, c
   void *out = (void*)param->out.primary;
   unsigned int seed_idx = 0;
 
-  if (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_TERNARY_SELECT) {
+  if (0 != libxsmm_generator_mateltwise_is_int_select(i_mateltwise_desc)) {
+    const size_t tsize = libxsmm_elementwise_bitmove_typesize(dtype_in);
+    const libxsmm_blasint l_ld2 = LIBXSMM_UPDIV(ldi2, 16)*16;
+    for ( j = 0; j < N; ++j ) {
+      for ( i = 0; i < M; ++i ) {
+        const unsigned char bit_val = libxsmm_extract_bit((const char*)in2, i, j, l_ld2);
+        const char *src = (bit_val == 0) ? (const char*)in + (size_t)libxsmm_elementwise_get_index(i, j, ldi, i_mateltwise_desc, 0) * tsize
+                                         : (const char*)in1 + (size_t)libxsmm_elementwise_get_index(i, j, ldi1, i_mateltwise_desc, 1) * tsize;
+        memcpy((char*)out + (size_t)(i + j * ldo) * tsize, src, tsize);
+      }
+    }
+  } else if (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_TERNARY_SELECT) {
     for ( j = 0; j < N; ++j ) {
       for ( i = 0; i < M; ++i ) {
         libxsmm_blasint l_ld2 = LIBXSMM_UPDIV(ldi2, 16)*16;
@@ -2684,7 +2695,8 @@ unsigned int libxsmm_reference_elementwise_supported(const libxsmm_meltw_descrip
       result = ( (LIBXSMM_MELTW_TYPE_TERNARY_SELECT == op) && (LIBXSMM_DATATYPE_F64 == dtype_in) && (LIBXSMM_DATATYPE_F64 == dtype_in1) &&
                  (LIBXSMM_DATATYPE_F64 == dtype_comp) && (LIBXSMM_DATATYPE_F64 == dtype_out) ) ? 1 : 0;
     } else if (LIBXSMM_MELTW_TYPE_TERNARY_SELECT == op) {
-      result = ( (0 != float_in) && (0 != libxsmm_elementwise_is_reference_float_type(dtype_in1)) && (0 != float_out) ) ? 1 : 0;
+      result = ( ((0 != float_in) && (0 != libxsmm_elementwise_is_reference_float_type(dtype_in1)) && (0 != float_out)) ||
+                 (0 != libxsmm_generator_mateltwise_is_int_select(i_mateltwise_desc)) ) ? 1 : 0;
     } else if ( (LIBXSMM_MELTW_TYPE_TERNARY_MULADD == op) || (LIBXSMM_MELTW_TYPE_TERNARY_NMULADD == op) ) {
       result = ( (0 != float_in) && (0 != libxsmm_elementwise_is_reference_float_type(dtype_in1)) &&
                  (0 != libxsmm_elementwise_is_reference_float_type(dtype_in2)) && (0 != float_out) ) ? 1 : 0;

@@ -333,6 +333,13 @@ void libxsmm_generator_mateltwise_update_micro_kernel_config_dtype_aluinstr( lib
   libxsmm_datatype dtype_in1 = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN1);
   libxsmm_datatype dtype_out = (libxsmm_datatype)libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_OUT);
 
+  /* integer select only moves data: unsigned types are handled like the signed type of the same width */
+  if ( libxsmm_generator_mateltwise_is_int_select(i_mateltwise_desc) > 0 ) {
+    dtype_in0 = (libxsmm_datatype)LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_in0);
+    dtype_in1 = (libxsmm_datatype)LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_in1);
+    dtype_out = (libxsmm_datatype)LIBXSMM_GETENUM_SIGNED_DATATYPE(dtype_out);
+  }
+
   if ( (io_generated_code->arch >= LIBXSMM_X86_AVX512_SKX) && (io_generated_code->arch <= LIBXSMM_X86_ALLFEAT) ) {
     unsigned int l_vlen_bytes = 64;
     io_micro_kernel_config->instruction_set = io_generated_code->arch;
@@ -568,7 +575,7 @@ void libxsmm_generator_mateltwise_update_micro_kernel_config_dtype_aluinstr( lib
         io_micro_kernel_config->vmove_instruction_in1 = LIBXSMM_X86_INSTR_VMOVDQU16;
       } else if ( (LIBXSMM_DATATYPE_BF8 == dtype_in1) || (LIBXSMM_DATATYPE_HF8 == dtype_in1) || (LIBXSMM_DATATYPE_I8 == dtype_in1) ) {
         io_micro_kernel_config->datatype_size_in1 = 1;
-        io_micro_kernel_config->vmove_instruction_in1 = LIBXSMM_X86_INSTR_UNDEF;
+        io_micro_kernel_config->vmove_instruction_in1 = (libxsmm_generator_mateltwise_is_int_select(i_mateltwise_desc) > 0) ? LIBXSMM_X86_INSTR_VMOVDQU8 : LIBXSMM_X86_INSTR_UNDEF;
       } else {
         LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_UNSUP_DATATYPE );
         return;
@@ -849,7 +856,7 @@ libxsmm_blasint libxsmm_generator_mateltwise_x86_valid_arch_precision( libxsmm_g
   unsigned int has_all_inp_and_out_fp64 = (libxsmm_generator_mateltwise_all_inp_comp_out_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F64) > 0) ? 1 : 0;
   unsigned int has_inp_or_out_fp16 = (libxsmm_generator_mateltwise_involves_prec(i_mateltwise_desc, LIBXSMM_DATATYPE_F16) > 0) ? 1 : 0;
 
-  if ((is_transform_tpp == 0) && (is_unary_gather_scatter_tpp == 0) &&
+  if ((is_transform_tpp == 0) && (is_unary_gather_scatter_tpp == 0) && (libxsmm_generator_mateltwise_is_int_select(i_mateltwise_desc) == 0) &&
       !((libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_UNARY) && (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_UNARY_XOR)) &&
       !((libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_UNARY) && (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_UNARY_RELU)) &&
       !((libxsmm_meltw_descriptor_get_operation(i_mateltwise_desc) == LIBXSMM_MELTW_OPERATION_UNARY) && (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) == LIBXSMM_MELTW_TYPE_UNARY_RELU_INV)) &&
@@ -923,7 +930,8 @@ libxsmm_blasint libxsmm_generator_mateltwise_x86_valid_arch_precision( libxsmm_g
     if (libxsmm_meltw_descriptor_get_param(i_mateltwise_desc) != LIBXSMM_MELTW_TYPE_TERNARY_SELECT) {
       is_valid_arch_prec = 0;
     } else {
-      if (LIBXSMM_DATATYPE_F32 != libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP)) {
+      if ((LIBXSMM_DATATYPE_F32 != libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_COMP)) &&
+          (libxsmm_generator_mateltwise_is_int_select(i_mateltwise_desc) == 0)) {
         is_valid_arch_prec = 0;
       }
       if (LIBXSMM_DATATYPE_IMPLICIT != libxsmm_meltw_getenum_precision(i_mateltwise_desc, LIBXSMM_MELTW_FIELD_IN2)) {

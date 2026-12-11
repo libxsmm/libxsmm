@@ -15,6 +15,11 @@
 
 #include <signal.h>
 #include <setjmp.h>
+#if defined(LIBXSMM_PLATFORM_AARCH64) && defined(__linux__)
+# include <sys/auxv.h>
+/* HWCAP_ASIMDDP (Linux kernel ABI) */
+# define LIBXSMM_CPUID_ARM_HWCAP_ASIMDDP (1UL << 20)
+#endif
 
 #if !defined(LIBXSMM_CPUID_ARM_BASELINE) && 0
 # define LIBXSMM_CPUID_ARM_BASELINE LIBXSMM_AARCH64_NEOV1
@@ -37,6 +42,21 @@
 #   pragma warning(disable: 4611)
 # endif
 LIBXSMM_APIVAR_DEFINE(jmp_buf internal_cpuid_arm_jmp_buf);
+/* FEAT_DotProd (accessed atomically): 0 unknown, 1 absent, 2 present */
+LIBXSMM_APIVAR_DEFINE(int internal_cpuid_arm_dotprod);
+/* FEAT_DotProd as reported by the OS (thread-safe, no signal handling): 0 if the OS cannot tell */
+LIBXSMM_API_INTERN int internal_cpuid_arm_dotprod_os(void);
+LIBXSMM_API_INTERN int internal_cpuid_arm_dotprod_os(void) {
+  int result = 0;
+# if defined(__APPLE__) && defined(__arm64__)
+  int value = 0;
+  size_t size = sizeof(value);
+  if (0 == sysctlbyname("hw.optional.arm.FEAT_DotProd", &value, &size, NULL, 0)) result = (0 != value) ? 2 : 1;
+# elif defined(__linux__)
+  result = (0 != (getauxval(AT_HWCAP) & LIBXSMM_CPUID_ARM_HWCAP_ASIMDDP)) ? 2 : 1;
+# endif
+  return result;
+}
 LIBXSMM_API_INTERN void internal_cpuid_arm_sigill(int /*signum*/);
 LIBXSMM_API_INTERN void internal_cpuid_arm_sigill(int signum) {
   void (*const handler)(int) = signal(signum, internal_cpuid_arm_sigill);
@@ -122,6 +142,27 @@ LIBXSMM_API int libxsmm_cpuid_arm_use_i8dot(void)
 #endif
 }
 
+LIBXSMM_API int libxsmm_cpuid_arm_has_dotprod(void)
+{
+#if defined(LIBXSMM_PLATFORM_AARCH64)
+  int state = LIBXSMM_ATOMIC_LOAD(&internal_cpuid_arm_dotprod, LIBXSMM_ATOMIC_SEQ_CST);
+  if (0 == state) {
+    state = internal_cpuid_arm_dotprod_os();
+    if (0 != state) {
+      LIBXSMM_ATOMIC_STORE(&internal_cpuid_arm_dotprod, state, LIBXSMM_ATOMIC_SEQ_CST);
+    }
+    else { /* returns after the one-time CPUID detection has published its features */
+      libxsmm_cpuid_arm(NULL);
+      state = LIBXSMM_ATOMIC_LOAD(&internal_cpuid_arm_dotprod, LIBXSMM_ATOMIC_SEQ_CST);
+    }
+  }
+  /* unknown (e.g., LIBXSMM_CPUID_ARM_BASELINE without OS support) is not cached and counts as absent */
+  return (2 == state) ? 1 : 0;
+#else
+  return 1; /* generating for another platform: the target is trusted */
+#endif
+}
+
 LIBXSMM_API int libxsmm_cpuid_arm_m4_use_neon_non_gemm(void){
 #if defined(LIBXSMM_PLATFORM_X86)
   return 0;
@@ -141,12 +182,15 @@ LIBXSMM_API int libxsmm_cpuid_arm_m4_use_neon_non_gemm(void){
 
 LIBXSMM_API int libxsmm_cpuid_arm(libxsmm_cpuid_info* info)
 {
-  static int result = LIBXSMM_TARGET_ARCH_UNKNOWN;
+  /* volatile: modified across the setjmp-based feature probes */
+  volatile int result = LIBXSMM_TARGET_ARCH_UNKNOWN;
 #if defined(LIBXSMM_PLATFORM_AARCH64)
+  /* the first caller detects; concurrent callers wait until the result including all features is published */
+  static int detected = LIBXSMM_TARGET_ARCH_UNKNOWN, detect_ticket = 0, detect_done = 0;
   libxsmm_cpuid_info cpuid_info;
   size_t model_size = 0;
+  LIBXSMM_UNUSED(model_size); /* only read by the register-probe path's MODEL_FALLBACK */
 # if !defined(LIBXSMM_CPUID_ARM_MODEL_FALLBACK)
-  LIBXSMM_UNUSED(model_size);
   if (NULL != info)
 # endif
   {
@@ -156,12 +200,17 @@ LIBXSMM_API int libxsmm_cpuid_arm(libxsmm_cpuid_info* info)
     model_size = cpuinfo_model_size;
     cpuid_info.constant_tsc = 1;
   }
-  if (LIBXSMM_TARGET_ARCH_UNKNOWN == result) { /* avoid re-detecting features */
+  if (0 != LIBXSMM_ATOMIC_LOAD(&detect_done, LIBXSMM_ATOMIC_SEQ_CST)) {
+    result = detected;
+  }
+  else if (1 != LIBXSMM_ATOMIC_ADD_FETCH(&detect_ticket, 1, LIBXSMM_ATOMIC_SEQ_CST)) {
+    while (0 == LIBXSMM_ATOMIC_LOAD(&detect_done, LIBXSMM_ATOMIC_SEQ_CST)) { LIBXSMM_SYNC_PAUSE; }
+    result = detected;
+  }
+  else { /* detect features (once) */
 # if defined(LIBXSMM_CPUID_ARM_BASELINE)
     result = LIBXSMM_CPUID_ARM_BASELINE;
-# else
-    void (*const handler)(int) = signal(SIGILL, internal_cpuid_arm_sigill);
-#   if defined(__APPLE__) && defined(__arm64__)
+# elif defined(__APPLE__) && defined(__arm64__)
     int sme_supported = 0;
     size_t size = sizeof(sme_supported);
 
@@ -174,16 +223,20 @@ LIBXSMM_API int libxsmm_cpuid_arm(libxsmm_cpuid_info* info)
     } else {
       fprintf(stderr, "LIBXSMM WARNING: Apple CPU detection failed !\n");
     }
-
-    return result;
-#   else
+# else
+    void (*const handler)(int) = signal(SIGILL, internal_cpuid_arm_sigill);
     result = LIBXSMM_AARCH64_V81;
-#   endif
     if (SIG_ERR != handler) {
       uint64_t id_aa64isar1_el1 = 0;
+      volatile uint64_t id_aa64isar0_el1 = 0;
       if (0 == setjmp(internal_cpuid_arm_jmp_buf)) {
         LIBXSMM_ARM_MRS(id_aa64isar1_el1, ID_AA64ISAR1_EL1);
       }
+      if (0 == setjmp(internal_cpuid_arm_jmp_buf)) {
+        LIBXSMM_ARM_MRS(id_aa64isar0_el1, ID_AA64ISAR0_EL1);
+      }
+      /* DP field: SDOT/UDOT (optional before Armv8.4) */
+      LIBXSMM_ATOMIC_STORE(&internal_cpuid_arm_dotprod, (0 != (0xF & (id_aa64isar0_el1 >> 44))) ? 2 : 1, LIBXSMM_ATOMIC_SEQ_CST);
       if (LIBXSMM_AARCH64_V82 <= result
         || /* DPB */ 0 != (0xF & id_aa64isar1_el1))
       {
@@ -256,6 +309,8 @@ LIBXSMM_API int libxsmm_cpuid_arm(libxsmm_cpuid_info* info)
       signal(SIGILL, handler);
     }
 # endif
+    detected = result;
+    LIBXSMM_ATOMIC_STORE(&detect_done, 1, LIBXSMM_ATOMIC_SEQ_CST);
   }
   if (NULL != info) memcpy(info, &cpuid_info, sizeof(cpuid_info));
 #else
