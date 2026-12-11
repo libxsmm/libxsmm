@@ -28,13 +28,25 @@ done > "${TESTFILE}"
 
 RESULT=0
 cd "${HERE}/.." || exit 1
+# F16 GEMMs fall back to the reference kernel on SSE/AVX by design, any other fallback is an error
+ALLOW_REF=0
+if [ "F16" = "${PREC}" ]; then
+  # shellcheck disable=SC2086
+  TARGET=$(LIBXSMM_VERBOSE=1 ${BIN_INSTR_TOOL} ./gemm_kernel F32 F32 F32 F32 1 1 1 1 1 1 1 0 0 0 1 0 0 0 0 nopf nobr 1 0 1 0 2>&1 \
+    | sed -n 's/^LIBXSMM_TARGET: *//p' | head -n1)
+  case "${TARGET}" in
+    sse3|wsm|snb) ALLOW_REF=1;;
+  esac
+fi
 for BETA in 0 1; do
   for BR in "nobr 1" "addrbr 3" "offsbr 3" "strdbr 3"; do
     # shellcheck disable=SC2086
     ${BIN_INSTR_TOOL} ./gemm_kernel ${PREC} ${PREC} ${PREC_COMP} ${PREC_C} "${TESTFILE}" 1 ${BETA} 0 0 1 0 0 0 0 ${BR} 0 1 1 0
     CODE=$?
-    # 254: the reference kernel was used (F16 on SSE/AVX)
-    if [ "0" != "${CODE}" ] && [ "254" != "${CODE}" ]; then
+    if [ "254" = "${CODE}" ] && [ "0" = "${ALLOW_REF}" ]; then
+      >&2 echo "ERROR: unexpected reference fallback (${PREC}, target ${TARGET:-${LIBXSMM_TARGET:-cpuid}})"
+      RESULT=1
+    elif [ "0" != "${CODE}" ] && [ "254" != "${CODE}" ]; then
       RESULT=${CODE}
     fi
   done
