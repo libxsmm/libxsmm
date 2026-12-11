@@ -182,7 +182,6 @@ LIBXSMM_API_INLINE unsigned int libxsmm_generator_gemm_ip_setup_config( unsigned
     o_cfg->i_add   = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_ADDPD : LIBXSMM_X86_INSTR_ADDPS;
     o_cfg->i_mul   = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_MULPD : LIBXSMM_X86_INSTR_MULPS;
     o_cfg->i_fma   = LIBXSMM_X86_INSTR_UNDEF;
-    o_cfg->i_hadd  = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_HADDPD : LIBXSMM_X86_INSTR_HADDPS;
   } else {
     o_cfg->i_vmov  = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_VMOVUPD : LIBXSMM_X86_INSTR_VMOVUPS;
     o_cfg->i_mov16 = o_cfg->i_vmov;
@@ -192,7 +191,6 @@ LIBXSMM_API_INLINE unsigned int libxsmm_generator_gemm_ip_setup_config( unsigned
     o_cfg->i_add   = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_VADDPD : LIBXSMM_X86_INSTR_VADDPS;
     o_cfg->i_mul   = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_VMULPD : LIBXSMM_X86_INSTR_VMULPS;
     o_cfg->i_fma   = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_VFMADD231PD : LIBXSMM_X86_INSTR_VFMADD231PS;
-    o_cfg->i_hadd  = LIBXSMM_X86_INSTR_UNDEF;
   }
   if ( o_cfg->comp == LIBXSMM_GEMM_IP_COMP_BF16_DOT ) {
     o_cfg->i_fma = LIBXSMM_X86_INSTR_VDPBF16PS;
@@ -250,7 +248,7 @@ LIBXSMM_API_INLINE unsigned int libxsmm_generator_gemm_ip_vname_lanes( const lib
 }
 
 /* shuffle and add uops of the reduction of i_g accumulators, mirrors libxsmm_generator_gemm_ip_reduce;
- * a pair level costs two shuffles (or one hadd = two shuffle uops) and one add, a halving level one each */
+ * a pair level costs two shuffles and one add, a halving level one each */
 LIBXSMM_API_INLINE void libxsmm_generator_gemm_ip_reduce_cost( const libxsmm_gemm_ip_config* i_cfg, unsigned int i_g,
                                                                unsigned long long* o_shuf, unsigned long long* o_add ) {
   const unsigned int l_levels_in = libxsmm_generator_gemm_ip_log2( i_cfg->lanes128 );
@@ -539,10 +537,17 @@ LIBXSMM_API_INLINE void libxsmm_generator_gemm_ip_kloop( libxsmm_generated_code*
  * [x0+x1, y0+y1] (FP64); result in i_x, i_y and i_tmp are clobbered, i_x == i_y reduces a single vector */
 LIBXSMM_API_INLINE void libxsmm_generator_gemm_ip_pair_inlane( libxsmm_generated_code* io_generated_code, const libxsmm_gemm_ip_config* i_cfg,
                                                                unsigned int i_x, unsigned int i_y, unsigned int i_tmp ) {
-  /* SSE keeps HADDP[SD] (two-operand shuffles need an extra copy, on par in measurements), with VEX the
-   * shuffles plus add beat VHADDP[SD] by up to 10% for short K (EMR, LNL P- and E-cores) */
+  /* shuffles plus add instead of (V)HADDP[SD]: up to 1.8x on Gracemont (SSE), up to 15% elsewhere for short K */
   if ( i_cfg->is_sse != 0 ) {
-    libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, i_cfg->i_hadd, 'x', i_y, i_x );
+    libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_MOVAPS, 'x', i_x, i_tmp );
+    if ( i_cfg->is_f64 != 0 ) {
+      libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_UNPCKLPD, 'x', i_y, i_tmp );
+      libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_UNPCKHPD, 'x', i_y, i_x );
+    } else {
+      libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_SHUFPS, 'x', i_y, i_tmp, 0x88 );
+      libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_SHUFPS, 'x', i_y, i_x, 0xdd );
+    }
+    libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, i_cfg->i_add, 'x', i_tmp, i_x );
   } else if ( i_cfg->is_f64 != 0 ) {
     libxsmm_generator_gemm_ip_shuf( io_generated_code, LIBXSMM_X86_INSTR_VUNPCKLPD, i_cfg->vname, i_x, i_y, i_tmp, LIBXSMM_X86_IMM_UNDEF );
     libxsmm_generator_gemm_ip_shuf( io_generated_code, LIBXSMM_X86_INSTR_VUNPCKHPD, i_cfg->vname, i_x, i_y, i_y, LIBXSMM_X86_IMM_UNDEF );
@@ -597,7 +602,7 @@ LIBXSMM_API_INLINE unsigned int libxsmm_generator_gemm_ip_reduce( libxsmm_genera
     libxsmm_generator_gemm_ip_halve_xlane( io_generated_code, i_cfg, l_r, i_tmp );
     if ( i_cfg->is_sse != 0 ) {
       for ( l_l = 0; l_l < l_levels_in; ++l_l ) {
-        libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, i_cfg->i_hadd, 'x', l_r, l_r );
+        libxsmm_generator_gemm_ip_pair_inlane( io_generated_code, i_cfg, l_r, l_r, i_tmp );
       }
     } else {
       libxsmm_generator_gemm_ip_shuf( io_generated_code, LIBXSMM_X86_INSTR_VUNPCKHPD, 'x', l_r, l_r, i_tmp, LIBXSMM_X86_IMM_UNDEF );

@@ -57,7 +57,7 @@ typedef struct libxsmm_gemm_ip_config {
   unsigned int lanes128;    /* accumulator elements per 128-bit lane */
   unsigned int nlanes128;   /* 128-bit lanes per vector register */
   char vname;
-  unsigned int nregs;       /* VEX-only shuffles/hadds restrict non-zmm targets to 16 registers */
+  unsigned int nregs;       /* VEX-only shuffles restrict non-zmm targets to 16 registers */
   unsigned int is_sse;      /* legacy encodings: two-operand, destructive */
   unsigned int has_fma;
   unsigned int use_masks;   /* AVX-512 masking for the K remainder */
@@ -73,7 +73,6 @@ typedef struct libxsmm_gemm_ip_config {
   unsigned int i_add;
   unsigned int i_mul;
   unsigned int i_fma;       /* FMA or dot-product instruction accumulating into F32/F64 */
-  unsigned int i_hadd;      /* SSE in-lane reduction levels */
 } libxsmm_gemm_ip_config;
 
 /* register file of a k-step for i_mb rows: A^T parts, B parts, product temporary (no FMA), accumulators;
