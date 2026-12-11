@@ -61,7 +61,6 @@ typedef struct libxsmm_gemm_ip_config {
   unsigned int is_sse;      /* legacy encodings: two-operand, destructive */
   unsigned int has_fma;
   unsigned int use_masks;   /* AVX-512 masking for the K remainder */
-  unsigned int use_hadd;    /* (V)HADDP[SD] for in-lane levels, no zmm form exists */
   unsigned int beta_one;
   unsigned int br_type;     /* 0: none, else the LIBXSMM_GEMM_FLAG_BATCH_REDUCE_* flag */
   unsigned int use_moff;    /* more than one m-block: MOFF holds the A^T byte offset of the m-block */
@@ -74,7 +73,7 @@ typedef struct libxsmm_gemm_ip_config {
   unsigned int i_add;
   unsigned int i_mul;
   unsigned int i_fma;       /* FMA or dot-product instruction accumulating into F32/F64 */
-  unsigned int i_hadd;
+  unsigned int i_hadd;      /* SSE in-lane reduction levels */
 } libxsmm_gemm_ip_config;
 
 /* register file of a k-step for i_mb rows: A^T parts, B parts, product temporary (no FMA), accumulators;

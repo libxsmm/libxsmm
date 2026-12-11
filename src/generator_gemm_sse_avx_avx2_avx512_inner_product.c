@@ -135,19 +135,19 @@ LIBXSMM_API_INLINE unsigned int libxsmm_generator_gemm_ip_setup_config( unsigned
   o_cfg->br_type = l_flags & l_br_flags;
   o_cfg->use_moff = 0;
   if ( i_arch < LIBXSMM_X86_AVX ) {
-    o_cfg->vname = 'x'; o_cfg->nregs = 16; o_cfg->is_sse = 1; o_cfg->has_fma = 0; o_cfg->use_masks = 0; o_cfg->use_hadd = 1;
+    o_cfg->vname = 'x'; o_cfg->nregs = 16; o_cfg->is_sse = 1; o_cfg->has_fma = 0; o_cfg->use_masks = 0;
   } else if ( i_arch < LIBXSMM_X86_AVX512_VL128_SKX ) {
-    o_cfg->vname = 'y'; o_cfg->nregs = 16; o_cfg->is_sse = 0; o_cfg->has_fma = (i_arch >= LIBXSMM_X86_AVX2) ? 1 : 0; o_cfg->use_masks = 0; o_cfg->use_hadd = 1;
+    o_cfg->vname = 'y'; o_cfg->nregs = 16; o_cfg->is_sse = 0; o_cfg->has_fma = (i_arch >= LIBXSMM_X86_AVX2) ? 1 : 0; o_cfg->use_masks = 0;
     /* AVX has no 256-bit integer shifts/ands for the BF16 up-conversion */
     if ( (l_is_16bit != 0) && (i_arch < LIBXSMM_X86_AVX2) ) {
       o_cfg->vname = 'x';
     }
   } else if ( i_arch < LIBXSMM_X86_AVX512_VL256_SKX ) {
-    o_cfg->vname = 'x'; o_cfg->nregs = 16; o_cfg->is_sse = 0; o_cfg->has_fma = 1; o_cfg->use_masks = 1; o_cfg->use_hadd = 1;
+    o_cfg->vname = 'x'; o_cfg->nregs = 16; o_cfg->is_sse = 0; o_cfg->has_fma = 1; o_cfg->use_masks = 1;
   } else if ( i_arch < LIBXSMM_X86_AVX512_SKX ) {
-    o_cfg->vname = 'y'; o_cfg->nregs = 16; o_cfg->is_sse = 0; o_cfg->has_fma = 1; o_cfg->use_masks = 1; o_cfg->use_hadd = 1;
+    o_cfg->vname = 'y'; o_cfg->nregs = 16; o_cfg->is_sse = 0; o_cfg->has_fma = 1; o_cfg->use_masks = 1;
   } else {
-    o_cfg->vname = 'z'; o_cfg->nregs = 32; o_cfg->is_sse = 0; o_cfg->has_fma = 1; o_cfg->use_masks = 1; o_cfg->use_hadd = 0;
+    o_cfg->vname = 'z'; o_cfg->nregs = 32; o_cfg->is_sse = 0; o_cfg->has_fma = 1; o_cfg->use_masks = 1;
   }
   l_vbytes = (o_cfg->vname == 'z') ? 64 : ((o_cfg->vname == 'y') ? 32 : 16);
   o_cfg->vlen = l_vbytes / o_cfg->tsize;
@@ -192,7 +192,7 @@ LIBXSMM_API_INLINE unsigned int libxsmm_generator_gemm_ip_setup_config( unsigned
     o_cfg->i_add   = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_VADDPD : LIBXSMM_X86_INSTR_VADDPS;
     o_cfg->i_mul   = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_VMULPD : LIBXSMM_X86_INSTR_VMULPS;
     o_cfg->i_fma   = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_VFMADD231PD : LIBXSMM_X86_INSTR_VFMADD231PS;
-    o_cfg->i_hadd  = (o_cfg->is_f64 != 0) ? LIBXSMM_X86_INSTR_VHADDPD : LIBXSMM_X86_INSTR_VHADDPS;
+    o_cfg->i_hadd  = LIBXSMM_X86_INSTR_UNDEF;
   }
   if ( o_cfg->comp == LIBXSMM_GEMM_IP_COMP_BF16_DOT ) {
     o_cfg->i_fma = LIBXSMM_X86_INSTR_VDPBF16PS;
@@ -291,6 +291,14 @@ LIBXSMM_API_INLINE unsigned long long libxsmm_generator_gemm_ip_chain_cycles( un
   return LIBXSMM_GEMM_IP_FMA_LATENCY * i_chain * i_blocks / l_overlap;
 }
 
+/* short K: the per-column reduction is amortized only over K, dot products win for up to i_m0 rows
+ * and beyond that once K >= i_a10/10 * (M - i_m0) (fitted for M <= 16, K = 4..48 on EMR and LNL) */
+LIBXSMM_API_INLINE unsigned int libxsmm_generator_gemm_ip_short_k( const libxsmm_gemm_descriptor* i_xgemm_desc,
+                                                                    unsigned int i_m0, unsigned int i_a10 ) {
+  return ( (i_xgemm_desc->m <= i_m0) ||
+           (10ULL * i_xgemm_desc->k >= (unsigned long long)i_a10 * (i_xgemm_desc->m - i_m0)) ) ? 1 : 0;
+}
+
 LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_use_inner_product( const libxsmm_generated_code* i_generated_code,
                                                                               const libxsmm_gemm_descriptor* i_xgemm_desc ) {
   const char *const l_env = getenv("LIBXSMM_X86_GEMM_INNER_PRODUCT");
@@ -313,40 +321,55 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_use_inner_product( co
     if ( (i_generated_code->arch == LIBXSMM_X86_AVX) || ((i_xgemm_desc->k % 2) != 0) ) {
       return 1;
     }
-    /* SSE: the outer product's BF16 path is slower for all M (measured up to M=128) */
+    /* SSE: the outer product's BF16 path is slower for all M at long K (measured up to M=128),
+     * for short K only up to a few rows */
     if ( l_cfg.is_sse != 0 ) {
-      return 1;
+      return ( (i_xgemm_desc->m > 16) || (0 != libxsmm_generator_gemm_ip_short_k( i_xgemm_desc, 1, 15 )) ) ? 1 : 0;
     }
     /* AVX2: the outer product reaches full vectors from two vectors of rows on, with the AVX-NE-CONVERT
-     * BF16 loads (SRF) dot products stay ahead up to eight vectors of rows (measured) */
+     * BF16 loads (SRF) dot products stay ahead up to eight vectors of rows (measured). For short K, a
+     * multiple of the vector length of rows suits the outer product, partial vectors less so */
     if ( l_cfg.use_masks == 0 ) {
-      return (i_xgemm_desc->m < ((l_cfg.comp == LIBXSMM_GEMM_IP_COMP_BF16_NE) ? 8 * l_cfg.vlen + 1 : 2 * l_cfg.vlen)) ? 1 : 0;
+      if ( i_xgemm_desc->m >= ((l_cfg.comp == LIBXSMM_GEMM_IP_COMP_BF16_NE) ? 8 * l_cfg.vlen + 1 : 2 * l_cfg.vlen) ) {
+        return 0;
+      } else if ( i_xgemm_desc->m > 16 ) {
+        return 1;
+      } else if ( (i_xgemm_desc->m % l_cfg.vlen) == 0 ) {
+        return libxsmm_generator_gemm_ip_short_k( i_xgemm_desc, 0, 35 );
+      } else {
+        return (l_cfg.comp == LIBXSMM_GEMM_IP_COMP_BF16_NE) ? 1 : libxsmm_generator_gemm_ip_short_k( i_xgemm_desc, 2, 15 );
+      }
     }
     /* AMX (BF16 from SPR, F16 from GNR on): tiles amortize the A^T transposes over N, dot products
-     * only win for few C elements or narrow N with long K (measured on EMR) */
+     * only win for few C elements or narrow N (measured on EMR) */
     if ( ((i_generated_code->arch >= LIBXSMM_X86_AVX512_SPR) && (i_generated_code->arch <= LIBXSMM_X86_ALLFEAT)) &&
          ((l_cfg.comp == LIBXSMM_GEMM_IP_COMP_BF16_DOT) || (i_generated_code->arch >= LIBXSMM_X86_AVX512_GNR)) ) {
       return ( (i_xgemm_desc->m * i_xgemm_desc->n <= 64) ||
+               ((i_xgemm_desc->n <= 16) && (i_xgemm_desc->m <= 8)) ||
                ((i_xgemm_desc->n <= 16) && (i_xgemm_desc->m <= 16) && (i_xgemm_desc->k >= 128)) ) ? 1 : 0;
     }
-    /* AVX-512 (zmm and VL256, native dot products or up-conversion): up to half a vector of rows,
-     * and below 16 rows once K spans four k-steps (measured on EMR) */
-    return ( (i_xgemm_desc->m <= l_cfg.vlen / 2) ||
-             ((i_xgemm_desc->m < 16) && (i_xgemm_desc->k >= 4 * l_cfg.kvlen)) ) ? 1 : 0;
+    /* AVX-512 (zmm and VL256, native dot products or up-conversion): below 16 rows (measured on EMR) */
+    return ( (i_xgemm_desc->m < 16) && (0 != libxsmm_generator_gemm_ip_short_k( i_xgemm_desc, 1, 50 )) ) ? 1 : 0;
   }
   /* SSE outer product pays a MOVSS+SHUFPS broadcast per (k,n) and a copy per two-operand multiply,
-   * so dot products win up to 16 rows once K >= 32 amortizes the reduction (measured) */
-  if ( (l_cfg.is_sse != 0) && (i_xgemm_desc->m <= 16) && (i_xgemm_desc->k >= 32) ) {
-    return 1;
+   * so dot products win up to 16 rows once K >= M amortizes the reduction (measured) */
+  if ( (l_cfg.is_sse != 0) && (i_xgemm_desc->m <= 16) ) {
+    return libxsmm_generator_gemm_ip_short_k( i_xgemm_desc, 0, 10 );
   }
   /* beyond two vectors of rows the outer product fills its lanes and has more register reuse */
   if ( i_xgemm_desc->m > 2 * l_cfg.vlen ) {
     return 0;
   }
-  /* without AVX-512 masking, the outer product handles a partial vector of rows with VMASKMOV loads and
-   * stores of A^T and C plus a partial stack transposition, which loses against full-width dot products */
+  /* AVX2 (no masking): the outer product handles a partial vector of rows with VMASKMOV loads and
+   * stores of A^T and C plus a partial stack transposition, which loses against full-width dot products;
+   * for full vectors of rows dot products win once K covers the reduction (measured on EMR and LNL) */
+  if ( (l_cfg.use_masks == 0) && (l_cfg.has_fma != 0) ) {
+    return ((i_xgemm_desc->m % l_cfg.vlen) != 0) ? 1
+         : libxsmm_generator_gemm_ip_short_k( i_xgemm_desc, 0, (l_cfg.is_f64 != 0) ? 20 : 25 );
+  }
+  /* AVX: as above, but F32 needs longer K to amortize the reduction without FMA */
   if ( (l_cfg.use_masks == 0) && (i_xgemm_desc->m < l_cfg.vlen) ) {
-    return 1;
+    return ((l_cfg.is_f64 != 0) || (0 != libxsmm_generator_gemm_ip_short_k( i_xgemm_desc, 5, 110 ))) ? 1 : 0;
   }
 
   /* throughput model of current x86 cores per cycle: 2 FMA/add, 2 loads, 1 store, 2 shuffles up to
@@ -516,12 +539,10 @@ LIBXSMM_API_INLINE void libxsmm_generator_gemm_ip_kloop( libxsmm_generated_code*
  * [x0+x1, y0+y1] (FP64); result in i_x, i_y and i_tmp are clobbered, i_x == i_y reduces a single vector */
 LIBXSMM_API_INLINE void libxsmm_generator_gemm_ip_pair_inlane( libxsmm_generated_code* io_generated_code, const libxsmm_gemm_ip_config* i_cfg,
                                                                unsigned int i_x, unsigned int i_y, unsigned int i_tmp ) {
-  if ( i_cfg->use_hadd != 0 ) {
-    if ( i_cfg->is_sse != 0 ) {
-      libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, i_cfg->i_hadd, 'x', i_y, i_x );
-    } else {
-      libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, i_cfg->i_hadd, i_cfg->vname, i_y, i_x, i_x );
-    }
+  /* SSE keeps HADDP[SD] (two-operand shuffles need an extra copy, on par in measurements), with VEX the
+   * shuffles plus add beat VHADDP[SD] by up to 10% for short K (EMR, LNL P- and E-cores) */
+  if ( i_cfg->is_sse != 0 ) {
+    libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, i_cfg->i_hadd, 'x', i_y, i_x );
   } else if ( i_cfg->is_f64 != 0 ) {
     libxsmm_generator_gemm_ip_shuf( io_generated_code, LIBXSMM_X86_INSTR_VUNPCKLPD, i_cfg->vname, i_x, i_y, i_tmp, LIBXSMM_X86_IMM_UNDEF );
     libxsmm_generator_gemm_ip_shuf( io_generated_code, LIBXSMM_X86_INSTR_VUNPCKHPD, i_cfg->vname, i_x, i_y, i_y, LIBXSMM_X86_IMM_UNDEF );
