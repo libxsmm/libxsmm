@@ -68,6 +68,10 @@
     <ClInclude Include="..\src\generator_gemm_sme.h" />
     <ClInclude Include="..\src\generator_gemm_sme_microkernel.h" />
     <ClInclude Include="..\src\generator_gemm_sse_avx_avx2_avx512.h" />
+    <ClInclude Include="..\src\generator_gemm_sse_avx_avx2_avx512_inner_product.h" />
+    <ClInclude Include="..\src\generator_gemm_sse_inner_product_microkernel.h" />
+    <ClInclude Include="..\src\generator_gemm_avx_avx2_inner_product_microkernel.h" />
+    <ClInclude Include="..\src\generator_gemm_avx512_inner_product_microkernel.h" />
     <ClInclude Include="..\src\generator_gemm_sse_microkernel.h" />
     <ClInclude Include="..\src\generator_mateltwise_aarch64.h" />
     <ClInclude Include="..\src\generator_mateltwise_common.h" />
@@ -163,6 +167,10 @@
     <ClCompile Include="..\src\generator_gemm_sme.c" />
     <ClCompile Include="..\src\generator_gemm_sme_microkernel.c" />
     <ClCompile Include="..\src\generator_gemm_sse_avx_avx2_avx512.c" />
+    <ClCompile Include="..\src\generator_gemm_sse_avx_avx2_avx512_inner_product.c" />
+    <ClCompile Include="..\src\generator_gemm_sse_inner_product_microkernel.c" />
+    <ClCompile Include="..\src\generator_gemm_avx_avx2_inner_product_microkernel.c" />
+    <ClCompile Include="..\src\generator_gemm_avx512_inner_product_microkernel.c" />
     <ClCompile Include="..\src\generator_gemm_sse_microkernel.c" />
     <ClCompile Include="..\src\generator_mateltwise.c" />
     <ClCompile Include="..\src\generator_mateltwise_aarch64.c" />
