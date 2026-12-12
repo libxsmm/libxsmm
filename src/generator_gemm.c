@@ -617,6 +617,12 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     }
   }
 
+  /* x86 inner-product kernels (A^T * B) validate the descriptor themselves; they also cover BF16 on AVX and FP8 from ADL on */
+  if ( libxsmm_generator_gemm_x86_use_inner_product( io_generated_code, &l_xgemm_desc_mod ) != 0 ) {
+    libxsmm_generator_gemm_sse_avx_avx2_avx512_inner_product_kernel( io_generated_code, &l_xgemm_desc_mod );
+    return;
+  }
+
   /* Route BF8/HF8 GEMMs to the reference fallback for targets that have no working dedicated JIT:
    *   - x86 archs < AVX-512 SKX:
    *       * HF8 (any output): HF8->F32 conversion needs AVX-512 mask-register instructions
@@ -652,12 +658,6 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
   if ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc_mod.datatype )) &&
        (io_generated_code->arch > LIBXSMM_TARGET_ARCH_GENERIC) && (io_generated_code->arch < LIBXSMM_X86_AVX2) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
-    return;
-  }
-
-  /* x86 inner-product kernels (A^T * B) validate the descriptor themselves; they also cover BF16 on AVX */
-  if ( libxsmm_generator_gemm_x86_use_inner_product( io_generated_code, &l_xgemm_desc_mod ) != 0 ) {
-    libxsmm_generator_gemm_sse_avx_avx2_avx512_inner_product_kernel( io_generated_code, &l_xgemm_desc_mod );
     return;
   }
 
