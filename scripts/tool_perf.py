@@ -22,6 +22,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NUM = r"([0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)"
@@ -178,14 +179,19 @@ def calibrate(case, env, perf, args):
         case.reps = 0
         return run_case(case, 0, env, perf, args.timeout)[0]
     reps = case.initial_reps(args.flop_budget)
-    for _ in range(3):
+    for attempt in range(4):
+        start = time.monotonic()
         status, _, runtime, _, _ = run_case(case, reps, env, perf, args.timeout)
+        wall = time.monotonic() - start
         if "ok" != status:
             return status
-        if runtime and runtime >= 0.1 * args.target:
+        if not runtime or runtime >= 0.1 * args.target or wall >= 0.1 * args.max_wall or 3 == attempt:
             break
         reps *= 10
     scale = args.target / runtime if runtime else 1.0
+    # some samples also run their reference code REPS times: bound the process time
+    if wall > 0:
+        scale = min(scale, args.max_wall / wall)
     case.reps = max(1, int(math.ceil(reps * scale)))
     return "ok"
 
@@ -248,6 +254,8 @@ def main():
                         help="seconds per timed sample")
     parser.add_argument("--flop-budget", type=float, default=2e8, help="FLOPs of the first calibration run")
     parser.add_argument("--timeout", type=float, default=float(os.environ.get("PERF_TIMEOUT", "300")))
+    parser.add_argument("--max-wall", type=float, default=float(os.environ.get("PERF_MAX_WALL", "10")),
+                        help="seconds per invocation (bounds REPS of samples with slow reference code)")
     parser.add_argument("--seed", type=int, default=12345)
     parser.add_argument("-p", "--partition", default=os.environ.get("PERF_PARTITION")
                         or os.environ.get("SLURM_JOB_PARTITION"))
