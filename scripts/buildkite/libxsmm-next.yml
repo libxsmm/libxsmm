@@ -57,3 +57,37 @@ steps:
       LIBXSMM_TARGET: "ace2_hpc"
       BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -future --"
     label: "SMMs FP64 Prec. (ACEv2 HPC)"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -dmr --"
+    label: "SMMs TN Inner Product (DMR)"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -nvl --"
+    label: "SMMs TN Inner Product (NVL)"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: "avx512_vl256_nvl"
+      BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -nvl --"
+    label: "SMMs TN Inner Product (NVL, 256-bit)"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: "ace1"
+      BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -future --"
+    label: "SMMs TN Inner Product (ACEv1)"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: "ace2"
+      BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -future --"
+    label: "SMMs TN Inner Product (ACEv2)"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: "ace2_hpc"
+      BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -future --"
+    label: "SMMs TN Inner Product (ACEv2 HPC)"

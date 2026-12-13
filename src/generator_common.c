@@ -283,6 +283,9 @@ void libxsmm_get_x86_instr_name( const unsigned int i_instr_number,
     case LIBXSMM_X86_INSTR_VADDPD:
       libxsmm_strncpy(o_instr_name, "vaddpd", i_instr_name_max_length, 6 );
       break;
+    case LIBXSMM_X86_INSTR_VHADDPD:
+      libxsmm_strncpy(o_instr_name, "vhaddpd", i_instr_name_max_length, 7 );
+      break;
     case LIBXSMM_X86_INSTR_VFMADD231PD:
       libxsmm_strncpy(o_instr_name, "vfmadd231pd", i_instr_name_max_length, 11 );
       break;
@@ -304,6 +307,9 @@ void libxsmm_get_x86_instr_name( const unsigned int i_instr_number,
       break;
     case LIBXSMM_X86_INSTR_VADDPS:
       libxsmm_strncpy(o_instr_name, "vaddps", i_instr_name_max_length, 6 );
+      break;
+    case LIBXSMM_X86_INSTR_VHADDPS:
+      libxsmm_strncpy(o_instr_name, "vhaddps", i_instr_name_max_length, 7 );
       break;
     case LIBXSMM_X86_INSTR_VFMADD231PS:
       libxsmm_strncpy(o_instr_name, "vfmadd231ps", i_instr_name_max_length, 11 );
@@ -327,6 +333,9 @@ void libxsmm_get_x86_instr_name( const unsigned int i_instr_number,
     case LIBXSMM_X86_INSTR_ADDPD:
       libxsmm_strncpy(o_instr_name, "addpd", i_instr_name_max_length, 5 );
       break;
+    case LIBXSMM_X86_INSTR_HADDPD:
+      libxsmm_strncpy(o_instr_name, "haddpd", i_instr_name_max_length, 6 );
+      break;
     case LIBXSMM_X86_INSTR_MULSD:
       libxsmm_strncpy(o_instr_name, "mulsd", i_instr_name_max_length, 5 );
       break;
@@ -342,6 +351,9 @@ void libxsmm_get_x86_instr_name( const unsigned int i_instr_number,
       break;
     case LIBXSMM_X86_INSTR_ADDPS:
       libxsmm_strncpy(o_instr_name, "addps", i_instr_name_max_length, 5 );
+      break;
+    case LIBXSMM_X86_INSTR_HADDPS:
+      libxsmm_strncpy(o_instr_name, "haddps", i_instr_name_max_length, 6 );
       break;
     case LIBXSMM_X86_INSTR_MULSS:
       libxsmm_strncpy(o_instr_name, "mulss", i_instr_name_max_length, 5 );

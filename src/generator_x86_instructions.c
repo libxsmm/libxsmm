@@ -235,6 +235,8 @@ unsigned int libxsmm_x86_instruction_vec_is_hybrid( const unsigned int i_instr )
     case LIBXSMM_X86_INSTR_VPERMILPS_I:
     case LIBXSMM_X86_INSTR_VPERM2F128:
     case LIBXSMM_X86_INSTR_VPERM2I128:
+    case LIBXSMM_X86_INSTR_VHADDPD:
+    case LIBXSMM_X86_INSTR_VHADDPS:
     case LIBXSMM_X86_INSTR_VPERMILPD_VEX:
     case LIBXSMM_X86_INSTR_VPERMILPD_VEX_I:
     case LIBXSMM_X86_INSTR_VPERMILPD:

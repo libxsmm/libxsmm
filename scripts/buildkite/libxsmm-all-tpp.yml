@@ -107,6 +107,76 @@ steps:
 #      CONFIG: gcc-122
     label: "SMMs WSM"
 
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    label: "SMMs TN Inner Product CPUID"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: srf
+      PARTITIONS: "cwf"
+    label: "SMMs TN Inner Product SRF"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: gnr
+      PARTITIONS: "gnrap"
+    label: "SMMs TN Inner Product GNR"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: spr
+    label: "SMMs TN Inner Product SPR"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: cpx
+    label: "SMMs TN Inner Product CPX"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: clx
+    label: "SMMs TN Inner Product CLX"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: skx
+    label: "SMMs TN Inner Product SKX"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: avx512_vl256_cpx
+    label: "SMMs TN Inner Product CPX VL256"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: avx512_vl256_clx
+    label: "SMMs TN Inner Product CLX VL256"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: avx512_vl256
+    label: "SMMs TN Inner Product SKX VL256"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: adl
+    label: "SMMs TN Inner Product ADL"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: hsw
+    label: "SMMs TN Inner Product HSW"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: snb
+    label: "SMMs TN Inner Product SNB"
+
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test_inner_product.sh"
+    env:
+      LIBXSMM_TARGET: wsm
+    label: "SMMs TN Inner Product WSM"
+
   - command: "scripts/tool_test.sh samples/xgemm_sparse/kernel_test.sh"
     env:
 #      LIBXSMM_TARGET: spr
