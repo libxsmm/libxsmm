@@ -90,8 +90,9 @@ def oriented(value, baseline, better):
     return value / baseline - 1.0 if "higher" == better else baseline / value - 1.0
 
 
-def aggregate_partition(partition, records):
-    commits = merge_commits(records)
+def aggregate_partition(partition, records, cutoff):
+    commits = [(sha, entry) for sha, entry in merge_commits(records)
+               if MAIN in entry["branches"] or parse_time(entry["record"].get("run_time")) >= cutoff]
     tests, meta = [], {}
     for _, entry in commits:
         for result in entry["record"].get("results", []):
@@ -161,14 +162,17 @@ def aggregate_partition(partition, records):
             "commits": out_commits, "series": series}
 
 
-def aggregate(data, repo_url, order):
+def aggregate(data, repo_url, order, branch_days):
     runs = load_runs(data)
     agg_dir = os.path.join(data, "agg")
     os.makedirs(agg_dir, exist_ok=True)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    # branches without a run for branch_days drop out of the dashboard (data/raw keeps them)
+    cutoff = (now - datetime.timedelta(days=branch_days)).timestamp() if 0 < branch_days else 0.0
     known = [p for p in order if p in runs] + sorted(p for p in runs if p not in order)
-    tests, meta, branches = [], {}, {}
+    tests, meta, branches, info = [], {}, {}, {}
     for partition in known:
-        result = aggregate_partition(partition, runs[partition])
+        result = aggregate_partition(partition, runs[partition], cutoff)
         with open(os.path.join(agg_dir, partition + ".json"), "w") as handle:
             json.dump(result, handle, separators=(",", ":"))
         for test in result["tests"]:
@@ -178,12 +182,23 @@ def aggregate(data, repo_url, order):
         for commit in result["commits"]:
             for branch in commit["branches"]:
                 branches.setdefault(branch, {})[partition] = commit["sha"]
+                entry = info.setdefault(branch, {"commits": set(), "partitions": set(), "last_run": ""})
+                entry["commits"].add(commit["sha"])
+                entry["partitions"].add(partition)
+                if (commit["run_time"] or "") >= entry["last_run"]:
+                    entry.update(last_run=commit["run_time"] or "", sha=commit["sha"], subject=commit["subject"],
+                                 author=commit["author"], merge_base_main=commit["merge_base_main"])
+    for entry in info.values():
+        entry["commits"] = len(entry["commits"])
+        entry["partitions"] = sorted(entry["partitions"], key=known.index)
     index = {
-        "generated": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "generated": now.isoformat(timespec="seconds"),
         "repo_url": repo_url,
         "partitions": known,
         "tests": [dict(id=t, **meta[t]) for t in tests],
         "branches": branches,
+        "branch_info": info,
+        "branch_days": branch_days,
         "threshold": {"min": MIN_THRESHOLD, "mad_factor": MAD_FACTOR, "window": WINDOW},
         "status_codes": {code: name for name, code in STATUS_CODE.items()},
     }
@@ -240,6 +255,8 @@ def main():
                         help="preferred partition order")
     parser.add_argument("--report", metavar="SHA", help="print a markdown report for SHA")
     parser.add_argument("--dashboard", default="", help="dashboard URL for the report")
+    parser.add_argument("--branch-days", type=int, default=int(os.environ.get("PERF_BRANCH_DAYS", "90")),
+                        help="show branches with a run in the last N days (0: all)")
     args = parser.parse_args()
 
     if args.ingest:
@@ -248,7 +265,7 @@ def main():
         text, _ = report(args.data, args.report, args.dashboard)
         print(text)
         return 0
-    index = aggregate(args.data, args.repo_url, args.order.split())
+    index = aggregate(args.data, args.repo_url, args.order.split(), args.branch_days)
     print("aggregate: %d partitions, %d tests, %d branches" % (
         len(index["partitions"]), len(index["tests"]), len(index["branches"])))
     return 0

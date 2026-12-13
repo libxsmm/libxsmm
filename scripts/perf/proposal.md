@@ -266,7 +266,8 @@ The dashboard is a static single page with no backend: HTML plus Apache ECharts 
    * A 100 × 7 ratio table, sortable, with a geomean per partition and per category, plus a histogram of the ratios.
    * If the base SHA was not measured on a partition, the nearest measured first-parent ancestor is used and shown.
    * This is the link the job summary of every run points to.
-4. **Architecture:** % of peak per test for one commit across partitions. This shows register-blocking efficiency per ISA, for example the 64×6 vs 63×63×63 FP32 cases, or emulated BF16 on adl.
+4. **Branches** (implemented): every branch with a run in the last `PERF_BRANCH_DAYS` (default 90) days, latest commit vs. its merge base on main per partition (geomean and number of tests slower/faster than the noise threshold); the trend view overlays any number of branches as dashed lines starting at their merge base. Inactive branches only drop out of the dashboard; `data/raw` keeps them.
+5. **Architecture:** % of peak per test for one commit across partitions. This shows register-blocking efficiency per ISA, for example the 64×6 vs 63×63×63 FP32 cases, or emulated BF16 on adl.
 5. **JIT:** code-generation time trends.
 
 ```mermaid
