@@ -1,0 +1,53 @@
+name: LIBXSMM Performance
+
+on:
+  workflow_dispatch:
+  push:
+
+# a newer push supersedes a branch's running/pending measurement; every main commit is measured
+concurrency:
+  group: perf-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FORTRAN: 0
+  CC: gcc
+  CXX: g++
+  LIBXSMM_VERBOSE: 0
+
+jobs:
+  Measure:
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 360
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        fetch-depth: 0
+    - name: Run suite on all partitions (Slurm)
+      run: .github/scripts/perf.sh
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: perf-results
+        path: perf-results/
+        if-no-files-found: ignore
+
+  Publish:
+    needs: Measure
+    if: always() && needs.Measure.result != 'cancelled'
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        sparse-checkout: scripts/perf
+    - uses: actions/download-artifact@v4
+      with:
+        name: perf-results
+        path: perf-results
+    - name: Publish to libxsmm-perf
+      env:
+        PERF_DEPLOY_KEY: ${{ secrets.PERF_DEPLOY_KEY }}
+      run: scripts/perf/publish.sh perf-results/perf-*.json

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+###############################################################################
+# Copyright (c) Intel Corporation - All rights reserved.                      #
+# This file is part of the LIBXSMM library.                                   #
+#                                                                             #
+# For information on the license, see the LICENSE file.                       #
+# Further information: https://github.com/libxsmm/libxsmm/                    #
+# SPDX-License-Identifier: BSD-3-Clause                                       #
+###############################################################################
+# Runs scripts/tool_perf.sh on all Slurm partitions in parallel (one exclusive
+# node each) from a per-run clone on the shared file system; the records and
+# logs are collected in perf-results/ of the current checkout.
+# Environment: PERF_PARTITIONS (partition[:node] list; a fixed node keeps the
+#              baseline comparable), PERF_WORKDIR (shared by login and compute nodes),
+#              PERF_TIME (Slurm time limit in minutes), PERF_SRUN_FLAGS.
+###############################################################################
+set -o pipefail
+
+TARGETS=${PERF_PARTITIONS:-"arlh:pcl-arlh01 rpl:pcl-adl01 cwf:pcl-srfap01 emr:pcl-sprh16 gnrap:pcl-gnrap01 zen5:pcl-zen4 gb300:pcl-gb300a"}
+PARTITIONS=$(for T in ${TARGETS}; do echo "${T%%:*}"; done)
+SRC=$(git rev-parse --show-toplevel)
+SHA=$(git -C "${SRC}" rev-parse HEAD)
+RUNID=${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}
+BASE=${PERF_WORKDIR:-${HOME}/libxsmm-perf-ci}
+WORK=${BASE}/${RUNID}
+OUT=${SRC}/perf-results
+JOB=libxsmm-perf-${RUNID}
+
+if ! command -v srun >/dev/null; then
+  1>&2 echo "ERROR: srun not found on $(hostname)!"
+  exit 1
+fi
+mkdir -p "${BASE}" "${OUT}"
+# leftovers of cancelled runs
+find "${BASE}" -mindepth 1 -maxdepth 1 -mtime +2 -exec rm -rf {} +
+trap 'scancel --name="${JOB}" 2>/dev/null; rm -rf "${WORK}"' EXIT
+trap 'exit 130' INT TERM
+
+git clone --quiet --no-checkout "${SRC}" "${WORK}/repo"
+# tool_perf.py records the merge base with main
+git -C "${WORK}/repo" fetch --quiet origin "+refs/remotes/origin/main:refs/remotes/upstream/main" || true
+
+declare -A PIDS
+for T in ${TARGETS}; do
+  P=${T%%:*}
+  NODE=""
+  if [[ ${T} == *:* ]]; then NODE=${T#*:}; fi
+  git -C "${WORK}/repo" worktree add --quiet --detach "${WORK}/${P}" "${SHA}"
+  # tool_perf.py pins itself (2nd P-core or 2nd CPU), hence no Slurm binding
+  # shellcheck disable=SC2086
+  srun --partition="${P}" ${NODE:+--nodelist="${NODE}"} --exclusive --nodes=1 --ntasks=1 --cpu-bind=none \
+    --time="${PERF_TIME:-120}" --job-name="${JOB}" --chdir="${WORK}/${P}" ${PERF_SRUN_FLAGS} \
+    env PERF_PARTITION="${P}" PERF_OUTPUT="${WORK}/${P}/perf-${P}.json" PERF_MAIN_REF=upstream/main \
+    ./scripts/tool_perf.sh >"${OUT}/${P}.log" 2>&1 &
+  PIDS[${P}]=$!
+done
+
+MISSING=0
+for P in ${PARTITIONS}; do
+  wait "${PIDS[${P}]}"
+  RESULT=$?
+  echo "::group::${P} (exit ${RESULT})"
+  cat "${OUT}/${P}.log"
+  echo "::endgroup::"
+  if [ -f "${WORK}/${P}/perf-${P}.json" ]; then
+    cp "${WORK}/${P}/perf-${P}.json" "${OUT}/"
+  else
+    echo "::warning title=Performance::no results from partition ${P}"
+    MISSING=$((MISSING+1))
+  fi
+done
+
+NPARTS=$(wc -w <<<"${PARTITIONS}")
+echo "perf: results from $((NPARTS-MISSING)) of ${NPARTS} partitions"
+if [ "${MISSING}" = "${NPARTS}" ]; then exit 1; fi
