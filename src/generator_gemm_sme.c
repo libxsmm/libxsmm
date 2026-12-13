@@ -1078,7 +1078,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_tr_ops( libxsmm_sme_ctx* x, unsigned int G, 
       const unsigned int l_pi = l_g % LIBXSMM_SME_NP_TR;
       l_pr = LIBXSMM_SME_P_TR + l_pi;
       l_wl = libxsmm_sme_op_begin( x );
-      libxsmm_sme_add_imm( &x->opcode, LIBXSMM_SME_X_T1, LIBXSMM_SME_X_TK, t->vl * l_g );
+      libxsmm_sme_add_imm( &x->opcode, LIBXSMM_SME_X_T1, LIBXSMM_SME_X_TK, (long long)t->vl * l_g );
       libxsmm_aarch64_instruction_alu_set_imm64( &x->opcode, LIBXSMM_SME_X_T0, x->k );
       libxsmm_sme_whilelt( t, &x->opcode, l_pr, 1, LIBXSMM_SME_X_T1, LIBXSMM_SME_X_T0 );
       for ( l_i = 0; l_i < x->plast_n[l_pi]; ++l_i ) libxsmm_sme_op_dep( x, l_wl, x->plast[l_pi][l_i], 0 );
@@ -1178,7 +1178,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_cu_ops( libxsmm_sme_ctx* x, unsigned int pnb
     const unsigned int l_s = LIBXSMM_SME_Z_C + 4 * l_set;
     unsigned int l_ldd, l_ldc = 0, l_f[2] = { 0, 0 }, l_st;
     l_ldd = libxsmm_sme_op_begin( x );
-    libxsmm_sme_add_imm( &x->opcode, LIBXSMM_SME_X_T0, LIBXSMM_SME_X_DUMP, LIBXSMM_SME_BLKB * l_c );
+    libxsmm_sme_add_imm( &x->opcode, LIBXSMM_SME_X_T0, LIBXSMM_SME_X_DUMP, (long long)LIBXSMM_SME_BLKB * l_c );
     libxsmm_sme_ldst( t, &x->opcode, 0, l_s, 2, 0, LIBXSMM_SME_X_T0, 0, LIBXSMM_SME_PN_ALL );
     if ( 0 != l_has_last[l_set] ) libxsmm_sme_op_dep( x, l_ldd, l_last[l_set], 0 );
     libxsmm_sme_op_end( x, l_ldd, 0 );
@@ -1372,9 +1372,9 @@ LIBXSMM_API_INLINE void libxsmm_sme_bgt_advance( libxsmm_sme_ctx* x ) {
 /* next transposition share: G k-groups of VL k each */
 LIBXSMM_API_INLINE void libxsmm_sme_bgt_advance_tr( libxsmm_sme_ctx* x ) {
   libxsmm_generated_code* c = x->code;
-  libxsmm_sme_add_imm( c, LIBXSMM_SME_X_TSRC, LIBXSMM_SME_X_TSRC, LIBXSMM_SME_VBYTES * x->G );
+  libxsmm_sme_add_imm( c, LIBXSMM_SME_X_TSRC, LIBXSMM_SME_X_TSRC, (long long)LIBXSMM_SME_VBYTES * x->G );
   libxsmm_sme_add_imm( c, LIBXSMM_SME_X_TDST, LIBXSMM_SME_X_TDST, (long long)x->t.vl * LIBXSMM_SME_BLKB * x->G );
-  libxsmm_sme_add_imm( c, LIBXSMM_SME_X_TK, LIBXSMM_SME_X_TK, x->t.vl * x->G );
+  libxsmm_sme_add_imm( c, LIBXSMM_SME_X_TK, LIBXSMM_SME_X_TK, (long long)x->t.vl * x->G );
 }
 
 /* predecessor of the next panel's first block: the last block of this panel */
