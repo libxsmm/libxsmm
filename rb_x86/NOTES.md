@@ -99,8 +99,9 @@ This folder is to be removed (or moved) before merging.
 - K loop (Phase 4). RESUME HERE. Steps (commit after each, keep codegen_check IDENTICAL with planner off):
   4a. [IMPLEMENTED, env LIBXSMM_X86_GEMM_RB_ACCK=1 (only K > 23), SDE spr F32/F64 OK. Bench (rb_x86_results/acck,
       ACCK for all K): small_mnk SP EMR 1.011 -> 1.052, GNR 1.011 -> 1.044; DP +2.5%; up to 3.0x (16x2x64);
-      square: K=1..3 regressed (0.77x) -> now gated K > 23, re-bench pending.
-      TODO: full check_sde, codegen_check, tile_cost acc sets for all K, then default on]
+      square: K=1..3 regressed (0.77x) -> gated K > 23 (acck2): square EMR 1.005, GNR 1.015 (no shape < 0.95),
+      small_mnk unchanged (SP 1.051/1.042, DP 1.040/1.033).
+      TODO: codegen_check, tile_cost acc sets for all K, then default on]
       AVX-512 mv==1 fsdbcst: keep the 1/2/4 accumulator sets live across the whole K loop (zero before the loop,
       reduce once after it) instead of per unrolled body -> latency hiding for K > 23 (sweep: n 6-11 at ~0.8 peak).
       Code: generator_gemm_avx512_microkernel.c (fsdbcst) + _kloop in generator_gemm_sse_avx_avx2_avx512.c.
@@ -109,7 +110,14 @@ This folder is to be removed (or moved) before merging.
       at the end acc += C from memory (beta=1), store; prefetcht0 C at tile start. One code path for beta 0/1,
       C touched once (load/add/store back-to-back) -> fewer C misses for large K. Env LIBXSMM_X86_GEMM_RB_CLATE=1,
       F32/F64 C, no fusion first. Bench: small_mnk, square + large-K set (K 256-2048, big ldc) + perf L1 misses.
-      Wiring (not started in code): plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
+      [IMPLEMENTED: plan.clate (env, beta=1, no colbias), driver loads C with a BETA_0 desc copy and calls
+      libxsmm_generator_gemm_x86_rb_add_C before store_C (vreg 0 temp, AVX2 mask reloaded into ymm1 from the stack
+      like load_C; accumulators never use vregs 0/1). No C prefetch yet. Verbose plan shows " clate".
+      Correct: native hsw/adl/srf small_mnk F32/F64 beta 0/1; SDE skx/spr/cpx (+ACCK). Bench jobs 428010-13
+      (emr gnrap rpl lnl) base = same tree planner+ACCK, new = +CLATE, sets largek/small_mnk/square ->
+      rb_x86_results/clate. shapes/largek.txt: M 16-80, N 4-32, K 256-2048, ldc M or 1000.]
+      Original plan notes:
+      Wiring: plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
       when env set; plan_legacy memsets). Kernel driver generator_gemm_sse_avx_avx2_avx512.c: load_C call (~1444)
       -> pass a desc copy with LIBXSMM_GEMM_FLAG_BETA_0 (zero acc) + prefetcht0 C lines; before store_C (~1804,
       after ACCK reduce) emit acc += C: copy the load loop of load_C (generator_gemm_common.c ~5168-5196: SIB
