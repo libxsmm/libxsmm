@@ -361,10 +361,11 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_is_applicable( con
   return 1;
 }
 
-LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_acck( libxsmm_x86_rb_plan* io_plan, const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_vlen ) {
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_acck( libxsmm_x86_rb_plan* io_plan, const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_vlen, unsigned int i_k ) {
   const char *const l_env = getenv("LIBXSMM_X86_GEMM_RB_ACCK");
   unsigned int l_p, l_s;
-  if ( (NULL == l_env) || (0 == atoi(l_env)) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX2) ) return;
+  /* K <= 23 is fully unrolled and already uses the sets; for tiny K the extra zero/reduce costs (EMR: K=1 0.77x) */
+  if ( (NULL == l_env) || (0 == atoi(l_env)) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX2) || (i_k <= 23) ) return;
   for ( l_p = 0; l_p < io_plan->n_pass; ++l_p ) {
     for ( l_s = 0; l_s < io_plan->pass[l_p].n_mseg; ++l_s ) {
       if ( io_plan->pass[l_p].mseg[l_s].m_block <= i_vlen ) io_plan->pass[l_p].mseg[l_s].layout = LIBXSMM_X86_RB_LAYOUT_ACCK;
@@ -455,7 +456,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   } else if ( libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best ) != 0 ) {
     return LIBXSMM_ERR_N_BLOCK;
   }
-  libxsmm_generator_gemm_x86_rb_plan_acck( o_plan, l_uarch, l_vlen );
+  libxsmm_generator_gemm_x86_rb_plan_acck( o_plan, l_uarch, l_vlen, (unsigned int)i_xgemm_desc->k );
   return 0;
 }
 
