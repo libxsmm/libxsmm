@@ -10,6 +10,7 @@
 """Ingest perf records (scripts/tool_perf.py) into a results tree, aggregate
 data/raw into data/agg for the dashboard, and report regressions of a commit."""
 import argparse
+import bisect
 import datetime
 import glob
 import json
@@ -23,7 +24,8 @@ WINDOW = 10          # main-branch runs forming the baseline
 MIN_RUNS = 3         # baseline needs at least this many runs
 MIN_THRESHOLD = 0.03
 MAD_FACTOR = 4.0
-ENV_KEYS = ("node", "cpu", "microcode", "kernel", "compiler", "libxsmm_target")
+# hardware/toolchain; the detected target is not part of it (detection changes are regressions)
+ENV_KEYS = ("node", "cpu", "microcode", "kernel", "compiler")
 MAIN = "main"
 # one character per commit in the aggregated status strings
 STATUS_CODE = {"ok": "o", "n/a": "n", "FAIL": "F", "pending": "p", "missing": "-"}
@@ -58,29 +60,19 @@ def ingest(records, data):
 
 
 def load_runs(data):
-    runs = {}
+    runs, skipped = {}, 0
     for path in sorted(glob.glob(os.path.join(data, "raw", "*", "*", "*.json"))):
         with open(path) as handle:
             record = json.load(handle)
+        # records without first-parent ancestry (schema 1) cannot be ordered
+        if not record.get("sha") or record.get("depth") is None:
+            skipped += 1
+            continue
         partition = os.path.basename(os.path.dirname(os.path.dirname(path)))
         runs.setdefault(partition, []).append(record)
+    if skipped:
+        print("aggregate: skipped %d record(s) without ancestry" % skipped, file=sys.stderr)
     return runs
-
-
-def merge_commits(records):
-    """One entry per SHA (latest run wins), ordered by commit time."""
-    commits = {}
-    for record in sorted(records, key=lambda r: r.get("run_time") or ""):
-        sha = record.get("sha")
-        if not sha:
-            continue
-        entry = commits.setdefault(sha, {"branches": set(), "runs": 0})
-        entry["branches"].add(record.get("branch") or "")
-        entry["runs"] += 1
-        entry["record"] = record
-    ordered = sorted(commits.items(), key=lambda kv: (parse_time(kv[1]["record"].get("commit_time")),
-                                                      kv[1]["record"].get("run_time") or ""))
-    return [(sha, entry) for sha, entry in ordered]
 
 
 def oriented(value, baseline, better):
@@ -90,26 +82,80 @@ def oriented(value, baseline, better):
     return value / baseline - 1.0 if "higher" == better else baseline / value - 1.0
 
 
+def env_of(record):
+    return "|".join(str(record.get(k)) for k in ENV_KEYS)
+
+
+def ok_result(record, test):
+    result = record["_results"].get(test, {})
+    return result if "ok" == result.get("status") and result.get("value") else None
+
+
 def aggregate_partition(partition, records, cutoff):
-    commits = [(sha, entry) for sha, entry in merge_commits(records)
-               if MAIN in entry["branches"] or parse_time(entry["record"].get("run_time")) >= cutoff]
+    records = sorted(records, key=lambda r: r.get("run_time") or "")
+    main_shas = {r["sha"] for r in records if MAIN == r.get("branch")}
+    for record in records:
+        record["_main"] = record["sha"] in main_shas
+        # main commits are their own merge base; branch runs without one get no baseline
+        record["_base"] = record["depth"] if record["_main"] else record.get("merge_base_depth")
+        record["_results"] = {r["id"]: r for r in record.get("results", [])}
+
+    # activity, head (latest run), and history of a branch come from its own runs only
+    last_run, heads = {}, {}
+    for record in records:
+        branch = record.get("branch") or ""
+        last_run[branch] = record.get("run_time") or ""
+        heads[branch] = record
+    active = {b for b, t in last_run.items() if MAIN == b or parse_time(t) >= cutoff}
+    tip = max((r for r in records if r["_main"]), key=lambda r: r["depth"], default=None)
+    if tip:
+        heads[MAIN] = tip
+
+    commits = {}
+    for record in records:
+        branch = record.get("branch") or ""
+        if branch not in active and not record["_main"]:
+            continue
+        entry = commits.setdefault(record["sha"], {"branches": set(), "runs": 0})
+        if branch in active:
+            entry["branches"].add(branch)
+        if record["_main"]:
+            entry["branches"].add(MAIN)
+        entry["runs"] += 1
+        entry["record"] = record
+    # git-graph order: main by first-parent depth, branch commits right after their merge base
+    ordered = sorted(commits.values(), key=lambda e: (
+        e["record"]["_base"] if e["record"]["_base"] is not None else float("inf"),
+        0 if e["record"]["_main"] else 1, e["record"]["depth"], e["record"].get("run_time") or ""))
+
     tests, meta = [], {}
-    for _, entry in commits:
+    for entry in ordered:
         for result in entry["record"].get("results", []):
             if result["id"] not in meta:
                 tests.append(result["id"])
             meta[result["id"]] = {k: result.get(k) for k in ("tool", "unit", "better")}
 
+    # baseline: every run of a main commit (reruns count), by first-parent depth
+    history = {}
+    for record in sorted((r for r in records if r["_main"]), key=lambda r: (r["depth"], r.get("run_time") or "")):
+        per_env = history.setdefault(env_of(record), {})
+        for test in tests:
+            result = ok_result(record, test)
+            if result:
+                per_env.setdefault(test, ([], []))
+                per_env[test][0].append(record["depth"])
+                per_env[test][1].append((result["value"], result.get("mad") or 0.0))
+
     out_commits = []
     series = {t: {"v": [], "mad": [], "jit": [], "st": [], "d": [], "thr": [], "f": []} for t in tests}
-    index_of = {}
-    for i, (sha, entry) in enumerate(commits):
+    for entry in ordered:
         record = entry["record"]
-        index_of[sha] = i
         out_commits.append({
-            "sha": sha,
+            "sha": record["sha"],
             "branches": sorted(entry["branches"]),
-            "main": MAIN in entry["branches"],
+            "main": record["_main"],
+            "depth": record["depth"],
+            "base_depth": record["_base"],
             "time": record.get("commit_time"),
             "run_time": record.get("run_time"),
             "subject": record.get("subject"),
@@ -118,48 +164,48 @@ def aggregate_partition(partition, records, cutoff):
             "url": record.get("ci_url"),
             "node": record.get("node"),
             "target": record.get("libxsmm_target"),
-            "env": "|".join(str(record.get(k)) for k in ENV_KEYS),
             "runs": entry["runs"],
         })
-        results = {r["id"]: r for r in record.get("results", [])}
-        for test in tests:
-            result = results.get(test, {})
-            ok = "ok" == result.get("status") and result.get("value") is not None
-            series[test]["v"].append(sig(result.get("value")) if ok else None)
-            series[test]["mad"].append(sig(result.get("mad"), 3) if ok else None)
-            series[test]["jit"].append(sig(result.get("jit_ms"), 3) if ok else None)
-            series[test]["st"].append(STATUS_CODE.get(result.get("status", "missing"), "F"))
-
-    main_idx = [i for i, c in enumerate(out_commits) if c["main"]]
-    for i, commit in enumerate(out_commits):
-        if commit["main"]:
-            pool = [j for j in main_idx if j < i]
-        else:
-            anchor = index_of.get(commit["merge_base_main"])
-            limit = anchor + 1 if anchor is not None and out_commits[anchor]["main"] else i
-            pool = [j for j in main_idx if j < limit]
-        pool = [j for j in pool if out_commits[j]["env"] == commit["env"]]
+        pool = history.get(env_of(record), {})
         for test in tests:
             data = series[test]
-            value = data["v"][i]
-            window = [j for j in pool if data["v"][j] is not None][-WINDOW:]
+            result = ok_result(record, test)
+            value = result["value"] if result else None
+            data["v"].append(sig(value))
+            data["mad"].append(sig(result.get("mad"), 3) if result else None)
+            data["jit"].append(sig(result.get("jit_ms"), 3) if result else None)
+            data["st"].append(STATUS_CODE.get(record["_results"].get(test, {}).get("status", "missing"), "F"))
             delta = thr = None
             flag = 0
-            if value is not None and len(window) >= MIN_RUNS:
-                baseline = statistics.median(data["v"][j] for j in window)
-                noise = statistics.median((data["mad"][j] or 0.0) / data["v"][j] for j in window)
-                thr = max(MIN_THRESHOLD, MAD_FACTOR * noise)
-                delta = oriented(value, baseline, meta[test]["better"])
-                if delta is not None:
-                    flag = -1 if delta < -thr else (1 if delta > thr else 0)
+            depths, samples = pool.get(test, ([], []))
+            if value is not None and record["_base"] is not None:
+                # main: strictly older main commits; branch: measured ancestors of its merge base
+                end = (bisect.bisect_left if record["_main"] else bisect.bisect_right)(depths, record["_base"])
+                window = samples[max(0, end - WINDOW):end]
+                if len(window) >= MIN_RUNS:
+                    baseline = statistics.median(v for v, _ in window)
+                    noise = statistics.median(m / v for v, m in window)
+                    thr = max(MIN_THRESHOLD, MAD_FACTOR * noise)
+                    delta = oriented(value, baseline, meta[test]["better"])
+                    if delta is not None:
+                        flag = -1 if delta < -thr else (1 if delta > thr else 0)
             data["d"].append(rnd(delta))
             data["thr"].append(rnd(thr))
             data["f"].append(flag)
 
     for data in series.values():
         data["st"] = "".join(data["st"])
+    branches = {}
+    for branch in sorted(active):
+        if branch in heads:
+            head = heads[branch]
+            branches[branch] = {
+                "sha": head["sha"], "last_run": last_run.get(branch, ""), "subject": head.get("subject"),
+                "author": head.get("author"), "merge_base_main": head.get("merge_base_main"),
+                "commits": sum(1 for e in ordered if branch in e["branches"])}
     return {"partition": partition, "tests": tests, "meta": meta,
-            "commits": out_commits, "series": series}
+            "heads": {b: v["sha"] for b, v in branches.items()},
+            "commits": out_commits, "series": series}, branches
 
 
 def aggregate(data, repo_url, order, branch_days):
@@ -170,27 +216,27 @@ def aggregate(data, repo_url, order, branch_days):
     # branches without a run for branch_days drop out of the dashboard (data/raw keeps them)
     cutoff = (now - datetime.timedelta(days=branch_days)).timestamp() if 0 < branch_days else 0.0
     known = [p for p in order if p in runs] + sorted(p for p in runs if p not in order)
+    for path in glob.glob(os.path.join(agg_dir, "*.json")):
+        name = os.path.splitext(os.path.basename(path))[0]
+        if "index" != name and name not in known:
+            os.remove(path)
     tests, meta, branches, info = [], {}, {}, {}
     for partition in known:
-        result = aggregate_partition(partition, runs[partition], cutoff)
+        result, heads = aggregate_partition(partition, runs[partition], cutoff)
         with open(os.path.join(agg_dir, partition + ".json"), "w") as handle:
             json.dump(result, handle, separators=(",", ":"))
         for test in result["tests"]:
             if test not in meta:
                 tests.append(test)
             meta[test] = result["meta"][test]
-        for commit in result["commits"]:
-            for branch in commit["branches"]:
-                branches.setdefault(branch, {})[partition] = commit["sha"]
-                entry = info.setdefault(branch, {"commits": set(), "partitions": set(), "last_run": ""})
-                entry["commits"].add(commit["sha"])
-                entry["partitions"].add(partition)
-                if (commit["run_time"] or "") >= entry["last_run"]:
-                    entry.update(last_run=commit["run_time"] or "", sha=commit["sha"], subject=commit["subject"],
-                                 author=commit["author"], merge_base_main=commit["merge_base_main"])
-    for entry in info.values():
-        entry["commits"] = len(entry["commits"])
-        entry["partitions"] = sorted(entry["partitions"], key=known.index)
+        for branch, head in heads.items():
+            branches.setdefault(branch, {})[partition] = head["sha"]
+            entry = info.setdefault(branch, {"commits": 0, "partitions": [], "last_run": ""})
+            entry["commits"] = max(entry["commits"], head["commits"])
+            entry["partitions"].append(partition)
+            if head["last_run"] >= entry["last_run"]:
+                entry.update(last_run=head["last_run"], sha=head["sha"], subject=head["subject"],
+                             author=head["author"], merge_base_main=head["merge_base_main"])
     index = {
         "generated": now.isoformat(timespec="seconds"),
         "repo_url": repo_url,
@@ -251,7 +297,7 @@ def main():
     parser.add_argument("-d", "--data", required=True, help="results tree (contains raw/ and agg/)")
     parser.add_argument("-i", "--ingest", nargs="*", default=[], help="perf-*.json records to add")
     parser.add_argument("--repo-url", default="https://github.com/libxsmm/libxsmm")
-    parser.add_argument("--order", default="arl arlh adl rpl cwf emr gnrap zen5 gb300",
+    parser.add_argument("--order", default="arl adl rpl cwf emr gnrap zen5 gb300",
                         help="preferred partition order")
     parser.add_argument("--report", metavar="SHA", help="print a markdown report for SHA")
     parser.add_argument("--dashboard", default="", help="dashboard URL for the report")

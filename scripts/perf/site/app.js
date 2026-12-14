@@ -82,9 +82,8 @@ function shade(delta, thr) {
 function resolve(part, ref) {
   const commits = part.commits;
   ref = (ref || "main").trim();
-  for (let i = commits.length - 1; i >= 0; --i) {
-    if (commits[i].branches.includes(ref)) return i;
-  }
+  const head = (part.heads || {})[ref];
+  if (head) return commits.findIndex((c) => c.sha === head);
   if (/^[0-9a-f]{6,40}$/i.test(ref)) {
     for (let i = commits.length - 1; i >= 0; --i) {
       if (commits[i].sha.startsWith(ref.toLowerCase())) return i;
@@ -93,17 +92,22 @@ function resolve(part, ref) {
   return -1;
 }
 
-// Default base of a commit: previous main commit, or the merge base (nearest older main commit).
+// Default base of a commit: previous main commit, or the latest measured main ancestor of the merge base.
 function defaultBase(part, i) {
   const c = part.commits[i];
-  if (!c.main && c.merge_base_main) {
-    const j = part.commits.findIndex((x) => x.sha === c.merge_base_main);
-    if (j >= 0) return j;
-  }
-  for (let j = i - 1; j >= 0; --j) {
-    if (part.commits[j].main) return j;
+  if (!c.main && (c.base_depth === null || c.base_depth === undefined)) return -1;
+  for (let j = c.main ? i - 1 : part.commits.length - 1; j >= 0; --j) {
+    const x = part.commits[j];
+    if (x.main && (c.main || x.depth <= c.base_depth)) return j;
   }
   return -1;
+}
+
+// First-parent order: main by depth, branch commits right after their merge base.
+function ancestryOrder(a, b) {
+  const base = (c) => (c.base_depth === null || c.base_depth === undefined) ? Infinity : c.base_depth;
+  return (base(a) - base(b)) || ((a.main ? 0 : 1) - (b.main ? 0 : 1)) || (a.depth - b.depth) ||
+    (a.run_time || "").localeCompare(b.run_time || "");
 }
 
 // Head vs. base of a test as speedup (above 1 is better).
@@ -202,14 +206,14 @@ async function trend(p) {
 
   const branchList = branch.split(",").map((b) => b.trim()).filter((b) => b && "main" !== b);
 
-  // shared x axis: measured main and selected branch commits by commit time
+  // shared x axis: measured main and selected branch commits in first-parent order
   const picked = new Map();
   for (const part of parts) {
     for (const c of part.commits) {
       if ((c.main || branchList.some((b) => c.branches.includes(b))) && !picked.has(c.sha)) picked.set(c.sha, c);
     }
   }
-  const xs = [...picked.values()].sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+  const xs = [...picked.values()].sort(ancestryOrder);
   const xOf = new Map(xs.map((c, k) => [c.sha, k]));
 
   const lines = [];
@@ -333,7 +337,7 @@ async function branches() {
         }, g === null ? "measured" : pct(g - 1), worse || better ? h("span", { className: "small" }, " " + worse + "\u2193 " + better + "\u2191") : "");
       }));
   });
-  return [h("p", { className: "small" }, "Latest measured commit per branch vs. its merge base on main (main: vs. the previous main commit): geomean over all tests, and the number of tests slower\u2193/faster\u2191 than the noise threshold. Click a cell for the per-test comparison." +
+  return [h("p", { className: "small" }, "Latest run of each branch vs. its merge base on main, or the nearest measured main ancestor of it (main: vs. the previous main commit): geomean over all tests, and the number of tests slower\u2193/faster\u2191 than the noise threshold. Click a cell for the per-test comparison." +
       (state.index.branch_days ? " Branches without a run in the last " + state.index.branch_days + " days are hidden." : "")),
     h("table", { className: "grid" }, h("thead", {}, head), h("tbody", {}, rows))];
 }

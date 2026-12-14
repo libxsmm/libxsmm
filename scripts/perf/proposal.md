@@ -210,7 +210,7 @@ All partitions, including gb300, run the identical case list. On some partitions
 
 ## 5. Regression detection
 
-* **Baseline:** per (test, partition, node), the rolling median of the last 10 runs on the main branch's first-parent history.
+* **Baseline:** per (test, partition, environment), the median of the last 10 runs (reruns count) of main commits that precede the commit in main's first-parent history. For a branch commit, only main commits up to its merge base count; if none were measured, there is no baseline. The environment is node, CPU, microcode, kernel, and compiler; the detected LIBXSMM target is not part of it, so detection changes show up as regressions.
 * **Flag:** Δ < −max(3 %, 4·MAD_rel). A flagged case is automatically re-run 5 times, and only a confirmed drop is reported. Improvements are flagged too.
 * **Events:** changes to node, microcode, kernel, BIOS, or compiler are recorded as "environment events". A baseline restarts at an event.
 * **Rollout:** report-only first. Collect about two weeks of runs to characterize noise. Then publish a GitHub commit status (`perf/gnrap: -7.2 % F32-01`) and a warning in the GitHub Actions job summary. Make it blocking only after that, if desired.
@@ -230,8 +230,9 @@ Raw run record:
 
 ```json
 {
-  "schema": 1, "suite": 1,
+  "schema": 2, "suite": 1,
   "sha": "…", "branch": "main", "parents": ["…"], "merge_base_main": "…",
+  "depth": 0, "merge_base_depth": 0,
   "commit_time": "…", "subject": "…", "author": "…",
   "run_time": "…", "ci_url": "…",
   "partition": "gnrap", "node": "…", "cpu": "…", "microcode": "…", "kernel": "…",
@@ -244,7 +245,9 @@ Raw run record:
 }
 ```
 
-The aggregate files hold `tests[]`, `commits[] {sha, branch, time, first_parent_index}`, and `gflops[test][commit]`. That is about 1 KB per commit per partition, so years of data load instantly. Raw files stay small as well: about 12 KB per run.
+`depth` is the first-parent commit count of the measured commit, and `merge_base_depth` is the position of its merge base in main's first-parent history. Runs are ordered by these values, not by timestamps; records without them (schema 1) are not aggregated.
+
+The aggregate files hold `tests[]`, `heads{branch: sha}` (latest run per branch), `commits[] {sha, branches, depth, base_depth, time}`, and per-test series. That is about 1 KB per commit per partition, so years of data load instantly. Raw files stay small as well: about 12 KB per run.
 
 **Write path:** the "Publish" job (GitHub-hosted runner) downloads the results artifact and pushes to the results repository with a deploy key stored as the Actions secret `PERF_DEPLOY_KEY`. Pages redeploys automatically.
 
@@ -266,7 +269,7 @@ The dashboard is a static single page with no backend: HTML plus Apache ECharts 
    * A 100 × 7 ratio table, sortable, with a geomean per partition and per category, plus a histogram of the ratios.
    * If the base SHA was not measured on a partition, the nearest measured first-parent ancestor is used and shown.
    * This is the link the job summary of every run points to.
-4. **Branches** (implemented): every branch with a run in the last `PERF_BRANCH_DAYS` (default 90) days, latest commit vs. its merge base on main per partition (geomean and number of tests slower/faster than the noise threshold); the trend view overlays any number of branches as dashed lines starting at their merge base. Inactive branches only drop out of the dashboard; `data/raw` keeps them.
+4. **Branches** (implemented): every branch with a run in the last `PERF_BRANCH_DAYS` (default 90) days, judged by the branch's own runs. Its latest run (the branch head, even after a force-push to an older SHA) is compared with the nearest measured main ancestor of its merge base per partition (geomean and number of tests slower/faster than the noise threshold); the trend view overlays any number of branches as dashed lines starting at that base. Inactive branches only drop out of the dashboard; `data/raw` keeps them. Partitions listed in `PERF_RETIRED` (`publish.sh`, default `arlh`) are removed from `data/raw`.
 5. **Architecture:** % of peak per test for one commit across partitions. This shows register-blocking efficiency per ISA, for example the 64×6 vs 63×63×63 FP32 cases, or emulated BF16 on adl.
 5. **JIT:** code-generation time trends.
 
@@ -291,7 +294,7 @@ Recommendation: the custom static site, because the 100 × 7 heat map and the SH
 ## 8. Implementation phases
 
 0. **Done.** Manifest `scripts/tool_perf.txt`; runner `scripts/tool_perf.sh` (builds) + `scripts/tool_perf.py` (pins one core, calibrates REPS per case so a sample takes `PERF_TARGET` s, runs `PERF_ROUNDS` shuffled rounds, writes `perf-<partition>-<sha>.json`); workflow `.github/workflows/libxsmm-perf.yml` (Slurm driver `.github/scripts/perf.sh`). `gemm_kernel` prints `kernel: jit|reference` so reference fallbacks report `n/a`. Fused post-op cases use `gemm_kernel_fused`.
-1. **Done.** `scripts/perf/aggregate.py` ingests records into `data/raw`, builds `data/agg` (baseline = median of the last 10 main runs on the same environment, threshold = max(3 %, 4·MAD)), and prints the regression report used as job summary. `scripts/perf/publish.sh` (workflow job "Publish") pushes records, aggregates, and the dashboard (`scripts/perf/site`: overview, trend, compare; no external dependencies) to `PERF_REPO`.
+1. **Done.** `scripts/perf/aggregate.py` ingests records into `data/raw`, builds `data/agg` (baseline = median of the last 10 runs of preceding main commits on the same environment, threshold = max(3 %, 4·MAD)), and prints the regression report used as job summary. `scripts/perf/publish.sh` (workflow job "Publish") pushes records, aggregates, and the dashboard (`scripts/perf/site`: overview, trend, compare; no external dependencies) to `PERF_REPO`.
 2. Add timing loops for T-08 to T-10, characterize noise, then set thresholds and the commit status.
 3. Add PR integration (compare link as a comment) and, optionally, change-point detection (e.g. E-divisive) for slow drifts.
 

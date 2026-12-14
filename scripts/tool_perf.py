@@ -156,7 +156,8 @@ def run_case(case, reps, env, perf, timeout):
             ghz = read_ghz(csv)
         os.remove(csv)
     text = out + err
-    if any(p in text for p in NA_PATTERNS):
+    # 254: eltwise/equation samples fell back to a reference kernel
+    if 254 == code or any(p in text for p in NA_PATTERNS):
         return "n/a", None, None, None, None
     match = re.search(TOOLS[case.tool][1], text)
     if 0 != code or not match:
@@ -196,12 +197,21 @@ def calibrate(case, env, perf, args):
     return "ok"
 
 
+def count(*args):
+    value = git("rev-list", "--count", "--first-parent", *args)
+    return int(value) if value else None
+
+
 def metadata(partition, env):
-    meta = {"schema": 1, "suite": 1}
+    meta = {"schema": 2, "suite": 1}
     sha = git("rev-parse", "HEAD")
     log = git("log", "-1", "--format=%P%n%cI%n%an%n%s")
     lines = log.split("\n", 3) if log else ["", "", "", ""]
     upstream = os.environ.get("PERF_MAIN_REF", "origin/main")
+    merge_base = git("merge-base", "HEAD", upstream)
+    # position of the merge base in main's first-parent history (orders runs by ancestry)
+    main_depth = count(upstream)
+    after = count(upstream, "^" + merge_base) if merge_base else None
     ci_url = None
     if os.environ.get("GITHUB_RUN_ID"):
         ci_url = "%s/%s/actions/runs/%s" % (os.environ.get("GITHUB_SERVER_URL", "https://github.com"),
@@ -212,7 +222,9 @@ def metadata(partition, env):
         "branch": os.environ.get("PERF_BRANCH") or os.environ.get("GITHUB_REF_NAME")
         or git("rev-parse", "--abbrev-ref", "HEAD"),
         "parents": lines[0].split(),
-        "merge_base_main": git("merge-base", "HEAD", upstream),
+        "merge_base_main": merge_base,
+        "depth": count("HEAD"),
+        "merge_base_depth": main_depth - after if main_depth is not None and after is not None else None,
         "commit_time": lines[1],
         "author": lines[2],
         "subject": lines[3] if 3 < len(lines) else "",
