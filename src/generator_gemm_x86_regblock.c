@@ -399,6 +399,8 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb
   const char *const l_env_acck = getenv("LIBXSMM_X86_GEMM_RB_ACCK");
   const char *const l_env_clate = getenv("LIBXSMM_X86_GEMM_RB_CLATE");
   const char *const l_env_cpf = getenv("LIBXSMM_X86_GEMM_RB_CPF");
+  const char *const l_env_kdisp = getenv("LIBXSMM_X86_GEMM_RB_KDISP");
+  const unsigned int l_kdisp = ( (NULL != l_env_kdisp) && (0 != atoi(l_env_kdisp)) && (i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX2) ) ? 1 : 0;
   const unsigned int l_vlen = i_micro_kernel_config->vector_length;
   const unsigned int l_k = (unsigned int)i_xgemm_desc->k;
   /* K <= 23 is fully unrolled and already uses the acc sets; for tiny K the extra zero/reduce costs (EMR: K=1 0.77x) */
@@ -417,6 +419,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb
       /* the extra add per accumulator costs throughput-bound tiles at small K (LNL-P K=4, >= 8 accs: down to 0.83x) */
       l_seg->clate = ( (l_clate != 0) && ((l_accs < 8) || (l_k >= 16)) ) ? 1 : 0;
       l_seg->c_prefetch = l_cpf;
+      l_seg->kdisp = l_kdisp;
     }
   }
 }

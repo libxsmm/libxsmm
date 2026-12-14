@@ -1360,6 +1360,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
 
       libxsmm_generator_gemm_x86_rb_set_masking( &l_micro_kernel_config, l_pass->mseg[l_rb_mseg].use_mask );
       l_micro_kernel_config.rb_layout = l_pass->mseg[l_rb_mseg].layout;
+      l_micro_kernel_config.rb_kdisp = l_pass->mseg[l_rb_mseg].kdisp;
       l_micro_kernel_config.current_m = l_m_done_old;
       l_micro_kernel_config.m_bitmask_advance += ((l_m_done-l_m_done_old+3)/8); /* @TODO: FOR SSE ONLY and relumask */
 
@@ -1821,6 +1822,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
     /* the historic M-blocking sequence always ended in the unmasked state */
     libxsmm_generator_gemm_x86_rb_set_masking( &l_micro_kernel_config, 0 );
     l_micro_kernel_config.rb_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY;
+    l_micro_kernel_config.rb_kdisp = 0;
     libxsmm_generator_gemm_footer_nloop( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, &l_micro_kernel_config, &l_rb_desc_pass, l_n_blocking, l_n_done );
   }
 

@@ -31,6 +31,7 @@ typedef struct libxsmm_x86_rb_mseg {
   unsigned int layout;
   unsigned int clate; /* beta=1 as beta=0 plus C added after the K loop (libxsmm_generator_gemm_x86_rb_add_C) */
   unsigned int c_prefetch; /* C prefetch at tile start: 1 = this tile, 2 = next M tile */
+  unsigned int kdisp; /* micro_kernel_config.rb_kdisp */
 } libxsmm_x86_rb_mseg;
 
 /* columns [n_off, n_off+n_range) are processed by a runtime loop with blocks of n_block columns;
