@@ -162,6 +162,19 @@ This folder is to be removed (or moved) before merging.
       Validation of these defaults: check_sde 64 runs / 10464 cases 0 errors; native hsw/adl/srf 0 errors;
       codegen_check planner off IDENTICAL.
       Note: LIBXSMM_X86_INSTR_PREFETCHW exists (could prefetch for ownership when beta=0); not tried yet.
+  PR #1139 review fixes (c12847ac3):
+      - forced plans: strips wider than max_vecs rejected; segments without any feasible layout -> planner decides.
+      - strip_best_n costed candidates with the previous winner's layout (AREG penalties/bonus not applied). Fixed;
+        AREG additionally only when the equalized N block exceeds the legacy limit (sweeps measured AREG only there).
+        Plan changes vs before: adl 34/768 small_mnk, srf 18/768, hsw 108/768 (hsw not measurable on the cluster).
+      - check_sde.sh: pipefail + one result per shape required; NT runs use ldb >= n (before: 3/324 NT cases ran).
+        Result: 64/64 runs complete, 324/324 cases each, 0 errors.
+      - cold_c.c: C slots rounded to 64 B (page rounding made the touched footprint much smaller than requested).
+      - tile_sweep.sh: LIBXSMM_TARGET default matching RB_ISA (hsw on AVX-512 hosts for avx2, avx512_vl256 for vl256).
+      Re-runs: def2 (hot, vs main) within noise of def1 on all 8 partitions (AVX-512 ~0.5% lower = C-prefetch hot
+      cost), 0 errors. coldc2 (512 MB, vs no prefetch): K=16 next tile / K=64 this tile / K=256 this tile:
+        EMR 1.12/1.34/1.13, GNR 1.07/1.30/1.11, Zen5 1.19/1.51/1.17, CWF 1.39/1.27/1.09,
+        RPL-P 1.13/1.16/1.07, RPL-E 1.24/1.19/1.05, LNL-P 1.00/1.09/1.08, LNL-E 1.12/1.17/1.06.
       Original plan notes:
       Wiring: plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
       when env set; plan_legacy memsets). Kernel driver generator_gemm_sse_avx_avx2_avx512.c: load_C call (~1444)
