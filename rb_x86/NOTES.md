@@ -116,6 +116,16 @@ This folder is to be removed (or moved) before merging.
       Correct: native hsw/adl/srf small_mnk F32/F64 beta 0/1; SDE skx/spr/cpx (+ACCK). Bench jobs 428010-13
       (emr gnrap rpl lnl) base = same tree planner+ACCK, new = +CLATE, sets largek/small_mnk/square ->
       rb_x86_results/clate. shapes/largek.txt: M 16-80, N 4-32, K 256-2048, ldc M or 1000.]
+      Validation: full check_sde (8 targets, NN/NT, beta 0/1, F32/F64, +ACCK) 0 errors; codegen_check with planner
+      off IDENTICAL (708092 kernels).
+      Results (CLATE vs planner+ACCK, same tree; beta=1, hot L1):
+        small_mnk SP: EMR 1.104, GNR 1.070, LNL-P 1.143 (up to 1.8x / 3.5x on LNL 8x1x16)
+        square SP:    EMR 1.090, GNR 1.059, LNL-P 1.086 (5x5x5 1.44-1.54)
+        largek SP/DP: ~1.00-1.015 (GNR DP 80x32x2048 ldc1000 1.38, 80x16x2048 0.88)
+      -> win comes from taking the C load off the FMA dependency chains (small K), not from cache traffic:
+      gemm_kernel re-runs the same matrices (C stays in L1/L2). To show the cache effect use a streaming/cold-C
+      benchmark (many C matrices or big ldc with M-loop) + perf L1D/L2 misses. Worst: 24x24x4 0.90, LNL 40x6x4 0.83.
+      Next: C prefetch at tile start for large K; cold-C bench; check small-K regressions; then default on.
       Original plan notes:
       Wiring: plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
       when env set; plan_legacy memsets). Kernel driver generator_gemm_sse_avx_avx2_avx512.c: load_C call (~1444)
