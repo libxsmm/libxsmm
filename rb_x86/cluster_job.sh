@@ -40,7 +40,7 @@ for CC in ${CORES}; do
   TYPE=${CC%%:*}; CPU=${CC#*:}
   for S in ${SETS}; do
     SET=${S%%:*}; PREC=${S#*:}
-    RB_CPU=${CPU} RB_ROUNDS=${RB_ROUNDS:-3} RB_REPS=${RB_REPS:-5000} RB_ENV_NEW="LIBXSMM_X86_GEMM_REGBLOCK=1" \
+    RB_NOMAKE=1 RB_RAW="${OUT}/raw_${SET}_${PREC}_${TYPE}.txt" RB_CPU=${CPU} RB_ROUNDS=${RB_ROUNDS:-3} RB_REPS=${RB_REPS:-5000} RB_ENV_NEW="LIBXSMM_X86_GEMM_REGBLOCK=1" \
       "${HERE}/bench.sh" "${SET}" "${PREC}" > "${OUT}/bench_${SET}_${PREC}_${TYPE}.txt" 2>&1 || true
   done
 done
