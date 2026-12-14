@@ -208,7 +208,7 @@ def aggregate_partition(partition, records, cutoff):
             "commits": out_commits, "series": series}, branches
 
 
-def aggregate(data, repo_url, order, branch_days):
+def aggregate(data, repo_url, order, branch_days, hidden):
     runs = load_runs(data)
     agg_dir = os.path.join(data, "agg")
     os.makedirs(agg_dir, exist_ok=True)
@@ -216,6 +216,7 @@ def aggregate(data, repo_url, order, branch_days):
     # branches without a run for branch_days drop out of the dashboard (data/raw keeps them)
     cutoff = (now - datetime.timedelta(days=branch_days)).timestamp() if 0 < branch_days else 0.0
     known = [p for p in order if p in runs] + sorted(p for p in runs if p not in order)
+    known = [p for p in known if p not in hidden]
     for path in glob.glob(os.path.join(agg_dir, "*.json")):
         name = os.path.splitext(os.path.basename(path))[0]
         if "index" != name and name not in known:
@@ -303,6 +304,8 @@ def main():
     parser.add_argument("--dashboard", default="", help="dashboard URL for the report")
     parser.add_argument("--branch-days", type=int, default=int(os.environ.get("PERF_BRANCH_DAYS", "90")),
                         help="show branches with a run in the last N days (0: all)")
+    parser.add_argument("--hide", default=os.environ.get("PERF_HIDE", "arlh"),
+                        help="partitions not shown (data/raw keeps them)")
     args = parser.parse_args()
 
     if args.ingest:
@@ -311,7 +314,7 @@ def main():
         text, _ = report(args.data, args.report, args.dashboard)
         print(text)
         return 0
-    index = aggregate(args.data, args.repo_url, args.order.split(), args.branch_days)
+    index = aggregate(args.data, args.repo_url, args.order.split(), args.branch_days, args.hide.split())
     print("aggregate: %d partitions, %d tests, %d branches" % (
         len(index["partitions"]), len(index["tests"]), len(index["branches"])))
     return 0

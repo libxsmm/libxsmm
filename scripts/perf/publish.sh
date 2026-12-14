@@ -11,15 +11,13 @@
 # hosts data/ and the dashboard (GitHub Pages).
 # Usage: publish.sh perf-*.json
 # Environment: PERF_REPO (push URL), PERF_REPO_BRANCH, PERF_DEPLOY_KEY (SSH key
-#              with write access), PERF_PAGES_URL (dashboard link in the report),
-#              PERF_RETIRED (partitions whose data is removed from the results).
+#              with write access), PERF_PAGES_URL (dashboard link in the report).
 set -eo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 PERF_REPO=${PERF_REPO:-git@github.com:libxsmm/libxsmm-perf.git}
 PERF_REPO_BRANCH=${PERF_REPO_BRANCH:-main}
 PERF_PAGES_URL=${PERF_PAGES_URL:-https://libxsmm.github.io/libxsmm-perf/}
-PERF_RETIRED=${PERF_RETIRED-arlh}
 PYTHON=$(command -v python3)
 WORKDIR=$(mktemp -d)
 trap 'rm -rf "${WORKDIR}"' EXIT
@@ -42,7 +40,6 @@ fi
 REPO=${WORKDIR}/repo
 git clone --quiet --depth 1 --branch "${PERF_REPO_BRANCH}" "${PERF_REPO}" "${REPO}"
 for ATTEMPT in 1 2 3 4 5; do
-  for P in ${PERF_RETIRED}; do rm -rf "${REPO}/data/raw/${P:?}"; done
   "${PYTHON}" "${HERE}/aggregate.py" --data "${REPO}/data" --ingest "${RECORDS[@]}"
   cp "${HERE}"/site/* "${REPO}/"
   touch "${REPO}/.nojekyll"
