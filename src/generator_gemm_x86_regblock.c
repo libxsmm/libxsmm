@@ -391,7 +391,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_add_C( libxsmm_generated_c
   }
 }
 
-/* K-loop options of the planner, on by default (LIBXSMM_X86_GEMM_RB_ACCK=0 / _CLATE=0 disable; _CPF=1 enables C prefetch) */
+/* K-loop options of the planner, on by default (LIBXSMM_X86_GEMM_RB_ACCK=0 / _CLATE=0 / _CPF=0 disable; _KDISP=1 enables) */
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb_plan*               io_plan,
                                                                   const libxsmm_x86_rb_uarch*        i_uarch,
                                                                   const libxsmm_micro_kernel_config* i_micro_kernel_config,
@@ -407,9 +407,11 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb
   const unsigned int l_acck = ( ((NULL == l_env_acck) || (0 != atoi(l_env_acck))) && (i_uarch->isa != LIBXSMM_X86_RB_ISA_AVX2) && (l_k > 23) ) ? 1 : 0;
   const unsigned int l_clate = ( ((NULL == l_env_clate) || (0 != atoi(l_env_clate))) && (0 == (LIBXSMM_GEMM_FLAG_BETA_0 & i_xgemm_desc->flags)) &&
                                  (0 == i_micro_kernel_config->fused_colbias) ) ? 1 : 0;
-  const unsigned int l_cpf_env = ( NULL != l_env_cpf ) ? (unsigned int)atoi(l_env_cpf) : 0;
-  /* 1: current tile (needs a K loop to hide the latency), 2: next M tile */
-  const unsigned int l_cpf = ( (1 == l_cpf_env) && (l_k > 23) ) ? 1 : ( (2 == l_cpf_env) ? 2 : 0 );
+  const unsigned int l_cpf_env = ( NULL != l_env_cpf ) ? (unsigned int)atoi(l_env_cpf) : 3;
+  /* 1: current tile (needs a K loop to hide the latency), 2: next M tile, 3 (default): by K. Cold-C bench (EMR/GNR/Zen5,
+     C from memory): K >= 64 this tile +12-52%, K = 16 next tile +10-24%, K = 4 next tile -5..-11%; hot C <= 1% cost */
+  const unsigned int l_cpf = ( (1 == l_cpf_env) && (l_k > 23) ) ? 1 : ( (2 == l_cpf_env) ? 2 :
+                             ( (3 == l_cpf_env) ? ( (l_k > 23) ? 1 : ((l_k >= 16) ? 2 : 0) ) : 0 ) );
   unsigned int l_p, l_s;
   for ( l_p = 0; l_p < io_plan->n_pass; ++l_p ) {
     for ( l_s = 0; l_s < io_plan->pass[l_p].n_mseg; ++l_s ) {

@@ -148,6 +148,18 @@ This folder is to be removed (or moved) before merging.
         zen5       1.094 / 1.074       1.076    1.058      1.023
       Gracemont (rpl E): CLATE ~neutral (def1 vs planner-only: K=4 1.024, K=16 0.994, ~35 shapes 8% worse per K);
       kept on since ADL P-cores gain 1.09-1.20 from it. Remaining worst cases are K=4 narrow-N (e.g. 24x2x4 0.83).
+  4c. KDISP (22a79a73b, env LIBXSMM_X86_GEMM_RB_KDISP=1, AVX2 F32/F64 legacy + AREG microkernels): A/B addressed with
+      k*lda / k*ldb displacements, one pointer add per K block instead of 2 per K step. Correct (native, NN/NT, beta 0/1).
+      Neutral (kdisp/: ARL P/E 0.99-1.00, CWF 1.00, TWL 0.99-1.01 noise) -> the 2 adds per K step do not limit
+      modern front ends. Kept as opt-in, not extended to AVX-512.
+  C prefetch, cold-C benchmark (rb_x86/cold_c.c + cluster_coldc.sh, shapes/coldc.txt: M 16-128, N 4-32, K 4-256,
+      one kernel, hot A/B, C cycled in random order through 16 MB (L3) or 512 MB (memory)):
+      - main vs branch without prefetch (cold): ~1.00-1.10 (gains of CLATE/planner carry over).
+      - CPF=1 (this tile at its start, K > 23): memory K=64 +17..52% (EMR 1.35, GNR 1.36, Zen5 1.52, CWF 1.26,
+        RPL-P 1.17, LNL-P 1.14, E-cores 1.20), K=256 +5..18%; L3 smaller. Hot cost <= 1%.
+      - CPF=2 (next M tile): K=16 +10..36% (memory), K=4 -3..-11% on P-cores (prefetch too late / extra uops).
+      -> default (env unset, "3"): K > 23 this tile, 16 <= K <= 23 next M tile, K < 16 none. LIBXSMM_X86_GEMM_RB_CPF=0 off.
+      Note: LIBXSMM_X86_INSTR_PREFETCHW exists (could prefetch for ownership when beta=0); not tried yet.
       Original plan notes:
       Wiring: plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
       when env set; plan_legacy memsets). Kernel driver generator_gemm_sse_avx_avx2_avx512.c: load_C call (~1444)
