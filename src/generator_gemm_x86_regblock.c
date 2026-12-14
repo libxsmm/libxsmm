@@ -123,7 +123,11 @@ typedef struct libxsmm_x86_rb_uarch {
   double c_per_acc;   /* cycles per accumulator for loading/storing C */
   double tile_const;  /* fixed cycles per tile (loop, pointer updates) */
   double mask_uops;   /* extra uops per masked A load */
+  double areg_k;      /* extra cycles per K step of the AREG layout */
+  double strm_k;      /* extra cycles per K step of the legacy layout with streamed A (AVX2, 4 vectors) */
 } libxsmm_x86_rb_uarch;
+
+#define LIBXSMM_X86_RB_MAX_UARCH 2
 
 /* one M strip: rows [m_off, m_off+m_range) in blocks of m_block rows, N blocked with at most n_cap columns */
 typedef struct libxsmm_x86_rb_strip {
@@ -134,21 +138,36 @@ typedef struct libxsmm_x86_rb_strip {
   unsigned int layout;
 } libxsmm_x86_rb_strip;
 
-LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_arch, libxsmm_x86_rb_uarch* o_uarch ) {
-  /* Haswell/Skylake-client like defaults */
-  o_uarch->isa = LIBXSMM_X86_RB_ISA_AVX2; o_uarch->max_vecs = 7; o_uarch->max_layout = LIBXSMM_X86_RB_LAYOUT_AREG;
-  o_uarch->areg_max_vecs = 7;
-  o_uarch->fma_ipc = 2.0; o_uarch->fma_lat = 4.0; o_uarch->ld_ipc = 2.0; o_uarch->width = 4.0;
-  o_uarch->c_per_acc = 1.5; o_uarch->tile_const = 12.0; o_uarch->mask_uops = 1.0;
-  if ( (i_arch == LIBXSMM_X86_AVX2_ADL) || (i_arch == LIBXSMM_X86_AVX2_SRF) ) {
-    /* P-core of hybrid parts (Golden Cove and later); LNL measured ~2 ymm loads/cycle for broadcast-heavy tiles */
-    o_uarch->width = 6.0;
-    if ( i_arch == LIBXSMM_X86_AVX2_ADL ) {
-      /* ADL code also runs on Gracemont E-cores: AREG tiles with m > 1 vector are ~15% slower there than the
-         legacy layout (tile sweeps on RPL-E and TWL), while P-cores gain at most 1-2% from them */
-      o_uarch->areg_max_vecs = 1;
-    }
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_avx2_params( libxsmm_x86_rb_uarch* o_uarch, double i_fma_ipc, double i_fma_lat,
+                                                                       double i_ld_ipc, double i_width, double i_c_per_acc,
+                                                                       double i_areg_k, double i_strm_k ) {
+  o_uarch->fma_ipc = i_fma_ipc; o_uarch->fma_lat = i_fma_lat; o_uarch->ld_ipc = i_ld_ipc; o_uarch->width = i_width;
+  o_uarch->c_per_acc = i_c_per_acc; o_uarch->tile_const = 0.0; o_uarch->areg_k = i_areg_k; o_uarch->strm_k = i_strm_k;
+}
+
+/* models of the core types the code of i_arch runs on; returns their number. AVX2 parameters are effective values
+   fitted to tile sweeps (rb_x86/fit_model.py, tiles with at least 6 accumulators), not documented uarch numbers */
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_arch, libxsmm_x86_rb_uarch o_uarch[LIBXSMM_X86_RB_MAX_UARCH] ) {
+  unsigned int l_n = 1;
+  libxsmm_x86_rb_uarch* l_u = &o_uarch[0];
+  l_u->isa = LIBXSMM_X86_RB_ISA_AVX2; l_u->max_vecs = 7; l_u->max_layout = LIBXSMM_X86_RB_LAYOUT_AREG;
+  l_u->areg_max_vecs = 7; l_u->mask_uops = 1.0;
+  /* P-core (Raptor Cove fit), also used for Haswell..Skylake client */
+  libxsmm_generator_gemm_x86_rb_set_avx2_params( l_u, 1.5, 4.6, 2.5, 3.1, 0.05, -0.44, -0.1 );
+  if ( i_arch == LIBXSMM_X86_AVX2_ADL ) {
+    /* ADL code also runs on Gracemont E-cores: AREG tiles with m > 1 vector are ~15% slower there than the
+       legacy layout (tile sweeps on RPL-E and TWL), while P-cores gain at most 1-2% from them */
+    l_u->areg_max_vecs = 1;
+    o_uarch[1] = *l_u; l_n = 2;
+    libxsmm_generator_gemm_x86_rb_set_avx2_params( &o_uarch[1], 1.33, 4.0, 1.38, 6.0, 0.55, 0.2, -0.13 );
+  } else if ( i_arch == LIBXSMM_X86_AVX2_SRF ) {
+    /* Lion Cove (LNL-P) and Skymont/Darkmont (LNL-E, CWF) */
+    libxsmm_generator_gemm_x86_rb_set_avx2_params( l_u, 1.36, 4.9, 1.38, 6.0, 0.0, -0.29, -0.06 );
+    o_uarch[1] = *l_u; l_n = 2;
+    libxsmm_generator_gemm_x86_rb_set_avx2_params( &o_uarch[1], 1.55, 4.3, 1.38, 6.0, 0.2, 0.15, -0.2 );
   } else if ( i_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) {
+    o_uarch->fma_ipc = 2.0; o_uarch->fma_lat = 4.0; o_uarch->ld_ipc = 2.0; o_uarch->width = 4.0;
+    o_uarch->c_per_acc = 1.5; o_uarch->tile_const = 12.0; o_uarch->areg_k = 0.0; o_uarch->strm_k = 0.0;
     /* AVX-512 microkernels have a single (historic) layout per vector length; masking is free */
     o_uarch->isa = ( i_arch < LIBXSMM_X86_AVX512_SKX ) ? LIBXSMM_X86_RB_ISA_VL256 : LIBXSMM_X86_RB_ISA_VL512;
     o_uarch->max_vecs = 8; o_uarch->max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; o_uarch->mask_uops = 0.0;
@@ -156,6 +175,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_
       o_uarch->width = 6.0;
     }
   }
+  return l_n;
 }
 
 /* largest N block of the microkernel for a block of i_m_vecs vectors */
@@ -181,7 +201,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_n_max( const libxs
 }
 
 LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_m_vecs,
-                                                                   unsigned int i_n, unsigned int i_mask, unsigned int i_k ) {
+                                                                   unsigned int i_n, unsigned int i_mask, unsigned int i_layout, unsigned int i_k ) {
   const double l_fma = (double)(i_m_vecs * i_n);
   const double l_ld = (double)(i_m_vecs + i_n);
   const double l_uops = l_fma + l_ld + 2.0 + ((i_mask != 0) ? i_uarch->mask_uops : 0.0);
@@ -192,6 +212,11 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm
   l_t_k = LIBXSMM_MAX( l_t_k, l_ld / i_uarch->ld_ipc );
   l_t_k = LIBXSMM_MAX( l_t_k, i_uarch->fma_lat / LIBXSMM_MIN( l_acc_sets, (double)LIBXSMM_MAX( i_k, 1 ) ) );
   l_t_k = LIBXSMM_MAX( l_t_k, l_uops / i_uarch->width );
+  if ( i_layout == LIBXSMM_X86_RB_LAYOUT_AREG ) {
+    l_t_k += i_uarch->areg_k;
+  } else if ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX2) && (i_m_vecs == 4) ) {
+    l_t_k += i_uarch->strm_k;
+  }
   return (double)i_k * l_t_k + i_uarch->c_per_acc * l_fma + i_uarch->tile_const;
 }
 
@@ -206,9 +231,9 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_strip_cost( const libxsm
   unsigned int l_N1 = 0, l_n1 = 0, l_N2 = 0, l_n2 = 0;
   double l_cost = 0.0;
   libxsmm_compute_equalized_blocking( (unsigned int)i_xgemm_desc->n, i_strip->n_cap, &l_N1, &l_n1, &l_N2, &l_n2 );
-  l_cost += (double)(l_N1 / l_n1) * libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, l_m_vecs, l_n1, l_mask, (unsigned int)i_xgemm_desc->k );
+  l_cost += (double)(l_N1 / l_n1) * libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, l_m_vecs, l_n1, l_mask, i_strip->layout, (unsigned int)i_xgemm_desc->k );
   if ( l_n2 != 0 ) {
-    l_cost += (double)(l_N2 / l_n2) * libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, l_m_vecs, l_n2, l_mask, (unsigned int)i_xgemm_desc->k );
+    l_cost += (double)(l_N2 / l_n2) * libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, l_m_vecs, l_n2, l_mask, i_strip->layout, (unsigned int)i_xgemm_desc->k );
   }
   return (double)l_m_tiles * l_cost;
 }
@@ -282,7 +307,7 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_plan_cost( const libxsmm
       const libxsmm_x86_rb_mseg* l_seg = &(l_pass->mseg[l_s]);
       l_cost += (double)(l_pass->n_range / l_pass->n_block) * (double)(l_seg->m_range / l_seg->m_block) *
         libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, LIBXSMM_UPDIV( l_seg->m_block, i_vlen ), l_pass->n_block,
-                                                 l_seg->use_mask, (unsigned int)i_xgemm_desc->k );
+                                                 l_seg->use_mask, l_seg->layout, (unsigned int)i_xgemm_desc->k );
     }
   }
   return l_cost;
@@ -344,17 +369,20 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   const char *const l_env_plan = getenv("LIBXSMM_X86_GEMM_RB_PLAN");
   const unsigned int l_m = (unsigned int)i_xgemm_desc->m;
   const unsigned int l_vlen = i_micro_kernel_config->vector_length;
-  libxsmm_x86_rb_uarch l_uarch;
+  libxsmm_x86_rb_uarch l_uarchs[LIBXSMM_X86_RB_MAX_UARCH];
+  const libxsmm_x86_rb_uarch* l_uarch = &l_uarchs[0];
+  libxsmm_x86_rb_plan l_legacy, l_tmp;
+  double l_legacy_cost[LIBXSMM_X86_RB_MAX_UARCH];
   libxsmm_x86_rb_strip l_best[2], l_cand[2];
-  unsigned int l_n_best = 0, l_mv, l_max_vecs;
-  double l_best_cost = -1.0;
+  unsigned int l_n_best = 0, l_mv, l_max_vecs, l_n_uarch, l_u, l_t;
+  double l_best_score = -1.0;
 
   if ( (NULL == l_env) || (0 == atoi(l_env)) || (l_vlen == 0) ||
        (libxsmm_generator_gemm_x86_rb_is_applicable( i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, i_arch ) == 0) ) {
     return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
   }
-  libxsmm_generator_gemm_x86_rb_get_uarch( i_arch, &l_uarch );
-  l_max_vecs = l_uarch.max_vecs;
+  l_n_uarch = libxsmm_generator_gemm_x86_rb_get_uarch( i_arch, l_uarchs );
+  l_max_vecs = l_uarch->max_vecs;
 
   /* forced plan "<rows>x<n>[,<n>]": main blocks of <rows> rows with N block <n>, optional N block of the leftover strip */
   if ( NULL != l_env_plan ) {
@@ -366,8 +394,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
         unsigned int l_s;
         for ( l_s = 0; l_s < l_n_best; ++l_s ) {
           const unsigned int l_m_vecs = LIBXSMM_UPDIV( l_best[l_s].m_block, l_vlen );
-          const unsigned int l_n_legacy = libxsmm_generator_gemm_x86_rb_n_max( &l_uarch, l_m_vecs, LIBXSMM_X86_RB_LAYOUT_LEGACY );
-          const unsigned int l_n_areg = libxsmm_generator_gemm_x86_rb_n_max( &l_uarch, l_m_vecs, LIBXSMM_X86_RB_LAYOUT_AREG );
+          const unsigned int l_n_legacy = libxsmm_generator_gemm_x86_rb_n_max( l_uarch, l_m_vecs, LIBXSMM_X86_RB_LAYOUT_LEGACY );
+          const unsigned int l_n_areg = libxsmm_generator_gemm_x86_rb_n_max( l_uarch, l_m_vecs, LIBXSMM_X86_RB_LAYOUT_AREG );
           const unsigned int l_n_req = ( (l_best[l_s].m_block == l_rows) || (l_nargs < 3) ) ? l_n0 : l_n1;
           l_best[l_s].layout = ( (l_n_req <= l_n_legacy) || (l_n_areg == 0) ) ? LIBXSMM_X86_RB_LAYOUT_LEGACY : LIBXSMM_X86_RB_LAYOUT_AREG;
           l_best[l_s].n_cap = LIBXSMM_MAX( 1, LIBXSMM_MIN( l_n_req, LIBXSMM_MAX( l_n_legacy, l_n_areg ) ) );
@@ -377,30 +405,40 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
     }
   }
 
-  for ( l_mv = 1; l_mv <= l_max_vecs; ++l_mv ) {
-    const unsigned int l_n_cand = libxsmm_generator_gemm_x86_rb_make_strips( l_m, l_vlen, l_mv * l_vlen, l_max_vecs, l_cand );
-    double l_cost = 0.0;
-    unsigned int l_s;
-    if ( (l_n_cand == 0) || (libxsmm_generator_gemm_x86_rb_n_max( &l_uarch, l_mv, LIBXSMM_X86_RB_LAYOUT_LEGACY ) == 0) ) continue;
-    for ( l_s = 0; l_s < l_n_cand; ++l_s ) {
-      l_cost += libxsmm_generator_gemm_x86_rb_strip_best_n( &l_uarch, i_xgemm_desc, l_vlen, &(l_cand[l_s]) );
-    }
-    if ( (l_best_cost < 0.0) || (l_cost < l_best_cost) ) {
-      l_best_cost = l_cost;
-      l_n_best = l_n_cand;
-      l_best[0] = l_cand[0];
-      l_best[1] = l_cand[1];
-    }
-  }
-  if ( l_n_best == 0 ) {
+  if ( libxsmm_generator_gemm_x86_rb_plan_legacy( &l_legacy, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n ) != 0 ) {
     return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
   }
-  /* keep the historic code unless the model predicts a clear gain */
-  if ( libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n ) == 0 ) {
-    const double l_legacy_cost = libxsmm_generator_gemm_x86_rb_plan_cost( &l_uarch, i_xgemm_desc, l_vlen, o_plan );
-    if ( l_best_cost >= 0.95 * l_legacy_cost ) {
-      return 0;
+  for ( l_t = 0; l_t < l_n_uarch; ++l_t ) {
+    l_legacy_cost[l_t] = libxsmm_generator_gemm_x86_rb_plan_cost( &l_uarchs[l_t], i_xgemm_desc, l_vlen, &l_legacy );
+  }
+  /* candidates are optimal for one of the core models; the score is the worst ratio to the historic plan over all
+     core types the code may run on (hybrid parts) */
+  for ( l_u = 0; l_u < l_n_uarch; ++l_u ) {
+    for ( l_mv = 1; l_mv <= l_max_vecs; ++l_mv ) {
+      const unsigned int l_n_cand = libxsmm_generator_gemm_x86_rb_make_strips( l_m, l_vlen, l_mv * l_vlen, l_max_vecs, l_cand );
+      double l_score = 0.0;
+      unsigned int l_s;
+      if ( (l_n_cand == 0) || (libxsmm_generator_gemm_x86_rb_n_max( &l_uarchs[l_u], l_mv, LIBXSMM_X86_RB_LAYOUT_LEGACY ) == 0) ) continue;
+      for ( l_s = 0; l_s < l_n_cand; ++l_s ) {
+        libxsmm_generator_gemm_x86_rb_strip_best_n( &l_uarchs[l_u], i_xgemm_desc, l_vlen, &(l_cand[l_s]) );
+      }
+      if ( libxsmm_generator_gemm_x86_rb_plan_from_strips( &l_tmp, i_xgemm_desc, l_vlen, l_cand, l_n_cand ) != 0 ) continue;
+      for ( l_t = 0; l_t < l_n_uarch; ++l_t ) {
+        const double l_ratio = libxsmm_generator_gemm_x86_rb_plan_cost( &l_uarchs[l_t], i_xgemm_desc, l_vlen, &l_tmp ) / l_legacy_cost[l_t];
+        l_score = LIBXSMM_MAX( l_score, l_ratio );
+      }
+      if ( (l_best_score < 0.0) || (l_score < l_best_score) ) {
+        l_best_score = l_score;
+        l_n_best = l_n_cand;
+        l_best[0] = l_cand[0];
+        l_best[1] = l_cand[1];
+      }
     }
+  }
+  /* keep the historic code unless the models predict a clear gain on all core types */
+  if ( (l_n_best == 0) || (l_best_score >= 0.95) ) {
+    *o_plan = l_legacy;
+    return 0;
   }
   return libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best );
 }
