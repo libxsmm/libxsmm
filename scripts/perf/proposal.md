@@ -297,7 +297,7 @@ Recommendation: the custom static site, because the 100 × 7 heat map and the SH
 
 ## 9. Review decisions
 
-1. Partition is `cwf` (Clearwater Forest). On pcl-tiergarten, the suite runs on fixed nodes (`PERF_PARTITIONS` in `.github/scripts/perf.sh`): `arlh:pcl-arlh01` (arl's node is down), `rpl:pcl-adl01` (i9-13900K, there is no adl partition), `cwf:pcl-srfap01`, `emr:pcl-sprh16`, `gnrap:pcl-gnrap01`, `zen5:pcl-zen4` (Ryzen 9 9950X), `gb300:pcl-gb300a`.
+1. Partition is `cwf` (Clearwater Forest). On pcl-tiergarten, the suite runs on fixed nodes (`PERF_PARTITIONS` in `.github/scripts/perf.sh`): `arl` (any node of the partition), `rpl:pcl-adl01` (i9-13900K, there is no adl partition), `cwf:pcl-srfap01`, `emr:pcl-sprh16`, `gnrap:pcl-gnrap01`, `zen5:pcl-zen4` (Ryzen 9 9950X), `gb300:pcl-gb300a`.
 2. Trigger: **every push to every branch**. Consequences:
    * Workflow concurrency: a newer push cancels the running/pending measurement of the same branch; main runs are never cancelled.
    * Partitions run in parallel with `srun --exclusive`, so runs never share a node and queue in Slurm instead.
