@@ -123,6 +123,7 @@ typedef struct libxsmm_x86_rb_strip {
   unsigned int m_range;
   unsigned int m_block;
   unsigned int n_cap;
+  unsigned int layout;
 } libxsmm_x86_rb_strip;
 
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_arch, libxsmm_x86_rb_uarch* o_uarch ) {
@@ -135,16 +136,18 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_
   }
 }
 
-/* largest N block of the AVX2 microkernel for a block of i_m_vecs vectors (16 registers, see its register layout) */
-LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_avx2_n_max( unsigned int i_m_vecs ) {
-  if ( i_m_vecs == 1 ) {
-    return 7;                      /* n B broadcasts + 1 A + n accumulators */
+/* largest N block of the AVX2 microkernel for a block of i_m_vecs vectors (16 registers) */
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_avx2_n_max( unsigned int i_m_vecs, unsigned int i_layout ) {
+  if ( (i_m_vecs == 0) || (i_m_vecs > 7) ) {
+    return 0;
+  } else if ( i_layout == LIBXSMM_X86_RB_LAYOUT_AREG ) {
+    return (16 - i_m_vecs - 1) / i_m_vecs; /* m A + 1 B broadcast + m*n accumulators */
+  } else if ( i_m_vecs == 1 ) {
+    return 7;                              /* n B broadcasts + 1 A + n accumulators */
   } else if ( i_m_vecs == 4 ) {
-    return 3;                      /* n B broadcasts + 1 streamed A + 4n accumulators */
-  } else if ( i_m_vecs <= 7 ) {
-    return (16 - i_m_vecs) / (i_m_vecs + 1);
+    return 3;                              /* n B broadcasts + 1 streamed A + 4n accumulators */
   }
-  return 0;
+  return (16 - i_m_vecs) / (i_m_vecs + 1); /* n B broadcasts + m A + m*n accumulators */
 }
 
 LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_m_vecs,
@@ -177,23 +180,27 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_strip_cost( const libxsm
   return (double)l_m_tiles * l_cost;
 }
 
-/* picks the N cap of a strip with the lowest cost */
+/* picks layout and N cap of a strip with the lowest cost (ties keep the historic layout) */
 LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_strip_best_n( const libxsmm_x86_rb_uarch*    i_uarch,
                                                                       const libxsmm_gemm_descriptor* i_xgemm_desc,
                                                                       unsigned int                   i_vlen,
                                                                       libxsmm_x86_rb_strip*          io_strip ) {
-  const unsigned int l_n_max = LIBXSMM_MIN( libxsmm_generator_gemm_x86_rb_avx2_n_max( LIBXSMM_UPDIV( io_strip->m_block, i_vlen ) ),
-                                            (unsigned int)i_xgemm_desc->n );
   double l_best = -1.0;
-  unsigned int l_n;
-  for ( l_n = 1; l_n <= l_n_max; ++l_n ) {
-    libxsmm_x86_rb_strip l_strip = *io_strip;
-    double l_cost;
-    l_strip.n_cap = l_n;
-    l_cost = libxsmm_generator_gemm_x86_rb_strip_cost( i_uarch, i_xgemm_desc, i_vlen, &l_strip );
-    if ( (l_best < 0.0) || (l_cost < l_best) ) {
-      l_best = l_cost;
-      io_strip->n_cap = l_n;
+  unsigned int l_layout;
+  for ( l_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; l_layout <= LIBXSMM_X86_RB_LAYOUT_AREG; ++l_layout ) {
+    const unsigned int l_n_max = LIBXSMM_MIN( libxsmm_generator_gemm_x86_rb_avx2_n_max( LIBXSMM_UPDIV( io_strip->m_block, i_vlen ), l_layout ),
+                                              (unsigned int)i_xgemm_desc->n );
+    unsigned int l_n;
+    for ( l_n = 1; l_n <= l_n_max; ++l_n ) {
+      libxsmm_x86_rb_strip l_strip = *io_strip;
+      double l_cost;
+      l_strip.n_cap = l_n;
+      l_cost = libxsmm_generator_gemm_x86_rb_strip_cost( i_uarch, i_xgemm_desc, i_vlen, &l_strip );
+      if ( (l_best < 0.0) || (l_cost < l_best) ) {
+        l_best = l_cost;
+        io_strip->n_cap = l_n;
+        io_strip->layout = l_layout;
+      }
     }
   }
   return l_best;
@@ -222,10 +229,30 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_from_strips( 
       l_pass->mseg[0].m_range = i_strips[l_s].m_range;
       l_pass->mseg[0].m_block = i_strips[l_s].m_block;
       l_pass->mseg[0].use_mask = ( (i_strips[l_s].m_block % i_vlen) != 0 ) ? 1 : 0;
+      l_pass->mseg[0].layout = i_strips[l_s].layout;
       l_n_done += l_N[l_p];
     }
   }
   return 0;
+}
+
+/* modeled cost of an arbitrary plan */
+LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_plan_cost( const libxsmm_x86_rb_uarch*    i_uarch,
+                                                                   const libxsmm_gemm_descriptor* i_xgemm_desc,
+                                                                   unsigned int                   i_vlen,
+                                                                   const libxsmm_x86_rb_plan*     i_plan ) {
+  double l_cost = 0.0;
+  unsigned int l_p, l_s;
+  for ( l_p = 0; l_p < i_plan->n_pass; ++l_p ) {
+    const libxsmm_x86_rb_npass* l_pass = &(i_plan->pass[l_p]);
+    for ( l_s = 0; l_s < l_pass->n_mseg; ++l_s ) {
+      const libxsmm_x86_rb_mseg* l_seg = &(l_pass->mseg[l_s]);
+      l_cost += (double)(l_pass->n_range / l_pass->n_block) * (double)(l_seg->m_range / l_seg->m_block) *
+        libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, LIBXSMM_UPDIV( l_seg->m_block, i_vlen ), l_pass->n_block,
+                                                 l_seg->use_mask, (unsigned int)i_xgemm_desc->k );
+    }
+  }
+  return l_cost;
 }
 
 /* strips for main blocks of i_m_block rows plus one leftover block; returns the number of strips or 0 if infeasible */
@@ -242,6 +269,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_make_strips( unsig
     o_strips[l_n_strips].m_range = l_q * i_m_block;
     o_strips[l_n_strips].m_block = i_m_block;
     o_strips[l_n_strips].n_cap = 0;
+    o_strips[l_n_strips].layout = LIBXSMM_X86_RB_LAYOUT_LEGACY;
     ++l_n_strips;
   }
   if ( l_r > 0 ) {
@@ -249,6 +277,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_make_strips( unsig
     o_strips[l_n_strips].m_range = l_r;
     o_strips[l_n_strips].m_block = l_r;
     o_strips[l_n_strips].n_cap = 0;
+    o_strips[l_n_strips].layout = LIBXSMM_X86_RB_LAYOUT_LEGACY;
     ++l_n_strips;
   }
   return l_n_strips;
@@ -302,9 +331,12 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
       if ( l_n_best > 0 ) {
         unsigned int l_s;
         for ( l_s = 0; l_s < l_n_best; ++l_s ) {
-          const unsigned int l_n_max = libxsmm_generator_gemm_x86_rb_avx2_n_max( LIBXSMM_UPDIV( l_best[l_s].m_block, l_vlen ) );
+          const unsigned int l_m_vecs = LIBXSMM_UPDIV( l_best[l_s].m_block, l_vlen );
+          const unsigned int l_n_legacy = libxsmm_generator_gemm_x86_rb_avx2_n_max( l_m_vecs, LIBXSMM_X86_RB_LAYOUT_LEGACY );
+          const unsigned int l_n_areg = libxsmm_generator_gemm_x86_rb_avx2_n_max( l_m_vecs, LIBXSMM_X86_RB_LAYOUT_AREG );
           const unsigned int l_n_req = ( (l_best[l_s].m_block == l_rows) || (l_nargs < 3) ) ? l_n0 : l_n1;
-          l_best[l_s].n_cap = LIBXSMM_MAX( 1, LIBXSMM_MIN( l_n_req, l_n_max ) );
+          l_best[l_s].layout = ( l_n_req <= l_n_legacy ) ? LIBXSMM_X86_RB_LAYOUT_LEGACY : LIBXSMM_X86_RB_LAYOUT_AREG;
+          l_best[l_s].n_cap = LIBXSMM_MAX( 1, LIBXSMM_MIN( l_n_req, LIBXSMM_MAX( l_n_legacy, l_n_areg ) ) );
         }
         return libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best );
       }
@@ -315,7 +347,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
     const unsigned int l_n_cand = libxsmm_generator_gemm_x86_rb_make_strips( l_m, l_vlen, l_mv * l_vlen, l_max_vecs, l_cand );
     double l_cost = 0.0;
     unsigned int l_s;
-    if ( (l_n_cand == 0) || (libxsmm_generator_gemm_x86_rb_avx2_n_max( l_mv ) == 0) ) continue;
+    if ( (l_n_cand == 0) || (libxsmm_generator_gemm_x86_rb_avx2_n_max( l_mv, LIBXSMM_X86_RB_LAYOUT_LEGACY ) == 0) ) continue;
     for ( l_s = 0; l_s < l_n_cand; ++l_s ) {
       l_cost += libxsmm_generator_gemm_x86_rb_strip_best_n( &l_uarch, i_xgemm_desc, l_vlen, &(l_cand[l_s]) );
     }
@@ -328,6 +360,13 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   }
   if ( l_n_best == 0 ) {
     return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
+  }
+  /* keep the historic code unless the model predicts a clear gain */
+  if ( libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n ) == 0 ) {
+    const double l_legacy_cost = libxsmm_generator_gemm_x86_rb_plan_cost( &l_uarch, i_xgemm_desc, l_vlen, o_plan );
+    if ( l_best_cost >= 0.95 * l_legacy_cost ) {
+      return 0;
+    }
   }
   return libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best );
 }
@@ -347,8 +386,9 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_print( const libxsmm_
     const libxsmm_x86_rb_npass* l_pass = &(i_plan->pass[l_p]);
     fprintf( stderr, " [n %u+%u/%u:", l_pass->n_off, l_pass->n_range, l_pass->n_block );
     for ( l_s = 0; l_s < l_pass->n_mseg; ++l_s ) {
-      fprintf( stderr, " m %u+%u/%u%s", l_pass->mseg[l_s].m_off, l_pass->mseg[l_s].m_range,
-               l_pass->mseg[l_s].m_block, (0 != l_pass->mseg[l_s].use_mask) ? "m" : "" );
+      fprintf( stderr, " m %u+%u/%u%s%s", l_pass->mseg[l_s].m_off, l_pass->mseg[l_s].m_range,
+               l_pass->mseg[l_s].m_block, (0 != l_pass->mseg[l_s].use_mask) ? "m" : "",
+               (LIBXSMM_X86_RB_LAYOUT_AREG == l_pass->mseg[l_s].layout) ? "a" : "" );
     }
     fprintf( stderr, "]" );
   }

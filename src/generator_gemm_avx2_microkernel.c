@@ -9,8 +9,77 @@
 /* Alexander Heinecke (Intel Corp.)
 ******************************************************************************/
 #include "generator_gemm_avx2_microkernel.h"
+#include "generator_gemm_x86_regblock.h"
 #include "generator_common_x86.h"
 #include "generator_x86_instructions.h"
+
+
+/* registers: A vectors 0..m-1, B broadcast m, accumulators 16-n*m..15 (F32/F64, no VNNI) */
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_avx2_microkernel_areg( libxsmm_generated_code*            io_generated_code,
+                                                   const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                                   const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                   const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                   const unsigned int                 i_m_blocking,
+                                                   const unsigned int                 i_n_blocking ) {
+  const unsigned int l_m_blocking = LIBXSMM_UPDIV( i_m_blocking, i_micro_kernel_config->vector_length );
+  const unsigned int l_vec_reg_acc_start = 16 - (i_n_blocking * l_m_blocking);
+  const unsigned int l_b_reg = l_m_blocking;
+  const unsigned int l_b_col_runtime_ld = ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) > 0) ? 0 : libxsmm_is_runtime_set_ldb_gemm( i_xgemm_desc );
+  unsigned int l_b_idx_reg = LIBXSMM_X86_GP_REG_UNDEF, l_b_scale = 0;
+  unsigned int l_m, l_n;
+  int l_b_offset = 0;
+
+  if ( (l_m_blocking + 1) > l_vec_reg_acc_start ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_REG_BLOCK );
+    return;
+  }
+
+  /* load column vectors of A */
+  for ( l_m = 0; l_m < l_m_blocking; l_m++ ) {
+    const unsigned int l_mask = ( l_m == (l_m_blocking - 1) ) ? i_micro_kernel_config->use_masking_a_c : 0;
+    if ( l_mask != 0 ) {
+      libxsmm_generator_gemm_getval_stack_var( io_generated_code, i_micro_kernel_config, LIBXSMM_GEMM_STACK_VAR_AVX2_MASK_PTR, i_gp_reg_mapping->gp_reg_help_2 );
+      libxsmm_x86_instruction_vec_move( io_generated_code, i_micro_kernel_config->instruction_set, LIBXSMM_X86_INSTR_VMOVUPS,
+                                        i_gp_reg_mapping->gp_reg_help_2, LIBXSMM_X86_GP_REG_UNDEF, 0, 0, 'y', l_m, 0, 0, 0 );
+    }
+    libxsmm_x86_instruction_unified_vec_move( io_generated_code, i_micro_kernel_config->a_vmove_instruction,
+                                              i_gp_reg_mapping->gp_reg_a, LIBXSMM_X86_GP_REG_UNDEF, 0,
+                                              (i_micro_kernel_config->datatype_size_in) * (i_micro_kernel_config->vector_length) * l_m,
+                                              i_micro_kernel_config->vector_name, l_m, l_mask, l_m, 0 );
+  }
+  libxsmm_generator_gemm_x86_advance_ptr_by_ld_reg( io_generated_code, i_micro_kernel_config, libxsmm_is_runtime_set_lda_gemm( i_xgemm_desc ),
+                                                    i_gp_reg_mapping->gp_reg_a, i_gp_reg_mapping->gp_reg_help_0, LIBXSMM_X86_GP_REG_UNDEF, 1,
+                                                    (long long)i_xgemm_desc->lda*i_micro_kernel_config->datatype_size_in );
+
+  for ( l_n = 0; l_n < i_n_blocking; l_n++ ) {
+    if ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) > 0 ) {
+      l_b_offset = l_n * i_micro_kernel_config->datatype_size_in;
+    } else {
+      l_b_offset = i_xgemm_desc->ldb * l_n * i_micro_kernel_config->datatype_size_in;
+    }
+    libxsmm_generator_gemm_x86_b_column_sib( io_generated_code, i_gp_reg_mapping, i_micro_kernel_config, l_b_col_runtime_ld,
+                                             l_n, i_n_blocking, l_b_offset, 0, &l_b_idx_reg, &l_b_scale, &l_b_offset );
+    libxsmm_x86_instruction_vec_move( io_generated_code, i_micro_kernel_config->instruction_set, i_micro_kernel_config->b_vmove_instruction,
+                                      i_gp_reg_mapping->gp_reg_b, l_b_idx_reg, l_b_scale, l_b_offset,
+                                      i_micro_kernel_config->vector_name, l_b_reg, 0, 1, 0 );
+    if ( l_n == (i_n_blocking - 1) ) {
+      if ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) > 0 ) {
+        l_b_offset = i_xgemm_desc->ldb * i_micro_kernel_config->datatype_size_in;
+      } else {
+        l_b_offset = i_micro_kernel_config->datatype_size_in;
+      }
+      libxsmm_generator_gemm_x86_advance_ptr_by_ld_reg( io_generated_code, i_micro_kernel_config,
+                                                        ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) > 0) ? libxsmm_is_runtime_set_ldb_gemm( i_xgemm_desc ) : 0,
+                                                        i_gp_reg_mapping->gp_reg_b, i_gp_reg_mapping->gp_reg_help_1, i_gp_reg_mapping->gp_reg_help_2,
+                                                        i_micro_kernel_config->datatype_size_in2, l_b_offset );
+    }
+    for ( l_m = 0; l_m < l_m_blocking; l_m++ ) {
+      libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, i_micro_kernel_config->vmul_instruction, i_micro_kernel_config->vector_name,
+                                                l_m, l_b_reg, l_vec_reg_acc_start + l_m + (l_m_blocking * l_n) );
+    }
+  }
+}
 
 
 LIBXSMM_API_INTERN
@@ -525,6 +594,11 @@ void libxsmm_generator_gemm_avx2_microkernel( libxsmm_generated_code*           
   const unsigned int l_b_col_runtime_ld = ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) > 0) ? 0 : libxsmm_is_runtime_set_ldb_gemm( i_xgemm_desc );
   /* k packing factor for VNNI */
   unsigned int l_k_pack_factor = 1;
+
+  if ( i_micro_kernel_config->rb_layout == LIBXSMM_X86_RB_LAYOUT_AREG ) {
+    libxsmm_generator_gemm_avx2_microkernel_areg( io_generated_code, i_gp_reg_mapping, i_micro_kernel_config, i_xgemm_desc, i_m_blocking, i_n_blocking );
+    return;
+  }
 
   /* for VNNI we are stepping through to pack ks */
   if ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == LIBXSMM_GEMM_FLAG_VNNI_A ) {

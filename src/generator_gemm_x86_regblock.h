@@ -17,12 +17,17 @@
 #define LIBXSMM_X86_RB_MAX_PASSES 4
 #define LIBXSMM_X86_RB_MAX_MSEGS 4
 
+/* register layouts (micro_kernel_config.rb_layout) */
+#define LIBXSMM_X86_RB_LAYOUT_LEGACY 0  /* historic layout of the microkernel */
+#define LIBXSMM_X86_RB_LAYOUT_AREG   1  /* all A vectors in registers, one B broadcast register reused per column */
+
 /* rows [m_off, m_off+m_range) are processed by a runtime loop with blocks of m_block rows */
 typedef struct libxsmm_x86_rb_mseg {
   unsigned int m_off;
   unsigned int m_range;
   unsigned int m_block;
   unsigned int use_mask;
+  unsigned int layout;
 } libxsmm_x86_rb_mseg;
 
 /* columns [n_off, n_off+n_range) are processed by a runtime loop with blocks of n_block columns;
