@@ -125,6 +125,7 @@ typedef struct libxsmm_x86_rb_uarch {
   double mask_uops;   /* extra uops per masked A load */
   double areg_k;      /* extra cycles per K step of the AREG layout */
   double strm_k;      /* extra cycles per K step of the legacy layout with streamed A (AVX2, 4 vectors) */
+  double areg_f;      /* factor on the K-step time of AREG tiles with at least 2 vectors */
 } libxsmm_x86_rb_uarch;
 
 #define LIBXSMM_X86_RB_MAX_UARCH 2
@@ -143,6 +144,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_avx2_params( libxsmm_x
                                                                        double i_areg_k, double i_strm_k ) {
   o_uarch->fma_ipc = i_fma_ipc; o_uarch->fma_lat = i_fma_lat; o_uarch->ld_ipc = i_ld_ipc; o_uarch->width = i_width;
   o_uarch->c_per_acc = i_c_per_acc; o_uarch->tile_const = 0.0; o_uarch->areg_k = i_areg_k; o_uarch->strm_k = i_strm_k;
+  o_uarch->areg_f = 1.0;
 }
 
 /* models of the core types the code of i_arch runs on; returns their number. AVX2 parameters are effective values
@@ -155,11 +157,11 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigne
   /* P-core (Raptor Cove fit), also used for Haswell..Skylake client */
   libxsmm_generator_gemm_x86_rb_set_avx2_params( l_u, 1.5, 4.6, 2.5, 3.1, 0.05, -0.44, -0.1 );
   if ( i_arch == LIBXSMM_X86_AVX2_ADL ) {
-    /* ADL code also runs on Gracemont E-cores: AREG tiles with m > 1 vector are ~15% slower there than the
-       legacy layout (tile sweeps on RPL-E and TWL), while P-cores gain at most 1-2% from them */
-    l_u->areg_max_vecs = 1;
+    /* ADL code also runs on Gracemont E-cores (RPL-E, TWL fit): AREG tiles with m > 1 vector are ~13% slower
+       there than modeled by throughput (e.g. 2x5 AREG 58 vs 2x3 legacy 68 GFLOPS) */
     o_uarch[1] = *l_u; l_n = 2;
-    libxsmm_generator_gemm_x86_rb_set_avx2_params( &o_uarch[1], 1.33, 4.0, 1.38, 6.0, 0.55, 0.2, -0.13 );
+    libxsmm_generator_gemm_x86_rb_set_avx2_params( &o_uarch[1], 1.43, 4.3, 1.38, 6.0, 0.55, -0.29, 0.16 );
+    o_uarch[1].areg_f = 1.13;
   } else if ( i_arch == LIBXSMM_X86_AVX2_SRF ) {
     /* Lion Cove (LNL-P) and Skymont/Darkmont (LNL-E, CWF) */
     libxsmm_generator_gemm_x86_rb_set_avx2_params( l_u, 1.36, 4.9, 1.38, 6.0, 0.0, -0.29, -0.06 );
@@ -167,7 +169,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigne
     libxsmm_generator_gemm_x86_rb_set_avx2_params( &o_uarch[1], 1.55, 4.3, 1.38, 6.0, 0.2, 0.15, -0.2 );
   } else if ( i_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) {
     o_uarch->fma_ipc = 2.0; o_uarch->fma_lat = 4.0; o_uarch->ld_ipc = 2.0; o_uarch->width = 4.0;
-    o_uarch->c_per_acc = 1.5; o_uarch->tile_const = 12.0; o_uarch->areg_k = 0.0; o_uarch->strm_k = 0.0;
+    o_uarch->c_per_acc = 1.5; o_uarch->tile_const = 12.0; o_uarch->areg_k = 0.0; o_uarch->strm_k = 0.0; o_uarch->areg_f = 1.0;
     /* AVX-512 microkernels have a single (historic) layout per vector length; masking is free */
     o_uarch->isa = ( i_arch < LIBXSMM_X86_AVX512_SKX ) ? LIBXSMM_X86_RB_ISA_VL256 : LIBXSMM_X86_RB_ISA_VL512;
     o_uarch->max_vecs = 8; o_uarch->max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; o_uarch->mask_uops = 0.0;
@@ -214,6 +216,7 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm
   l_t_k = LIBXSMM_MAX( l_t_k, l_uops / i_uarch->width );
   if ( i_layout == LIBXSMM_X86_RB_LAYOUT_AREG ) {
     l_t_k += i_uarch->areg_k;
+    if ( i_m_vecs >= 2 ) l_t_k *= i_uarch->areg_f;
   } else if ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX2) && (i_m_vecs == 4) ) {
     l_t_k += i_uarch->strm_k;
   }

@@ -8,21 +8,23 @@ import math
 import random
 import sys
 
-NAMES = ["fma_ipc", "fma_lat", "ld_ipc", "width", "c_per_acc", "tile_const", "areg_k", "strm_k"]
-START = [2.0, 4.0, 2.0, 6.0, 1.5, 12.0, 0.0, 0.0]
-LO = [0.5, 3.0, 0.5, 2.0, 0.0, 0.0, -2.0, -2.0]
-HI = [2.0, 6.0, 3.0, 8.0, 8.0, 60.0, 4.0, 4.0]
+NAMES = ["fma_ipc", "fma_lat", "ld_ipc", "width", "c_per_acc", "tile_const", "areg_k", "strm_k", "areg_f"]
+START = [2.0, 4.0, 2.0, 6.0, 1.5, 12.0, 0.0, 0.0, 1.0]
+LO = [0.5, 3.0, 0.5, 2.0, 0.0, 0.0, -2.0, -2.0, 0.8]
+HI = [2.0, 6.0, 3.0, 8.0, 8.0, 60.0, 4.0, 4.0, 1.5]
 MIN_ACC = int(__import__("os").environ.get("FIT_MIN_ACC", "6"))  # skip latency-bound tiles
 
 
 def cost(p, layout, mv, n, k):
-    fma_ipc, fma_lat, ld_ipc, width, c_per_acc, tile_const, areg_k, strm_k = p
+    fma_ipc, fma_lat, ld_ipc, width, c_per_acc, tile_const, areg_k, strm_k, areg_f = p
     fma = mv * n
     ld = mv + n
     uops = fma + ld + 2.0
     t = max(fma / fma_ipc, ld / ld_ipc, fma_lat, uops / width)
     if layout == 1:
         t += areg_k
+        if mv >= 2:
+            t *= areg_f
     elif mv == 4:
         t += strm_k
     return k * t + c_per_acc * fma + tile_const
