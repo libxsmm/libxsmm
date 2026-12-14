@@ -63,6 +63,10 @@ This folder is to be removed (or moved) before merging.
   - AVX-512 fsdbcst accumulator sets only modeled for K <= 23 (fixed EMR/GNR 0.55-0.7 regressions).
 - Noise floors (shapes with identical plans): TWL ~26/300 shapes < 0.85 (!), LNL-P ~42/297 < 0.95. Always split
   results into changed/unchanged plans (LIBXSMM_X86_GEMM_RB_VERBOSE=1 with planner off prints the legacy plan).
+- ADL trade-off: hard "AREG only m=1" on ADL fixed RPL-E (SP <0.95: 67 -> 8) but cost RPL-P (small_mnk SP
+  1.42 -> 1.37, DP 1.26 -> 1.18, square 1.18 -> 1.09). Replaced by a fitted Gracemont factor areg_f=1.13 on
+  AREG tiles with m >= 2 (min-max keeps AREG where E does not lose): TWL equal/better (SP 1.159, DP 1.101,
+  changed plans 1.29). RPL P/E rerun (job 427985) pending: rpl node busy.
 
 ## Native results (geomean new/base, planner on; run3 = fitted model)
 | part / core | small_mnk SP | small_mnk DP | mrem SP | square SP |
