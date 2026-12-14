@@ -177,8 +177,9 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm
   const double l_fma = (double)(i_m_vecs * i_n);
   const double l_ld = (double)(i_m_vecs + i_n);
   const double l_uops = l_fma + l_ld + 2.0 + ((i_mask != 0) ? i_uarch->mask_uops : 0.0);
-  /* the AVX-512 single-vector kernel rotates over extra accumulator sets to hide the FMA latency */
-  const double l_acc_sets = ( (i_uarch->isa != LIBXSMM_X86_RB_ISA_AVX2) && (i_m_vecs == 1) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
+  /* the AVX-512 single-vector kernel rotates over extra accumulator sets to hide the FMA latency; in a K loop
+     the sets are reduced at the end of every unrolled body, which serializes again (measured on EMR) */
+  const double l_acc_sets = ( (i_uarch->isa != LIBXSMM_X86_RB_ISA_AVX2) && (i_m_vecs == 1) && (i_k <= 23) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
   double l_t_k = l_fma / i_uarch->fma_ipc;
   l_t_k = LIBXSMM_MAX( l_t_k, l_ld / i_uarch->ld_ipc );
   l_t_k = LIBXSMM_MAX( l_t_k, i_uarch->fma_lat / LIBXSMM_MIN( l_acc_sets, (double)LIBXSMM_MAX( i_k, 1 ) ) );
