@@ -43,6 +43,7 @@ typedef struct libxsmm_x86_rb_npass {
 
 typedef struct libxsmm_x86_rb_plan {
   unsigned int n_pass;
+  unsigned int clate; /* beta=1 as beta=0 plus C added after the K loop (libxsmm_generator_gemm_x86_rb_add_C) */
   libxsmm_x86_rb_npass pass[LIBXSMM_X86_RB_MAX_PASSES];
 } libxsmm_x86_rb_plan;
 
@@ -79,5 +80,13 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_move_ptrs( libxsmm_generat
                                                                  const libxsmm_gemm_descriptor*     i_xgemm_desc,
                                                                  int                                i_rows,
                                                                  int                                i_cols );
+
+/* accumulators += C (F32/F64, M-masking as load_C); uses vreg 0 (and ymm1 as AVX2 mask), free after the K loop */
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_add_C( libxsmm_generated_code*            io_generated_code,
+                                                             const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                                             const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                             const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                             unsigned int                       i_m_blocking,
+                                                             unsigned int                       i_n_blocking );
 
 #endif /* GENERATOR_GEMM_X86_REGBLOCK_H */
