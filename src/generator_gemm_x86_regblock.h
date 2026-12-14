@@ -20,6 +20,7 @@
 /* register layouts (micro_kernel_config.rb_layout) */
 #define LIBXSMM_X86_RB_LAYOUT_LEGACY 0  /* historic layout of the microkernel */
 #define LIBXSMM_X86_RB_LAYOUT_AREG   1  /* all A vectors in registers, one B broadcast register reused per column */
+#define LIBXSMM_X86_RB_LAYOUT_ACCK   2  /* AVX-512 single vector: extra accumulator sets live across the whole K loop */
 
 /* rows [m_off, m_off+m_range) are processed by a runtime loop with blocks of m_block rows */
 typedef struct libxsmm_x86_rb_mseg {

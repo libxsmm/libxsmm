@@ -97,7 +97,9 @@ This folder is to be removed (or moved) before merging.
 - Calibrate tile model natively: done for AVX2 (see Log); AVX-512 model still hand-set (planner ~neutral there).
 - AVX-512: few plans change (legacy already uses up to 8 vectors x n); gains need K-loop work.
 - K loop (Phase 4). RESUME HERE. Steps (commit after each, keep codegen_check IDENTICAL with planner off):
-  4a. AVX-512 mv==1 fsdbcst: keep the 1/2/4 accumulator sets live across the whole K loop (zero before the loop,
+  4a. [IMPLEMENTED, env LIBXSMM_X86_GEMM_RB_ACCK=1, SDE spr 6 shapes F32/F64 OK; TODO: full check_sde, codegen_check,
+      EMR/GNR bench RB_ENV_NEW="LIBXSMM_X86_GEMM_REGBLOCK=1 LIBXSMM_X86_GEMM_RB_ACCK=1", then tile_cost acc sets for all K]
+      AVX-512 mv==1 fsdbcst: keep the 1/2/4 accumulator sets live across the whole K loop (zero before the loop,
       reduce once after it) instead of per unrolled body -> latency hiding for K > 23 (sweep: n 6-11 at ~0.8 peak).
       Code: generator_gemm_avx512_microkernel.c (fsdbcst) + _kloop in generator_gemm_sse_avx_avx2_avx512.c.
       Gate behind LIBXSMM_X86_GEMM_REGBLOCK, then update tile_cost (acc sets for all K) and re-sweep EMR/GNR.

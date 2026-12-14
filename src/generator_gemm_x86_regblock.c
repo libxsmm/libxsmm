@@ -361,6 +361,17 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_is_applicable( con
   return 1;
 }
 
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_acck( libxsmm_x86_rb_plan* io_plan, const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_vlen ) {
+  const char *const l_env = getenv("LIBXSMM_X86_GEMM_RB_ACCK");
+  unsigned int l_p, l_s;
+  if ( (NULL == l_env) || (0 == atoi(l_env)) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX2) ) return;
+  for ( l_p = 0; l_p < io_plan->n_pass; ++l_p ) {
+    for ( l_s = 0; l_s < io_plan->pass[l_p].n_mseg; ++l_s ) {
+      if ( io_plan->pass[l_p].mseg[l_s].m_block <= i_vlen ) io_plan->pass[l_p].mseg[l_s].layout = LIBXSMM_X86_RB_LAYOUT_ACCK;
+    }
+  }
+}
+
 LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxsmm_x86_rb_plan*               o_plan,
                                                                            const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                                            const libxsmm_gemm_descriptor*     i_xgemm_desc,
@@ -441,9 +452,11 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   /* keep the historic code unless the models predict a clear gain on all core types */
   if ( (l_n_best == 0) || (l_best_score >= 0.95) ) {
     *o_plan = l_legacy;
-    return 0;
+  } else if ( libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best ) != 0 ) {
+    return LIBXSMM_ERR_N_BLOCK;
   }
-  return libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best );
+  libxsmm_generator_gemm_x86_rb_plan_acck( o_plan, l_uarch, l_vlen );
+  return 0;
 }
 
 

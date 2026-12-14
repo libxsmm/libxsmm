@@ -1674,8 +1674,14 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
           }
         }
 
+        if ( LIBXSMM_X86_RB_LAYOUT_ACCK == l_micro_kernel_config.rb_layout ) {
+          libxsmm_generator_gemm_avx512_fsdbcst_acc_sets( io_generated_code, &l_micro_kernel_config, l_n_blocking, 0 );
+        }
         libxsmm_generator_gemm_sse_avx_avx2_avx512_kloop( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, &l_micro_kernel_config,
                                                            l_xgemm_desc, l_m_blocking, l_n_blocking );
+        if ( LIBXSMM_X86_RB_LAYOUT_ACCK == l_micro_kernel_config.rb_layout ) {
+          libxsmm_generator_gemm_avx512_fsdbcst_acc_sets( io_generated_code, &l_micro_kernel_config, l_n_blocking, 1 );
+        }
 
         if ((l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_ADDRESS) || (l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_OFFSET) || (l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_STRIDE)) {
           if (l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_ADDRESS) {
