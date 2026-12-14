@@ -63,7 +63,14 @@ This folder is to be removed (or moved) before merging.
 - SDE for AVX-512 correctness: /swtools/sde/sde-internal-conf-10.17.0-2026-12-02-lin/sde64.
 
 ## Next
-- AVX-512 (VL256/VL512): nofsdbcst is already an AREG layout (n_max (32-m-1)/m), fsdbcst for m=1; strips with
-  per-strip n, m blocks up to 5-8 vectors (e.g. 80x5).
+- Phase 2c done: AVX-512 VL512/VL256 F32/F64 in the planner (no new microkernel code: VL512 nofsdbcst = A in regs,
+  n_max (31-m)/m; VL256 m8 kernel = B in regs, n_max 31/(m+1); m=1 -> fsdbcst n<=28 with 1/2/4 acc sets),
+  M blocks up to 8 vectors (e.g. skx 80x30x16 -> single 80x5 strip). SDE correctness: rb_x86/check_sde.sh.
 - Calibrate tile model natively (tile_sweep.sh per uarch), then hybrid P/E handling.
 - K loop (Phase 4).
+
+## Running on native machines (cluster)
+- Build baseline + branch on the node (`/tmp/rb_x86_base` via git worktree at e8e5655ae, `make -j STATIC=1` in both).
+- `RB_CPU=<core> RB_ROUNDS=3 RB_ENV_NEW=LIBXSMM_X86_GEMM_REGBLOCK=1 rb_x86/bench.sh small_mnk SP` (and DP, mrem, square);
+  on hybrid parts run once pinned to a P core and once to an E core.
+- `RB_CPU=<core> rb_x86/tile_sweep.sh SP` -> per-tile GFLOPS for fitting libxsmm_x86_rb_uarch parameters.
