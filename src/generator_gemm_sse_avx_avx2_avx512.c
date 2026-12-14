@@ -24,6 +24,7 @@
 #include "generator_mateltwise_sse_avx_avx512.h"
 #include "generator_mateltwise_unary_binary_avx_avx512.h"
 #include "generator_mateltwise_transform_common.h"
+#include "generator_gemm_x86_regblock.h"
 
 
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel_wrapper( libxsmm_generated_code*        io_generated_code,
@@ -328,10 +329,11 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
                                                            (libxsmm_x86_is_fp8_gemm( l_xgemm_desc ) != 0)) );
   unsigned int l_f16_vnni_f16c_avx512 = 0;
    /* initialize n-blocking */
-  unsigned int l_n_count = 0;          /* array counter for blocking arrays */
-  unsigned int l_n_done = 0;           /* progress tracker */
   unsigned int l_n_n[2] = {0,0};       /* blocking sizes for blocks */
   unsigned int l_n_N[2] = {0,0};       /* size of blocks */
+  libxsmm_x86_rb_plan l_rb_plan;
+  unsigned int l_rb_pass = 0;
+  unsigned int l_rb_error = 0;
 
   unsigned int adjust_A_pf_ptrs = 0;
   unsigned int adjust_B_pf_ptrs = 0;
@@ -656,6 +658,13 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_N_BLOCK );
     return;
   }
+
+  l_rb_error = libxsmm_generator_gemm_x86_rb_plan_legacy( &l_rb_plan, &l_micro_kernel_config, l_xgemm_desc, io_generated_code->arch, l_n_N, l_n_n );
+  if ( l_rb_error != 0 ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, l_rb_error );
+    return;
+  }
+  libxsmm_generator_gemm_x86_rb_plan_print( &l_rb_plan, l_xgemm_desc, io_generated_code->arch );
 
   /* implementing load from struct */
   if ( ((LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI & l_xgemm_desc->flags) == LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI) ||
@@ -1317,43 +1326,32 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
         0 );
   }
 
-  /* apply n_blocking */
-  while (l_n_done != (unsigned int)l_xgemm_desc->n) {
-    unsigned int l_n_blocking = l_n_n[l_n_count];
-    unsigned int l_m_done = 0;
-    unsigned int l_m_done_old = 0;
-    unsigned int l_m_blocking = 0;
+  /* apply the register blocking plan: N passes, each with a sequence of M segments */
+  for ( l_rb_pass = 0; l_rb_pass < l_rb_plan.n_pass; ++l_rb_pass ) {
+    const libxsmm_x86_rb_npass* l_pass = &(l_rb_plan.pass[l_rb_pass]);
+    const unsigned int l_n_blocking = l_pass->n_block;
+    const unsigned int l_n_done = l_pass->n_off + l_pass->n_range;
+    unsigned int l_rb_mseg = 0;
 
     /* open N loop */
-    libxsmm_generator_gemm_header_nloop( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, &l_micro_kernel_config, l_n_done, l_n_blocking );
+    libxsmm_generator_gemm_header_nloop( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, &l_micro_kernel_config, l_pass->n_off, l_n_blocking );
     if (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK) {
       libxsmm_x86_instruction_alu_imm( io_generated_code, l_micro_kernel_config.alu_mov_instruction, i_gp_reg_mapping->gp_reg_decompressed_elts, 0 );
     }
 
-    /* advance N */
-    l_n_done += l_n_N[l_n_count];
-    l_n_count++;
-
-    /* define the micro kernel code gen properties, especially m-blocking affects the vector instruction length */
-    l_m_blocking = libxsmm_generator_gemm_sse_avx_avx2_avx512_get_m_blocking( &l_micro_kernel_config, l_xgemm_desc, io_generated_code->arch, 0 );
     l_micro_kernel_config.m_bitmask_advance = 0; /* @TODO: FOR SSE ONLY and relumask */
 
     /* apply m_blocking */
-    while (l_m_done != (unsigned int)l_xgemm_desc->m) {
-      if ( l_m_blocking == 0 ) {
-        LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_M_BLOCK );
-        return;
-      }
+    for ( l_rb_mseg = 0; l_rb_mseg < l_pass->n_mseg; ++l_rb_mseg ) {
+      const unsigned int l_m_blocking = l_pass->mseg[l_rb_mseg].m_block;
+      const unsigned int l_m_done_old = l_pass->mseg[l_rb_mseg].m_off;
+      const unsigned int l_m_done = l_m_done_old + l_pass->mseg[l_rb_mseg].m_range;
 
-      l_m_done_old = l_m_done;
+      libxsmm_generator_gemm_x86_rb_set_masking( &l_micro_kernel_config, l_pass->mseg[l_rb_mseg].use_mask );
       l_micro_kernel_config.current_m = l_m_done_old;
-      LIBXSMM_ASSERT(0 != l_m_blocking);
-      /* coverity[divide_by_zero] */
-      l_m_done = l_m_done + (((l_xgemm_desc->m - l_m_done_old) / l_m_blocking) * l_m_blocking);
       l_micro_kernel_config.m_bitmask_advance += ((l_m_done-l_m_done_old+3)/8); /* @TODO: FOR SSE ONLY and relumask */
-      /*printf(" advance: %i %i %i\n", l_m_done, l_m_blocking, l_micro_kernel_config.m_bitmask_advance);*/
 
-      if ( (l_m_done != l_m_done_old) && (l_m_done > 0) ) {
+      {
         /* when on AVX512, load mask, if needed */
         if ( ( l_micro_kernel_config.use_masking_a_c != 0 ) && ( io_generated_code->arch >= LIBXSMM_X86_AVX512_VL256_SKX ) && ( io_generated_code->arch <= LIBXSMM_X86_ALLFEAT ) ) {
           /* compute the mask count, depends on vlen as block in M */
@@ -1788,12 +1786,11 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
         libxsmm_generator_gemm_store_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_n_blocking );
         libxsmm_generator_gemm_footer_mloop( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_m_done );
       }
-
-      /* switch to next smaller m_blocking */
-      l_m_blocking = libxsmm_generator_gemm_sse_avx_avx2_avx512_get_m_blocking( &l_micro_kernel_config, l_xgemm_desc, io_generated_code->arch, l_m_blocking );
     }
+    /* the historic M-blocking sequence always ended in the unmasked state */
+    libxsmm_generator_gemm_x86_rb_set_masking( &l_micro_kernel_config, 0 );
     libxsmm_generator_gemm_footer_nloop( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_n_blocking, l_n_done );
-  } /* while l_n_done */
+  }
 
   /* In this case we vnni-format C from scratch */
   if (l_micro_kernel_config.vnni_format_C > 0) {
@@ -2245,14 +2242,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_sse_avx_avx2_avx512_get_m
     return 0;*/
   }
 
-  io_micro_kernel_config->use_masking_a_c = l_use_masking_a_c;
-  if ( l_use_masking_a_c != 0 ) {
-    io_micro_kernel_config->c_vmove_nts_instruction = ( io_micro_kernel_config->c_vmove_nts_instruction == LIBXSMM_X86_INSTR_VMOVNTPS ) ? LIBXSMM_X86_INSTR_VMOVAPS : io_micro_kernel_config->c_vmove_nts_instruction;
-    io_micro_kernel_config->c_vmove_nts_instruction = ( io_micro_kernel_config->c_vmove_nts_instruction == LIBXSMM_X86_INSTR_VMOVNTPD ) ? LIBXSMM_X86_INSTR_VMOVAPD : io_micro_kernel_config->c_vmove_nts_instruction;
-  } else {
-    io_micro_kernel_config->c_vmove_nts_instruction = ( io_micro_kernel_config->c_vmove_nts_instruction == LIBXSMM_X86_INSTR_VMOVAPS ) ? LIBXSMM_X86_INSTR_VMOVNTPS : io_micro_kernel_config->c_vmove_nts_instruction;
-    io_micro_kernel_config->c_vmove_nts_instruction = ( io_micro_kernel_config->c_vmove_nts_instruction == LIBXSMM_X86_INSTR_VMOVAPD ) ? LIBXSMM_X86_INSTR_VMOVNTPD : io_micro_kernel_config->c_vmove_nts_instruction;
-  }
+  libxsmm_generator_gemm_x86_rb_set_masking( io_micro_kernel_config, l_use_masking_a_c );
 
   return l_m_blocking;
 }
