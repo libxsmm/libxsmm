@@ -405,7 +405,9 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb
   const unsigned int l_acck = ( ((NULL == l_env_acck) || (0 != atoi(l_env_acck))) && (i_uarch->isa != LIBXSMM_X86_RB_ISA_AVX2) && (l_k > 23) ) ? 1 : 0;
   const unsigned int l_clate = ( ((NULL == l_env_clate) || (0 != atoi(l_env_clate))) && (0 == (LIBXSMM_GEMM_FLAG_BETA_0 & i_xgemm_desc->flags)) &&
                                  (0 == i_micro_kernel_config->fused_colbias) ) ? 1 : 0;
-  const unsigned int l_cpf = ( (NULL != l_env_cpf) && (0 != atoi(l_env_cpf)) && (l_k > 23) ) ? 1 : 0;
+  const unsigned int l_cpf_env = ( NULL != l_env_cpf ) ? (unsigned int)atoi(l_env_cpf) : 0;
+  /* 1: current tile (needs a K loop to hide the latency), 2: next M tile */
+  const unsigned int l_cpf = ( (1 == l_cpf_env) && (l_k > 23) ) ? 1 : ( (2 == l_cpf_env) ? 2 : 0 );
   unsigned int l_p, l_s;
   for ( l_p = 0; l_p < io_plan->n_pass; ++l_p ) {
     for ( l_s = 0; l_s < io_plan->pass[l_p].n_mseg; ++l_s ) {
@@ -414,7 +416,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb
       if ( (l_acck != 0) && (l_seg->m_block <= l_vlen) ) l_seg->layout = LIBXSMM_X86_RB_LAYOUT_ACCK;
       /* the extra add per accumulator costs throughput-bound tiles at small K (LNL-P K=4, >= 8 accs: down to 0.83x) */
       l_seg->clate = ( (l_clate != 0) && ((l_accs < 8) || (l_k >= 16)) ) ? 1 : 0;
-      l_seg->c_prefetch = ( l_seg->clate != 0 ) ? l_cpf : 0;
+      l_seg->c_prefetch = l_cpf;
     }
   }
 }
@@ -424,13 +426,14 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_prefetch_C( libxsmm_genera
                                                                   const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                                   const libxsmm_gemm_descriptor*     i_xgemm_desc,
                                                                   unsigned int                       i_m_blocking,
-                                                                  unsigned int                       i_n_blocking ) {
+                                                                  unsigned int                       i_n_blocking,
+                                                                  int                                i_offset ) {
   const unsigned int l_bytes = i_m_blocking * i_micro_kernel_config->datatype_size_out;
   unsigned int l_n, l_off;
   for ( l_n = 0; l_n < i_n_blocking; l_n++ ) {
     for ( l_off = 0; l_off < l_bytes; l_off += 64 ) {
       libxsmm_x86_instruction_prefetch( io_generated_code, LIBXSMM_X86_INSTR_PREFETCHT0, i_gp_reg_mapping->gp_reg_c, LIBXSMM_X86_GP_REG_UNDEF, 0,
-                                        (int)((l_n * i_xgemm_desc->ldc * i_micro_kernel_config->datatype_size_out) + l_off) );
+                                        (int)((l_n * i_xgemm_desc->ldc * i_micro_kernel_config->datatype_size_out) + l_off) + i_offset );
     }
   }
 }
@@ -541,7 +544,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_print( const libxsmm_
                l_pass->mseg[l_s].m_block, (0 != l_pass->mseg[l_s].use_mask) ? "m" : "",
                (LIBXSMM_X86_RB_LAYOUT_AREG == l_pass->mseg[l_s].layout) ? "a" : "",
                (LIBXSMM_X86_RB_LAYOUT_ACCK == l_pass->mseg[l_s].layout) ? "k" : "",
-               (0 != l_pass->mseg[l_s].clate) ? "c" : "", (0 != l_pass->mseg[l_s].c_prefetch) ? "p" : "" );
+               (0 != l_pass->mseg[l_s].clate) ? "c" : "", (1 == l_pass->mseg[l_s].c_prefetch) ? "p" : ((2 == l_pass->mseg[l_s].c_prefetch) ? "q" : "") );
     }
     fprintf( stderr, "]" );
   }
