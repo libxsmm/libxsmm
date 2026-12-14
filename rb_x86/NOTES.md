@@ -50,6 +50,30 @@ This folder is to be removed (or moved) before merging.
 - Tools: bench.sh (interleaved base/new best-of-RB_ROUNDS, gemm_kernel file mode with error check),
   tile_sweep.sh (forced single-tile plans per layout/m/n/K -> calibration data), shapes/{square,mrem,small_mnk}.txt.
 
+- Calibration (cluster tile sweeps, rb_x86_results/<part>/tiles_*): rb_x86/fit_model.py fits the AVX2 tile
+  model per core type (tiles with >= 6 accumulators; rms log error 0.29-0.33 -> 0.06-0.09). Findings:
+  - Gracemont (RPL-E, TWL): ~1 ymm FMA + ~1.4 loads per cycle; AREG with m >= 2 vectors ~15% slower than legacy
+    (2x5a 58 vs 2x3 68 GF) -> ADL restricts AREG to m = 1. Legacy 4x3 (streamed A) 62-65 vs 3x3 68.
+  - P-cores (RPL-P, LNL-P): K=4 tiles almost as efficient as K=256 (c_per_acc ~0, tile_const ~0); AREG slightly
+    cheaper per K step. Skymont/Darkmont (LNL-E, CWF) behave like small P-cores (AREG fine).
+  - AVX-512 (EMR/GNR): mv1 fsdbcst needs n >= 12 for peak when K > 23 (n 6-11 ~0.8 peak, n < 6 latency bound);
+    with K <= 23 the extra accumulator sets work (K=16 n=1: 114 vs K=64: 59 GF).
+  - Planner: ADL/SRF have two core models (P + E); candidates are built per model, score = max over models of
+    cost/legacy cost, accepted if < 0.95 (min-max regret; code runs on either core type).
+  - AVX-512 fsdbcst accumulator sets only modeled for K <= 23 (fixed EMR/GNR 0.55-0.7 regressions).
+- Noise floors (shapes with identical plans): TWL ~26/300 shapes < 0.85 (!), LNL-P ~42/297 < 0.95. Always split
+  results into changed/unchanged plans (LIBXSMM_X86_GEMM_RB_VERBOSE=1 with planner off prints the legacy plan).
+
+## Native results (geomean new/base, planner on; run3 = fitted model)
+| part / core | small_mnk SP | small_mnk DP | mrem SP | square SP |
+|---|---|---|---|---|
+| lnl P | 1.42 | 1.22 | 1.16 | 1.11 |
+| lnl E | 1.20 | 1.12 | 1.05 | 1.07 |
+| cwf E | 1.23 | 1.14 | 1.06 | 1.09 |
+| twl E | 1.15 (changed plans 1.31) | 1.09 | 1.06 | 1.05 |
+| emr (run2) | 1.01 | 1.01 | 1.01 | 1.01 |
+| gnrap (run2) | 1.01 | 1.01 | 1.02 | 1.01 |
+
 ## Results (local LNL laptop, WSL2, AVX2_SRF code path; NOISY, see below)
 - small_mnk SP 1.42x geomean, DP 1.24x, mrem SP 1.18x, square SP 1.11x, 0 errors (RB_ROUNDS=3).
   Up to 4x for M<VL (3 -> 12-14 FMA chains). ~70/768 shapes < 0.9 in one run, most are noise (re-measure with
@@ -66,7 +90,8 @@ This folder is to be removed (or moved) before merging.
 - Phase 2c done: AVX-512 VL512/VL256 F32/F64 in the planner (no new microkernel code: VL512 nofsdbcst = A in regs,
   n_max (31-m)/m; VL256 m8 kernel = B in regs, n_max 31/(m+1); m=1 -> fsdbcst n<=28 with 1/2/4 acc sets),
   M blocks up to 8 vectors (e.g. skx 80x30x16 -> single 80x5 strip). SDE correctness: rb_x86/check_sde.sh.
-- Calibrate tile model natively (tile_sweep.sh per uarch), then hybrid P/E handling.
+- Calibrate tile model natively: done for AVX2 (see Log); AVX-512 model still hand-set (planner ~neutral there).
+- AVX-512: few plans change (legacy already uses up to 8 vectors x n); gains need K-loop work.
 - K loop (Phase 4).
 
 ## Running on native machines (cluster)
