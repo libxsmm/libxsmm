@@ -159,6 +159,8 @@ This folder is to be removed (or moved) before merging.
         RPL-P 1.17, LNL-P 1.14, E-cores 1.20), K=256 +5..18%; L3 smaller. Hot cost <= 1%.
       - CPF=2 (next M tile): K=16 +10..36% (memory), K=4 -3..-11% on P-cores (prefetch too late / extra uops).
       -> default (env unset, "3"): K > 23 this tile, 16 <= K <= 23 next M tile, K < 16 none. LIBXSMM_X86_GEMM_RB_CPF=0 off.
+      Validation of these defaults: check_sde 64 runs / 10464 cases 0 errors; native hsw/adl/srf 0 errors;
+      codegen_check planner off IDENTICAL.
       Note: LIBXSMM_X86_INSTR_PREFETCHW exists (could prefetch for ownership when beta=0); not tried yet.
       Original plan notes:
       Wiring: plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
