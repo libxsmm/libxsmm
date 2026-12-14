@@ -47,7 +47,8 @@ int main( int argc, char* argv[] ) {
     const libxsmm_gemm_shape l_shape = libxsmm_create_gemm_shape( m, n, k, lda, ldb, ldc, l_dt, l_dt, l_dt, l_dt );
     const libxsmm_gemmfunction l_kernel = libxsmm_dispatch_gemm( l_shape, (0 == l_beta) ? LIBXSMM_GEMM_FLAG_BETA_0 : LIBXSMM_GEMM_FLAG_NONE,
                                                                  LIBXSMM_GEMM_PREFETCH_NONE );
-    const size_t l_csize = ((size_t)ldc * n * l_ts + 4095) / 4096 * 4096;
+    /* cache-line slots: page-rounded small C tiles would touch only a fraction of the footprint */
+    const size_t l_csize = ((size_t)ldc * n * l_ts + 63) / 64 * 64;
     const unsigned int l_nbuf = (unsigned int)LIBXSMM_MAX( 1, (size_t)(l_mb * 1048576.0) / l_csize );
     char* l_a = (char*)libxsmm_aligned_malloc( (size_t)lda * k * l_ts, 64 );
     char* l_b = (char*)libxsmm_aligned_malloc( (size_t)ldb * n * l_ts, 64 );

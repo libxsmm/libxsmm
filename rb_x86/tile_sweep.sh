@@ -8,6 +8,9 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "${HERE}/.." && pwd)
 PREC=${1:-SP}; KS=${2:-"4 16 64 256"}
 ROUNDS=${RB_ROUNDS:-5}; CPU=${RB_CPU:-0}; ISA=${RB_ISA:-avx2}
+# JIT for the swept ISA unless LIBXSMM_TARGET is given (e.g. adl/srf for hybrid-specific code paths)
+if [ "${ISA}" = "avx2" ] && grep -q avx512f /proc/cpuinfo; then export LIBXSMM_TARGET=${LIBXSMM_TARGET:-hsw}; fi
+if [ "${ISA}" = "vl256" ]; then export LIBXSMM_TARGET=${LIBXSMM_TARGET:-avx512_vl256}; fi
 case ${PREC} in SP) DT=F32; VL=8;; DP) DT=F64; VL=4;; esac
 if [ "${ISA}" = "vl512" ]; then VL=$((VL * 2)); fi
 if [ "${ISA}" = "avx2" ]; then LAYOUTS="0 1"; MVS="1 2 3 4 5 6 7"; else LAYOUTS="0"; MVS="1 2 3 4 5 6 7 8"; fi
