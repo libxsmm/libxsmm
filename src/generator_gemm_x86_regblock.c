@@ -131,8 +131,8 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_
   o_uarch->fma_ipc = 2.0; o_uarch->fma_lat = 4.0; o_uarch->ld_ipc = 2.0; o_uarch->width = 4.0;
   o_uarch->c_per_acc = 1.5; o_uarch->tile_const = 12.0; o_uarch->mask_uops = 1.0;
   if ( (i_arch == LIBXSMM_X86_AVX2_ADL) || (i_arch == LIBXSMM_X86_AVX2_SRF) ) {
-    /* P-core of hybrid parts (Golden Cove and later) */
-    o_uarch->ld_ipc = 3.0; o_uarch->width = 6.0;
+    /* P-core of hybrid parts (Golden Cove and later); LNL measured ~2 ymm loads/cycle for broadcast-heavy tiles */
+    o_uarch->width = 6.0;
   }
 }
 

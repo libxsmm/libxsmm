@@ -39,3 +39,31 @@ This folder is to be removed (or moved) before merging.
 ## Log
 - Phase 1: generator_gemm_x86_regblock.{c,h} (plan types, legacy planner, set_masking), kernel loops
   driven by the plan. codegen_check: 708092 kernels IDENTICAL.
+- Phase 2a: partial-M passes (rb_move_ptrs between passes, footer_nloop rewinds by the pass's M range).
+  Planner (LIBXSMM_X86_GEMM_REGBLOCK=1) for AVX2 family F32/F64, NN/NT, no fusion/VNNI/BR-addr/offs/runtime-ld:
+  up to 2 M strips (main block of mv vectors + one leftover block), per strip layout + N cap by tile cost model,
+  N equalized per strip. Keeps the legacy plan unless modeled cost < 0.95 x legacy.
+- Phase 2b: AVX2 AREG layout (micro_kernel_config.rb_layout): A vectors in regs 0..m-1, single B broadcast
+  reg m, acc 16-n*m.. -> n_max 14/6/4/2 for m=1/2/3/4 (legacy B-in-regs: 7/4/3/3).
+- Env: LIBXSMM_X86_GEMM_REGBLOCK=1 planner, LIBXSMM_X86_GEMM_RB_PLAN="<rows>x<n>[,<n2>]" force (layout AREG if
+  n > legacy limit), LIBXSMM_X86_GEMM_RB_VERBOSE=1 print plans ("m" masked, "a" AREG).
+- Tools: bench.sh (interleaved base/new best-of-RB_ROUNDS, gemm_kernel file mode with error check),
+  tile_sweep.sh (forced single-tile plans per layout/m/n/K -> calibration data), shapes/{square,mrem,small_mnk}.txt.
+
+## Results (local LNL laptop, WSL2, AVX2_SRF code path; NOISY, see below)
+- small_mnk SP 1.42x geomean, DP 1.24x, mrem SP 1.18x, square SP 1.11x, 0 errors (RB_ROUNDS=3).
+  Up to 4x for M<VL (3 -> 12-14 FMA chains). ~70/768 shapes < 0.9 in one run, most are noise (re-measure with
+  8 rounds: worst real ~0.91 for mv1 n12 AREG vs legacy 32x3 / 48x3 cases).
+- Correctness: hsw/adl/srf targets, NN/NT, beta 0/1, SP/DP: 0 errors.
+
+## Measurement caveats
+- WSL2 hides CPUID leaf 0x1A and migrates vCPUs across P/E cores: A/A runs of identical code vary +-6% per shape
+  even with interleaving; tile_sweep shows inconsistent K=16 vs K=256 behaviour. Calibrate on native machines
+  (cluster partitions: hsw, adl/arl P and E pinned, srf/cwf, spr/emr/gnr, zen4/5).
+- SDE for AVX-512 correctness: /swtools/sde/sde-internal-conf-10.17.0-2026-12-02-lin/sde64.
+
+## Next
+- AVX-512 (VL256/VL512): nofsdbcst is already an AREG layout (n_max (32-m-1)/m), fsdbcst for m=1; strips with
+  per-strip n, m blocks up to 5-8 vectors (e.g. 80x5).
+- Calibrate tile model natively (tile_sweep.sh per uarch), then hybrid P/E handling.
+- K loop (Phase 4).
