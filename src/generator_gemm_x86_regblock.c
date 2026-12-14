@@ -115,6 +115,7 @@ typedef struct libxsmm_x86_rb_uarch {
   unsigned int isa;
   unsigned int max_vecs;    /* largest M block in vectors */
   unsigned int max_layout;  /* layouts 0..max_layout are available */
+  unsigned int areg_max_vecs; /* largest M block in vectors for the AREG layout */
   double fma_ipc;     /* FMAs per cycle */
   double fma_lat;     /* FMA latency */
   double ld_ipc;      /* loads per cycle */
@@ -136,11 +137,17 @@ typedef struct libxsmm_x86_rb_strip {
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_arch, libxsmm_x86_rb_uarch* o_uarch ) {
   /* Haswell/Skylake-client like defaults */
   o_uarch->isa = LIBXSMM_X86_RB_ISA_AVX2; o_uarch->max_vecs = 7; o_uarch->max_layout = LIBXSMM_X86_RB_LAYOUT_AREG;
+  o_uarch->areg_max_vecs = 7;
   o_uarch->fma_ipc = 2.0; o_uarch->fma_lat = 4.0; o_uarch->ld_ipc = 2.0; o_uarch->width = 4.0;
   o_uarch->c_per_acc = 1.5; o_uarch->tile_const = 12.0; o_uarch->mask_uops = 1.0;
   if ( (i_arch == LIBXSMM_X86_AVX2_ADL) || (i_arch == LIBXSMM_X86_AVX2_SRF) ) {
     /* P-core of hybrid parts (Golden Cove and later); LNL measured ~2 ymm loads/cycle for broadcast-heavy tiles */
     o_uarch->width = 6.0;
+    if ( i_arch == LIBXSMM_X86_AVX2_ADL ) {
+      /* ADL code also runs on Gracemont E-cores: AREG tiles with m > 1 vector are ~15% slower there than the
+         legacy layout (tile sweeps on RPL-E and TWL), while P-cores gain at most 1-2% from them */
+      o_uarch->areg_max_vecs = 1;
+    }
   } else if ( i_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) {
     /* AVX-512 microkernels have a single (historic) layout per vector length; masking is free */
     o_uarch->isa = ( i_arch < LIBXSMM_X86_AVX512_SKX ) ? LIBXSMM_X86_RB_ISA_VL256 : LIBXSMM_X86_RB_ISA_VL512;
@@ -163,6 +170,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_n_max( const libxs
     }
     return (32 - i_m_vecs - 1) / i_m_vecs; /* m A + 1 B broadcast + m*n accumulators */
   } else if ( i_layout == LIBXSMM_X86_RB_LAYOUT_AREG ) {
+    if ( i_m_vecs > i_uarch->areg_max_vecs ) return 0;
     return (16 - i_m_vecs - 1) / i_m_vecs; /* m A + 1 B broadcast + m*n accumulators */
   } else if ( i_m_vecs == 1 ) {
     return 7;                              /* n B broadcasts + 1 A + n accumulators */
