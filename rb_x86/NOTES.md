@@ -126,6 +126,28 @@ This folder is to be removed (or moved) before merging.
       gemm_kernel re-runs the same matrices (C stays in L1/L2). To show the cache effect use a streaming/cold-C
       benchmark (many C matrices or big ldc with M-loop) + perf L1D/L2 misses. Worst: 24x24x4 0.90, LNL 40x6x4 0.83.
       Next: C prefetch at tile start for large K; cold-C bench; check small-K regressions; then default on.
+      DONE (aeb146154): ACCK and CLATE default-on when the planner is on (LIBXSMM_X86_GEMM_RB_ACCK=0 / _CLATE=0
+      disable). CLATE per M segment: only if accs < 8 or K >= 16 (LNL-P K=4 throughput-bound tiles lost up to 17%
+      from the extra add per accumulator; latency-bound tiles gain 1.3-2.2x). C prefetch (LIBXSMM_X86_GEMM_RB_CPF=1,
+      K > 23 only): neutral/slightly negative hot (EMR/GNR largek 0.998), stays off until a cold-C bench exists.
+      Verbose plan flags per segment: m masked, a AREG, k ACCK, c CLATE, p C prefetch.
+      Validation: native hsw/adl/srf small_mnk+largek F32/F64 beta 0/1 (+CPF) 0 errors; check_sde 8 targets 0 errors;
+      codegen_check planner off IDENTICAL.
+      def1 = defaults (planner+ACCK+CLATE) vs main, geomean:
+        part/core  small_mnk SP / DP   mrem SP  square SP  largek SP
+        arl P      1.603 / 1.328       1.180    1.183      1.099
+        arl E      1.260 / 1.143       1.044    1.107      1.043
+        lnl P      1.593 / 1.327       1.176    1.183      1.098
+        lnl E      1.259 / 1.143       1.045    1.107      1.043
+        rpl P      1.550 / 1.303       1.158    1.219      1.099
+        rpl E      1.151 / 1.084       1.031    1.042      1.056
+        cwf        1.289 / 1.164       1.046    1.113      1.049
+        twl        1.165 / 1.091       1.035    1.060      1.056
+        emr        1.132 / 1.104       1.051    1.066      1.063
+        gnrap      1.112 / 1.089       1.053    1.052      1.068
+        zen5       1.094 / 1.074       1.076    1.058      1.023
+      Gracemont (rpl E): CLATE ~neutral (def1 vs planner-only: K=4 1.024, K=16 0.994, ~35 shapes 8% worse per K);
+      kept on since ADL P-cores gain 1.09-1.20 from it. Remaining worst cases are K=4 narrow-N (e.g. 24x2x4 0.83).
       Original plan notes:
       Wiring: plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
       when env set; plan_legacy memsets). Kernel driver generator_gemm_sse_avx_avx2_avx512.c: load_C call (~1444)
