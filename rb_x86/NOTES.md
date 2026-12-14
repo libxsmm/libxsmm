@@ -105,7 +105,10 @@ This folder is to be removed (or moved) before merging.
       reduce once after it) instead of per unrolled body -> latency hiding for K > 23 (sweep: n 6-11 at ~0.8 peak).
       Code: generator_gemm_avx512_microkernel.c (fsdbcst) + _kloop in generator_gemm_sse_avx_avx2_avx512.c.
       Gate behind LIBXSMM_X86_GEMM_REGBLOCK, then update tile_cost (acc sets for all K) and re-sweep EMR/GNR.
-  4b. beta=0: first K step writes accumulators directly (skip zeroing), per-uarch unroll (l_k_blocking/threshold).
+  4b. CLATE (replaces "beta=0 first K step"; vxor is a zero idiom, nothing to gain): always zero accumulators,
+      at the end acc += C from memory (beta=1), store; prefetcht0 C at tile start. One code path for beta 0/1,
+      C touched once (load/add/store back-to-back) -> fewer C misses for large K. Env LIBXSMM_X86_GEMM_RB_CLATE=1,
+      F32/F64 C, no fusion first. Bench: small_mnk, square + large-K set (K 256-2048, big ldc) + perf L1 misses.
   4c. Displacement addressing of A/B within the unrolled body (fewer pointer adds).
 - rpl with Gracemont areg_f model (vs hard ADL AREG restriction): P small_mnk SP 1.373 -> 1.384, DP 1.179 -> 1.199,
   square 1.086 -> 1.099; E unchanged (SP 1.144, no shape < 0.85). Keep areg_f.
