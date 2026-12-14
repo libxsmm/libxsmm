@@ -52,9 +52,26 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_legacy( libxs
                                                                            const unsigned int                 i_n_N[2],
                                                                            const unsigned int                 i_n_n[2] );
 
+/* register blocking plan: planner if LIBXSMM_X86_GEMM_REGBLOCK is set and the kernel qualifies, legacy otherwise */
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxsmm_x86_rb_plan*               o_plan,
+                                                                           const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                           const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                                           const libxsmm_gemm_descriptor*     i_xgemm_desc_orig,
+                                                                           unsigned int                       i_arch,
+                                                                           const unsigned int                 i_n_N[2],
+                                                                           const unsigned int                 i_n_n[2] );
+
 /* prints the plan if LIBXSMM_X86_GEMM_RB_VERBOSE is set */
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_print( const libxsmm_x86_rb_plan*     i_plan,
                                                                   const libxsmm_gemm_descriptor* i_xgemm_desc,
                                                                   unsigned int                   i_arch );
+
+/* moves A, B and C (and the A prefetch pointer) by whole rows/columns of C; compile-time LDs only, no VNNI */
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_move_ptrs( libxsmm_generated_code*            io_generated_code,
+                                                                 const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                                                 const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                 const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                                 int                                i_rows,
+                                                                 int                                i_cols );
 
 #endif /* GENERATOR_GEMM_X86_REGBLOCK_H */

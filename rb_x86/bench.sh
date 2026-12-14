@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Usage: bench.sh <shape-file|shape-set> <SP|DP> [transA transB beta]
+# Runs gemm_kernel (file mode, hot L1) built against the baseline (RB_BASE) and this tree,
+# prints "m n k lda ldb ldc gflops_base gflops_new new/base" and the geometric mean speedup.
+# Env: RB_BASE (baseline tree), RB_CPU (pin core, default 0), RB_REPS (default 20000),
+#      RB_ENV_BASE / RB_ENV_NEW (extra env, e.g. "LIBXSMM_X86_GEMM_REGBLOCK=1"), LIBXSMM_TARGET.
+set -e
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "${HERE}/.." && pwd)
+BASE=${RB_BASE:-/tmp/rb_x86_base}
+SHAPES=$1; PREC=${2:-SP}; TA=${3:-0}; TB=${4:-0}; BETA=${5:-1}
+REPS=${RB_REPS:-20000}; CPU=${RB_CPU:-0}
+if [ ! -f "${SHAPES}" ]; then SHAPES="${HERE}/shapes/${SHAPES}.txt"; fi
+case ${PREC} in SP) DT=F32;; DP) DT=F64;; *) echo "unknown precision ${PREC}"; exit 1;; esac
+
+for D in "${BASE}" "${ROOT}"; do
+  make -s -C "${D}/samples/xgemm" gemm_kernel > /dev/null
+done
+
+TMP=$(mktemp -d)
+ROUNDS=${RB_ROUNDS:-3}
+run() { # $1: tree, $2: env, $3: shape file
+  env $2 taskset -c "${CPU}" "$1/samples/xgemm/gemm_kernel" ${DT} ${DT} ${DT} ${DT} "$3" 1 "${BETA}" 0 0 "${TA}" "${TB}" 0 0 0 \
+    nobr 1 0 "${REPS}" 1 2>&1 | awk -v dt=${DT} '$1==dt && NF>=16 { print $5,$6,$7,$8,$9,$10,$14,$16 }'
+}
+# per shape, alternate base/new for ROUNDS rounds and keep the best of each (laptops throttle, WSL migrates vCPUs)
+while read -r LINE; do
+  [ -z "${LINE}" ] && continue
+  echo "${LINE}" > "${TMP}/shape.txt"
+  for R in $(seq 1 "${ROUNDS}"); do
+    run "${BASE}" "${RB_ENV_BASE}" "${TMP}/shape.txt" >> "${TMP}/b.txt"
+    run "${ROOT}" "${RB_ENV_NEW}" "${TMP}/shape.txt" >> "${TMP}/n.txt"
+  done
+  sort -k7,7gr "${TMP}/b.txt" | head -1 >> "${TMP}/base.txt"
+  sort -k7,7gr "${TMP}/n.txt" | head -1 >> "${TMP}/new.txt"
+  rm -f "${TMP}/b.txt" "${TMP}/n.txt"
+done < "${SHAPES}"
+paste -d' ' "${TMP}/base.txt" "${TMP}/new.txt" | awk '
+  { err = ($8 > $16) ? $8 : $16; r = $15/$7; s += log(r); n++;
+    if (err > 1e-3) bad++;
+    printf("%5i %5i %5i %5i %5i %5i %9.2f %9.2f %6.3f%s\n", $1,$2,$3,$4,$5,$6,$7,$15,r,(err > 1e-3) ? "  ERROR" : "") }
+  END { if (n > 0) printf("geomean new/base: %.4f over %i shapes, errors: %i\n", exp(s/n), n, bad) }'
+rm -rf "${TMP}"

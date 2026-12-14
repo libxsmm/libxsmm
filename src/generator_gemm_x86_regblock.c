@@ -10,6 +10,35 @@
 ******************************************************************************/
 #include "generator_gemm_x86_regblock.h"
 #include "generator_gemm_sse_avx_avx2_avx512.h"
+#include "generator_x86_instructions.h"
+
+
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_move_ptrs( libxsmm_generated_code*            io_generated_code,
+                                                                 const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                                                 const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                 const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                                 int                                i_rows,
+                                                                 int                                i_cols ) {
+  const long long l_a = ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) != 0 )
+    ? (long long)i_rows * i_xgemm_desc->lda * i_micro_kernel_config->datatype_size_in
+    : (long long)i_rows * i_micro_kernel_config->datatype_size_in;
+  const long long l_b = ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0 )
+    ? (long long)i_cols * i_micro_kernel_config->datatype_size_in2
+    : (long long)i_cols * i_xgemm_desc->ldb * i_micro_kernel_config->datatype_size_in2;
+  const long long l_c = ((long long)i_rows + (long long)i_cols * i_xgemm_desc->ldc) * i_micro_kernel_config->datatype_size_out;
+  if ( l_a != 0 ) {
+    libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_a, l_a );
+    if ( i_xgemm_desc->prefetch == LIBXSMM_GEMM_PREFETCH_AL2 ) {
+      libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_a_prefetch, l_a );
+    }
+  }
+  if ( l_b != 0 ) {
+    libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_b, l_b );
+  }
+  if ( l_c != 0 ) {
+    libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_c, l_c );
+  }
+}
 
 
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_masking( libxsmm_micro_kernel_config* io_micro_kernel_config,
@@ -74,6 +103,233 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_legacy( libxs
   o_plan->n_pass = l_i;
 
   return 0;
+}
+
+
+/* throughput/latency parameters of a core, in cycles and instructions per cycle (vector width of the ISA) */
+typedef struct libxsmm_x86_rb_uarch {
+  double fma_ipc;     /* FMAs per cycle */
+  double fma_lat;     /* FMA latency */
+  double ld_ipc;      /* loads per cycle */
+  double width;       /* allocated uops per cycle */
+  double c_per_acc;   /* cycles per accumulator for loading/storing C */
+  double tile_const;  /* fixed cycles per tile (loop, pointer updates) */
+  double mask_uops;   /* extra uops per masked A load */
+} libxsmm_x86_rb_uarch;
+
+/* one M strip: rows [m_off, m_off+m_range) in blocks of m_block rows, N blocked with at most n_cap columns */
+typedef struct libxsmm_x86_rb_strip {
+  unsigned int m_off;
+  unsigned int m_range;
+  unsigned int m_block;
+  unsigned int n_cap;
+} libxsmm_x86_rb_strip;
+
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_arch, libxsmm_x86_rb_uarch* o_uarch ) {
+  /* Haswell/Skylake-client like defaults */
+  o_uarch->fma_ipc = 2.0; o_uarch->fma_lat = 4.0; o_uarch->ld_ipc = 2.0; o_uarch->width = 4.0;
+  o_uarch->c_per_acc = 1.5; o_uarch->tile_const = 12.0; o_uarch->mask_uops = 1.0;
+  if ( (i_arch == LIBXSMM_X86_AVX2_ADL) || (i_arch == LIBXSMM_X86_AVX2_SRF) ) {
+    /* P-core of hybrid parts (Golden Cove and later) */
+    o_uarch->ld_ipc = 3.0; o_uarch->width = 6.0;
+  }
+}
+
+/* largest N block of the AVX2 microkernel for a block of i_m_vecs vectors (16 registers, see its register layout) */
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_avx2_n_max( unsigned int i_m_vecs ) {
+  if ( i_m_vecs == 1 ) {
+    return 7;                      /* n B broadcasts + 1 A + n accumulators */
+  } else if ( i_m_vecs == 4 ) {
+    return 3;                      /* n B broadcasts + 1 streamed A + 4n accumulators */
+  } else if ( i_m_vecs <= 7 ) {
+    return (16 - i_m_vecs) / (i_m_vecs + 1);
+  }
+  return 0;
+}
+
+LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_m_vecs,
+                                                                   unsigned int i_n, unsigned int i_mask, unsigned int i_k ) {
+  const double l_fma = (double)(i_m_vecs * i_n);
+  const double l_ld = (double)(i_m_vecs + i_n);
+  const double l_uops = l_fma + l_ld + 2.0 + ((i_mask != 0) ? i_uarch->mask_uops : 0.0);
+  double l_t_k = l_fma / i_uarch->fma_ipc;
+  l_t_k = LIBXSMM_MAX( l_t_k, l_ld / i_uarch->ld_ipc );
+  l_t_k = LIBXSMM_MAX( l_t_k, i_uarch->fma_lat );
+  l_t_k = LIBXSMM_MAX( l_t_k, l_uops / i_uarch->width );
+  return (double)i_k * l_t_k + i_uarch->c_per_acc * l_fma + i_uarch->tile_const;
+}
+
+/* cost of a strip, N equalized with blocks of at most i_n_cap columns */
+LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_strip_cost( const libxsmm_x86_rb_uarch*    i_uarch,
+                                                                    const libxsmm_gemm_descriptor* i_xgemm_desc,
+                                                                    unsigned int                   i_vlen,
+                                                                    const libxsmm_x86_rb_strip*    i_strip ) {
+  const unsigned int l_m_vecs = LIBXSMM_UPDIV( i_strip->m_block, i_vlen );
+  const unsigned int l_mask = ( (i_strip->m_block % i_vlen) != 0 ) ? 1 : 0;
+  const unsigned int l_m_tiles = i_strip->m_range / i_strip->m_block;
+  unsigned int l_N1 = 0, l_n1 = 0, l_N2 = 0, l_n2 = 0;
+  double l_cost = 0.0;
+  libxsmm_compute_equalized_blocking( (unsigned int)i_xgemm_desc->n, i_strip->n_cap, &l_N1, &l_n1, &l_N2, &l_n2 );
+  l_cost += (double)(l_N1 / l_n1) * libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, l_m_vecs, l_n1, l_mask, (unsigned int)i_xgemm_desc->k );
+  if ( l_n2 != 0 ) {
+    l_cost += (double)(l_N2 / l_n2) * libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, l_m_vecs, l_n2, l_mask, (unsigned int)i_xgemm_desc->k );
+  }
+  return (double)l_m_tiles * l_cost;
+}
+
+/* picks the N cap of a strip with the lowest cost */
+LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_strip_best_n( const libxsmm_x86_rb_uarch*    i_uarch,
+                                                                      const libxsmm_gemm_descriptor* i_xgemm_desc,
+                                                                      unsigned int                   i_vlen,
+                                                                      libxsmm_x86_rb_strip*          io_strip ) {
+  const unsigned int l_n_max = LIBXSMM_MIN( libxsmm_generator_gemm_x86_rb_avx2_n_max( LIBXSMM_UPDIV( io_strip->m_block, i_vlen ) ),
+                                            (unsigned int)i_xgemm_desc->n );
+  double l_best = -1.0;
+  unsigned int l_n;
+  for ( l_n = 1; l_n <= l_n_max; ++l_n ) {
+    libxsmm_x86_rb_strip l_strip = *io_strip;
+    double l_cost;
+    l_strip.n_cap = l_n;
+    l_cost = libxsmm_generator_gemm_x86_rb_strip_cost( i_uarch, i_xgemm_desc, i_vlen, &l_strip );
+    if ( (l_best < 0.0) || (l_cost < l_best) ) {
+      l_best = l_cost;
+      io_strip->n_cap = l_n;
+    }
+  }
+  return l_best;
+}
+
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_from_strips( libxsmm_x86_rb_plan*               o_plan,
+                                                                                const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                                                unsigned int                       i_vlen,
+                                                                                const libxsmm_x86_rb_strip*        i_strips,
+                                                                                unsigned int                       i_n_strips ) {
+  unsigned int l_s;
+  memset( o_plan, 0, sizeof(*o_plan) );
+  for ( l_s = 0; l_s < i_n_strips; ++l_s ) {
+    unsigned int l_N[2] = { 0, 0 }, l_nb[2] = { 0, 0 }, l_p, l_n_done = 0;
+    libxsmm_compute_equalized_blocking( (unsigned int)i_xgemm_desc->n, i_strips[l_s].n_cap, &l_N[0], &l_nb[0], &l_N[1], &l_nb[1] );
+    for ( l_p = 0; l_p < 2; ++l_p ) {
+      libxsmm_x86_rb_npass* l_pass;
+      if ( l_N[l_p] == 0 ) continue;
+      if ( o_plan->n_pass == LIBXSMM_X86_RB_MAX_PASSES ) return LIBXSMM_ERR_N_BLOCK;
+      l_pass = &(o_plan->pass[o_plan->n_pass++]);
+      l_pass->n_off = l_n_done;
+      l_pass->n_range = l_N[l_p];
+      l_pass->n_block = l_nb[l_p];
+      l_pass->n_mseg = 1;
+      l_pass->mseg[0].m_off = i_strips[l_s].m_off;
+      l_pass->mseg[0].m_range = i_strips[l_s].m_range;
+      l_pass->mseg[0].m_block = i_strips[l_s].m_block;
+      l_pass->mseg[0].use_mask = ( (i_strips[l_s].m_block % i_vlen) != 0 ) ? 1 : 0;
+      l_n_done += l_N[l_p];
+    }
+  }
+  return 0;
+}
+
+/* strips for main blocks of i_m_block rows plus one leftover block; returns the number of strips or 0 if infeasible */
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_make_strips( unsigned int i_m, unsigned int i_vlen, unsigned int i_m_block,
+                                                                           unsigned int i_max_vecs, libxsmm_x86_rb_strip o_strips[2] ) {
+  const unsigned int l_q = i_m / i_m_block;
+  const unsigned int l_r = i_m - l_q * i_m_block;
+  unsigned int l_n_strips = 0;
+  if ( (l_r != 0) && (LIBXSMM_UPDIV( l_r, i_vlen ) > i_max_vecs) ) {
+    return 0;
+  }
+  if ( l_q > 0 ) {
+    o_strips[l_n_strips].m_off = 0;
+    o_strips[l_n_strips].m_range = l_q * i_m_block;
+    o_strips[l_n_strips].m_block = i_m_block;
+    o_strips[l_n_strips].n_cap = 0;
+    ++l_n_strips;
+  }
+  if ( l_r > 0 ) {
+    o_strips[l_n_strips].m_off = l_q * i_m_block;
+    o_strips[l_n_strips].m_range = l_r;
+    o_strips[l_n_strips].m_block = l_r;
+    o_strips[l_n_strips].n_cap = 0;
+    ++l_n_strips;
+  }
+  return l_n_strips;
+}
+
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_is_applicable( const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                             const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                                             const libxsmm_gemm_descriptor*     i_xgemm_desc_orig,
+                                                                             unsigned int                       i_arch ) {
+  const unsigned int l_excl_flags = LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI | LIBXSMM_GEMM_FLAG_BATCH_REDUCE_ADDRESS | LIBXSMM_GEMM_FLAG_BATCH_REDUCE_OFFSET |
+                                    LIBXSMM_GEMM_FLAG_VNNI_A | LIBXSMM_GEMM_FLAG_VNNI_B | LIBXSMM_GEMM_FLAG_TRANS_A | LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK;
+  const libxsmm_datatype l_dt = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc_orig->datatype );
+  if ( (i_arch < LIBXSMM_X86_AVX2) || (i_arch > LIBXSMM_X86_AVX2_SRF) ) return 0;
+  if ( (l_dt != LIBXSMM_DATATYPE_F32) && (l_dt != LIBXSMM_DATATYPE_F64) ) return 0;
+  if ( l_dt != (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc_orig->datatype ) ) return 0;
+  if ( (i_xgemm_desc_orig->flags & l_excl_flags) != 0 ) return 0;
+  if ( libxsmm_is_runtime_set_ld_gemm( i_xgemm_desc_orig ) != 0 ) return 0;
+  if ( (i_micro_kernel_config->vnni_format_C != 0) || (i_xgemm_desc->m != i_xgemm_desc_orig->m) ) return 0;
+  return 1;
+}
+
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxsmm_x86_rb_plan*               o_plan,
+                                                                           const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                           const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                                           const libxsmm_gemm_descriptor*     i_xgemm_desc_orig,
+                                                                           unsigned int                       i_arch,
+                                                                           const unsigned int                 i_n_N[2],
+                                                                           const unsigned int                 i_n_n[2] ) {
+  const char *const l_env = getenv("LIBXSMM_X86_GEMM_REGBLOCK");
+  const char *const l_env_plan = getenv("LIBXSMM_X86_GEMM_RB_PLAN");
+  const unsigned int l_m = (unsigned int)i_xgemm_desc->m;
+  const unsigned int l_vlen = i_micro_kernel_config->vector_length;
+  const unsigned int l_max_vecs = 7;
+  libxsmm_x86_rb_uarch l_uarch;
+  libxsmm_x86_rb_strip l_best[2], l_cand[2];
+  unsigned int l_n_best = 0, l_mv;
+  double l_best_cost = -1.0;
+
+  if ( (NULL == l_env) || (0 == atoi(l_env)) || (l_vlen == 0) ||
+       (libxsmm_generator_gemm_x86_rb_is_applicable( i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, i_arch ) == 0) ) {
+    return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
+  }
+  libxsmm_generator_gemm_x86_rb_get_uarch( i_arch, &l_uarch );
+
+  /* forced plan "<rows>x<n>[,<n>]": main blocks of <rows> rows with N block <n>, optional N block of the leftover strip */
+  if ( NULL != l_env_plan ) {
+    unsigned int l_rows = 0, l_n0 = 0, l_n1 = 0;
+    const int l_nargs = sscanf( l_env_plan, "%ux%u,%u", &l_rows, &l_n0, &l_n1 );
+    if ( (l_nargs >= 2) && (l_rows > 0) ) {
+      l_n_best = libxsmm_generator_gemm_x86_rb_make_strips( l_m, l_vlen, l_rows, l_max_vecs, l_best );
+      if ( l_n_best > 0 ) {
+        unsigned int l_s;
+        for ( l_s = 0; l_s < l_n_best; ++l_s ) {
+          const unsigned int l_n_max = libxsmm_generator_gemm_x86_rb_avx2_n_max( LIBXSMM_UPDIV( l_best[l_s].m_block, l_vlen ) );
+          const unsigned int l_n_req = ( (l_best[l_s].m_block == l_rows) || (l_nargs < 3) ) ? l_n0 : l_n1;
+          l_best[l_s].n_cap = LIBXSMM_MAX( 1, LIBXSMM_MIN( l_n_req, l_n_max ) );
+        }
+        return libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best );
+      }
+    }
+  }
+
+  for ( l_mv = 1; l_mv <= l_max_vecs; ++l_mv ) {
+    const unsigned int l_n_cand = libxsmm_generator_gemm_x86_rb_make_strips( l_m, l_vlen, l_mv * l_vlen, l_max_vecs, l_cand );
+    double l_cost = 0.0;
+    unsigned int l_s;
+    if ( (l_n_cand == 0) || (libxsmm_generator_gemm_x86_rb_avx2_n_max( l_mv ) == 0) ) continue;
+    for ( l_s = 0; l_s < l_n_cand; ++l_s ) {
+      l_cost += libxsmm_generator_gemm_x86_rb_strip_best_n( &l_uarch, i_xgemm_desc, l_vlen, &(l_cand[l_s]) );
+    }
+    if ( (l_best_cost < 0.0) || (l_cost < l_best_cost) ) {
+      l_best_cost = l_cost;
+      l_n_best = l_n_cand;
+      l_best[0] = l_cand[0];
+      l_best[1] = l_cand[1];
+    }
+  }
+  if ( l_n_best == 0 ) {
+    return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
+  }
+  return libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best );
 }
 
 
