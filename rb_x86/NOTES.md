@@ -109,6 +109,13 @@ This folder is to be removed (or moved) before merging.
       at the end acc += C from memory (beta=1), store; prefetcht0 C at tile start. One code path for beta 0/1,
       C touched once (load/add/store back-to-back) -> fewer C misses for large K. Env LIBXSMM_X86_GEMM_RB_CLATE=1,
       F32/F64 C, no fusion first. Bench: small_mnk, square + large-K set (K 256-2048, big ldc) + perf L1 misses.
+      Wiring (not started in code): plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
+      when env set; plan_legacy memsets). Kernel driver generator_gemm_sse_avx_avx2_avx512.c: load_C call (~1444)
+      -> pass a desc copy with LIBXSMM_GEMM_FLAG_BETA_0 (zero acc) + prefetcht0 C lines; before store_C (~1804,
+      after ACCK reduce) emit acc += C: copy the load loop of load_C (generator_gemm_common.c ~5168-5196: SIB
+      displacement (l_n*ldc + l_m*VL)*size_out, last m masked) into tmp vreg 0 (free after K loop), then vadd.
+      Caveat: AVX2 masking passes l_mask_reg_or_val=1 (check which vreg holds the mask before using vreg 0/1);
+      first version: CLATE only for AVX-512 or unmasked AVX2 segments, beta=1 only (beta=0 path unchanged).
   4c. Displacement addressing of A/B within the unrolled body (fewer pointer adds).
 - rpl with Gracemont areg_f model (vs hard ADL AREG restriction): P small_mnk SP 1.373 -> 1.384, DP 1.179 -> 1.199,
   square 1.086 -> 1.099; E unchanged (SP 1.144, no shape < 0.85). Keep areg_f.
