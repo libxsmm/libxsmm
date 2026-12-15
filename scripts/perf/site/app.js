@@ -7,6 +7,7 @@ const COLORS = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#8c564b"
 const DASHES = ["6 4", "2 3", "8 3 2 3", "12 4"];
 const DASH_GLYPHS = ["\u2013 \u2013 \u2013", "\u00b7 \u00b7 \u00b7", "\u2013 \u00b7 \u2013", "\u2014 \u2014"];
 const SVGNS = "http://www.w3.org/2000/svg";
+const GROUP_REF = "group:";   // trend of a whole group, e.g. test=group:F32
 const state = { index: null, parts: {} };
 
 function h(tag, attrs, ...children) {
@@ -205,7 +206,9 @@ async function trend(p) {
   const branch = p.get("branch") || "";
   const norm = p.has("norm") ? "1" === p.get("norm") : chosen.length > 1;
   const parts = await Promise.all(chosen.map(partition));
-  const meta = state.index.tests.find((t) => t.id === test) || {};
+  const gkey = test.startsWith(GROUP_REF) ? test.slice(GROUP_REF.length) : null;
+  const members = gkey === null ? [] : state.index.tests.filter((t) => group(t.id) === gkey);
+  const meta = (gkey === null ? state.index.tests.find((t) => t.id === test) : members[0]) || {};
 
   // refs are branch names or SHAs (compare/overview links); a SHA selects the branches of its commit
   const branchList = [...new Set(branch.split(",").flatMap((ref) => {
@@ -230,9 +233,9 @@ async function trend(p) {
 
   const lines = [];
   parts.forEach((part, n) => {
-    const series = part.series[test];
+    const series = trendSeries(part, test, metric);
     if (!series) return;
-    const vals = series[metric];
+    const vals = series.v;
     const point = (c, i) => ({ x: xOf.get(c.sha), y: vals[i], raw: vals[i], c, f: series.f[i] });
     const mainPts = [];
     part.commits.forEach((c, i) => { if (c.main && vals[i] !== null) mainPts.push(point(c, i)); });
@@ -256,7 +259,8 @@ async function trend(p) {
   });
 
   const testSel = h("select", { onchange: (e) => go("trend", { test: e.target.value, parts: chosen.join(","), metric, branch }) },
-    testRows(state.index.tests, (t, title) => t ? h("option", { value: t.id, selected: t.id === test }, t.id) : h("option", { disabled: true }, "-- " + title)));
+    testRows(state.index.tests, (t, title, key) => t ? h("option", { value: t.id, selected: t.id === test }, t.id)
+      : h("option", { value: GROUP_REF + key, selected: key === gkey }, "-- " + title + " (geomean)")));
   const boxes = state.index.partitions.map((name) => h("label", {}, h("input", {
     type: "checkbox", checked: chosen.includes(name),
     onchange: (e) => go("trend", { test, metric, branch, parts: state.index.partitions.filter((x) => x === name ? e.target.checked : chosen.includes(x)).join(",") }),
@@ -270,10 +274,37 @@ async function trend(p) {
     h("label", {}, h("input", { type: "checkbox", checked: norm, onchange: (e) => go("trend", { test, parts: chosen.join(","), branch, metric, norm: e.target.checked ? "1" : "0" }) }), "normalize to median"),
     h("label", {}, "Branches ", binput, blist),
     h("button", { onclick: () => go("trend", { test, parts: chosen.join(","), metric, branch: binput.value }) }, "Show"));
-  return [controls, chart(lines, xs, norm ? "relative to median" : ("v" === metric ? meta.unit : "JIT ms")),
+  const unit = "v" === metric ? meta.unit : "JIT ms";
+  return [controls, chart(lines, xs, norm ? "relative to median" : (gkey === null ? unit : "geomean " + unit)),
     h("div", { className: "legend" }, parts.map((part, n) => h("span", {}, h("i", { style: { background: COLORS[n % COLORS.length] } }), part.partition)),
       branchList.map((b, k) => h("span", {}, DASH_GLYPHS[k % DASH_GLYPHS.length], " ", b))),
-    h("p", { className: "small" }, "Better is " + (meta.better || "higher") + ". Solid lines: main; dashed lines with hollow markers: branches (starting at their merge base). Red/green markers are flagged regressions/improvements vs. main. Click a marker to open the commit.")];
+    h("p", { className: "small" }, (gkey === null ? "" : "Geomean over the " + members.length + " tests of " + (GROUPS[gkey] || gkey) +
+      " (each scaled by its median, so a missing value does not shift the line); a marker is red/green if any of its tests is flagged. ") +
+      "Better is " + (meta.better || "higher") + ". Solid lines: main; dashed lines with hollow markers: branches (starting at their merge base). Red/green markers are flagged regressions/improvements vs. main. Click a marker to open the commit.")];
+}
+
+// Values and flags of a test, or of a group (GROUP_REF + key): geomean over its tests, each scaled by its median.
+function trendSeries(part, test, metric) {
+  if (!test.startsWith(GROUP_REF)) {
+    const sr = part.series[test];
+    return sr ? { v: sr[metric], f: sr.f } : null;
+  }
+  const key = test.slice(GROUP_REF.length);
+  const cols = part.tests.filter((t) => group(t) === key).map((t) => {
+    const sr = part.series[t];
+    const vals = sr[metric];
+    const pos = vals.filter((x) => x > 0).sort((a, b) => a - b);
+    return pos.length ? { vals, f: sr.f, med: pos[Math.floor(pos.length / 2)] } : null;
+  }).filter((c) => c);
+  if (!cols.length) return null;
+  const scale = geomean(cols.map((c) => c.med));
+  const v = [], f = [];
+  part.commits.forEach((c, i) => {
+    const g = geomean(cols.map((col) => col.vals[i] > 0 ? col.vals[i] / col.med : null));
+    v.push(g === null ? null : g * scale);
+    f.push(cols.some((col) => col.f[i] < 0) ? -1 : (cols.some((col) => col.f[i] > 0) ? 1 : 0));
+  });
+  return { v, f };
 }
 
 function chart(lines, xs, ylabel) {
