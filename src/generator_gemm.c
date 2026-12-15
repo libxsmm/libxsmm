@@ -1376,8 +1376,14 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     if ( 0 == libxsmm_generator_gemm_aarch64_kernel_sme( io_generated_code, &l_xgemm_desc_mod ) ) {
       if ( LIBXSMM_DATATYPE_I8 != LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(l_xgemm_desc_mod.datatype) ) {
         io_generated_code->arch = LIBXSMM_AARCH64_V81;
+        libxsmm_generator_gemm_aarch64_kernel( io_generated_code, &l_xgemm_desc_mod );
+      } else if ( (l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0 ) {
+        LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_VNNI_A );
+      } else if ( (l_xgemm_desc_mod.flags & (LIBXSMM_GEMM_FLAG_TRANS_B | LIBXSMM_GEMM_FLAG_VNNI_B)) != 0 ) {
+        LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_TRANS_B );
+      } else {
+        libxsmm_generator_gemm_aarch64_kernel( io_generated_code, &l_xgemm_desc_mod );
       }
-      libxsmm_generator_gemm_aarch64_kernel( io_generated_code, &l_xgemm_desc_mod );
     }
   } else if ( ( io_generated_code->arch >= LIBXSMM_RV64_MVL128 ) &&
               ( io_generated_code->arch <= LIBXSMM_RV64_ALLFEAT ) ) {
