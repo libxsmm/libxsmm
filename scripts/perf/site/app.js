@@ -181,7 +181,10 @@ async function overview(p) {
         const series = part.series[t.id];
         if (i < 0 || !series) return h("td", { className: "na" }, "");
         const st = statusOf(series, i);
-        if ("ok" !== st) return h("td", { className: "FAIL" === st ? "fail" : "na" }, st);
+        if ("ok" !== st) {
+          const lost = series.f[i] < 0;
+          return h("td", { className: "FAIL" === st || lost ? "fail" : "na", title: lost ? "no JIT path anymore (baseline was measured)" : undefined }, st);
+        }
         const d = series.d[i];
         return h("td", {
           className: "cell", style: { background: shade(d, series.thr[i]) },
@@ -204,7 +207,16 @@ async function trend(p) {
   const parts = await Promise.all(chosen.map(partition));
   const meta = state.index.tests.find((t) => t.id === test) || {};
 
-  const branchList = branch.split(",").map((b) => b.trim()).filter((b) => b && "main" !== b);
+  // refs are branch names or SHAs (compare/overview links); a SHA selects the branches of its commit
+  const branchList = [...new Set(branch.split(",").flatMap((ref) => {
+    ref = ref.trim();
+    if (!ref || "main" === ref) return [];
+    if (parts.some((part) => (part.heads || {})[ref])) return [ref];
+    return parts.flatMap((part) => {
+      const i = resolve(part, ref);
+      return i < 0 ? [] : part.commits[i].branches.filter((b) => b && "main" !== b);
+    });
+  }))];
 
   // shared x axis: measured main and selected branch commits in first-parent order
   const picked = new Map();
@@ -299,10 +311,12 @@ function chart(lines, xs, ylabel) {
     for (const q of pts) {
       const fill = q.f < 0 ? "#d00" : q.f > 0 ? "#0a0" : (l.hollow && !q.c.main) ? "#fff" : l.color;
       const url = commitUrl(q.c.sha);
-      svg.append(s("circle", { cx: X(q.x), cy: Y(q.y), r: q.f || l.hollow ? 4.5 : 3, fill, stroke: l.color, "stroke-width": 1.5,
-        onclick: () => { if (url) window.open(url, "_blank", "noopener"); } },
-      s("title", {}, l.label + "  " + q.c.sha.slice(0, 12) + "  " + day(q.c.time) + "\n" + (q.c.subject || "") +
-        "\n" + (q.c.branches || []).join(", ") + "\nvalue " + fmt(q.raw))));
+      const marker = s("circle", { cx: X(q.x), cy: Y(q.y), r: q.f || l.hollow ? 4.5 : 3, fill, stroke: l.color, "stroke-width": 1.5 },
+        s("title", {}, l.label + "  " + q.c.sha.slice(0, 12) + "  " + day(q.c.time) + "\n" + (q.c.subject || "") +
+          "\n" + (q.c.branches || []).join(", ") + "\nvalue " + fmt(q.raw)));
+      // native links: focusable and keyboard-activatable
+      svg.append(url ? s("a", { href: url, target: "_blank", rel: "noopener",
+        "aria-label": l.label + " " + q.c.sha.slice(0, 12) + " " + (q.c.subject || "") + ", value " + fmt(q.raw) }, marker) : marker);
     }
   }
   return svg;
@@ -383,7 +397,11 @@ async function compare(p) {
   return [controls, h("table", { className: "grid" }, h("thead", {}, headRow), h("tbody", {}, summary, rows))];
 }
 
+let routeSeq = 0;
+
 async function route() {
+  // a newer hash change supersedes this one
+  const seq = ++routeSeq;
   const { view, p } = params();
   const main = document.getElementById("main");
   document.querySelectorAll("header nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#/" + view));
@@ -392,15 +410,16 @@ async function route() {
       state.index = await loadJSON("data/agg/index.json");
       document.getElementById("generated").textContent = "updated " + state.index.generated;
     }
+    if (seq !== routeSeq) return;
     if (!state.index.partitions.length) {
       main.replaceChildren(h("p", {}, "No results published yet."));
       return;
     }
     const views = { overview, branches, trend, compare };
     const content = await (views[view] || overview)(p);
-    main.replaceChildren(...content);
+    if (seq === routeSeq) main.replaceChildren(...content);
   } catch (err) {
-    main.replaceChildren(h("p", { className: "error" }, "Error: " + err.message));
+    if (seq === routeSeq) main.replaceChildren(h("p", { className: "error" }, "Error: " + err.message));
   }
 }
 

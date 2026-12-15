@@ -135,16 +135,16 @@ def aggregate_partition(partition, records, cutoff):
                 tests.append(result["id"])
             meta[result["id"]] = {k: result.get(k) for k in ("tool", "unit", "better")}
 
-    # baseline: every run of a main commit (reruns count), by first-parent depth
+    # baseline: every run of a main commit (reruns count), by first-parent depth; n/a runs are None
     history = {}
     for record in sorted((r for r in records if r["_main"]), key=lambda r: (r["depth"], r.get("run_time") or "")):
         per_env = history.setdefault(env_of(record), {})
         for test in tests:
             result = ok_result(record, test)
-            if result:
-                per_env.setdefault(test, ([], []))
-                per_env[test][0].append(record["depth"])
-                per_env[test][1].append((result["value"], result.get("mad") or 0.0))
+            if result or "n/a" == record["_results"].get(test, {}).get("status"):
+                depths, samples = per_env.setdefault(test, ([], []))
+                depths.append(record["depth"])
+                samples.append((result["value"], result.get("mad") or 0.0) if result else None)
 
     out_commits = []
     series = {t: {"v": [], "mad": [], "jit": [], "st": [], "d": [], "thr": [], "f": []} for t in tests}
@@ -174,17 +174,22 @@ def aggregate_partition(partition, records, cutoff):
             data["v"].append(sig(value))
             data["mad"].append(sig(result.get("mad"), 3) if result else None)
             data["jit"].append(sig(result.get("jit_ms"), 3) if result else None)
-            data["st"].append(STATUS_CODE.get(record["_results"].get(test, {}).get("status", "missing"), "F"))
+            status = record["_results"].get(test, {}).get("status", "missing")
+            data["st"].append(STATUS_CODE.get(status, "F"))
             delta = thr = None
             flag = 0
             depths, samples = pool.get(test, ([], []))
-            if value is not None and record["_base"] is not None:
+            if record["_base"] is not None and (value is not None or "n/a" == status):
                 # main: strictly older main commits; branch: measured ancestors of its merge base
                 end = (bisect.bisect_left if record["_main"] else bisect.bisect_right)(depths, record["_base"])
                 window = samples[max(0, end - WINDOW):end]
-                if len(window) >= MIN_RUNS:
-                    baseline = statistics.median(v for v, _ in window)
-                    noise = statistics.median(m / v for v, m in window)
+                healthy = [x for x in window if x]
+                if value is None:
+                    # JIT path lost: the latest baseline run was measured
+                    flag = -1 if window and window[-1] else 0
+                elif len(healthy) >= MIN_RUNS:
+                    baseline = statistics.median(v for v, _ in healthy)
+                    noise = statistics.median(m / v for v, m in healthy)
                     thr = max(MIN_THRESHOLD, MAD_FACTOR * noise)
                     delta = oriented(value, baseline, meta[test]["better"])
                     if delta is not None:
@@ -273,7 +278,8 @@ def report(data, sha, dashboard):
             if status not in ("ok", "n/a", "pending", "missing"):
                 flagged.append((test, status, None, None))
             elif series["f"][idx]:
-                flagged.append((test, "regression" if series["f"][idx] < 0 else "improvement",
+                kind = "regression" if series["f"][idx] < 0 else "improvement"
+                flagged.append((test, "n/a (baseline ok)" if "n/a" == status else kind,
                                 series["d"][idx], series["thr"][idx]))
         regressions += sum(1 for f in flagged if f[1] not in ("improvement",))
         if flagged:

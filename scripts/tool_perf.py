@@ -17,6 +17,7 @@ import platform
 import random
 import re
 import shutil
+import signal
 import socket
 import statistics
 import subprocess
@@ -51,11 +52,23 @@ TOOLS = {
 
 def run_cmd(cmd, env=None, timeout=None):
     try:
-        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              env=env, timeout=timeout, universal_newlines=True)
-        return proc.returncode, proc.stdout, proc.stderr
-    except (OSError, subprocess.TimeoutExpired) as err:
+        # own process group: a timeout must also stop the benchmark below "perf stat"
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                                universal_newlines=True, start_new_session=True)
+    except OSError as err:
         return -1, "", str(err)
+    try:
+        out, err = proc.communicate(timeout=timeout)
+        return proc.returncode, out, err
+    except BaseException as exc:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.communicate()
+        if isinstance(exc, subprocess.TimeoutExpired):
+            return -1, "", str(exc)
+        raise
 
 
 def git(*args):

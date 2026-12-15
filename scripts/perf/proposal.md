@@ -188,7 +188,7 @@ Total: 28 + 14 + 19 + 6 + 10 + 8 + 4 + 11 = **100**.
 
 The JIT time of every GEMM case is recorded as a secondary metric at no extra cost, because `gemm_kernel` already prints "…s for creating jit".
 
-All partitions, including gb300, run the identical case list. On some partitions a case may have no JIT path (for example MXFP4 or FP8 on gb300). The case keeps its ID and is reported as `n/a`, not as a failure.
+All partitions, including gb300, run the identical case list. On some partitions a case may have no JIT path (for example MXFP4 or FP8 on gb300). The case keeps its ID and is reported as `n/a`, not as a failure. A case that turns `n/a` while the latest baseline run on main measured it is flagged as a regression (lost JIT path).
 
 ## 4. Measurement protocol
 

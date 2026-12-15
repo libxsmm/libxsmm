@@ -30,9 +30,14 @@ if ! command -v srun >/dev/null; then
   1>&2 echo "ERROR: srun not found on $(hostname)!"
   exit 1
 fi
-mkdir -p "${BASE}" "${OUT}"
-# leftovers of cancelled runs
-find "${BASE}" -mindepth 1 -maxdepth 1 -mtime +2 -exec rm -rf {} +
+MARK=.libxsmm-perf-ci
+# leftovers of cancelled runs: only run directories marked by this script (PERF_WORKDIR may be shared)
+if [ -d "${BASE}" ]; then
+  find "${BASE}" -mindepth 2 -maxdepth 2 -name "${MARK}" -type f -mtime +2 -printf '%h\0' \
+  | xargs -0 -r rm -rf --
+fi
+mkdir -p "${WORK}" "${OUT}"
+touch "${WORK}/${MARK}"
 trap 'scancel --name="${JOB}" 2>/dev/null; rm -rf "${WORK}"' EXIT
 trap 'exit 130' INT TERM
 
