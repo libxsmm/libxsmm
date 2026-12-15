@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import statistics
+import subprocess
 import sys
 
 WINDOW = 10          # main-branch runs forming the baseline
@@ -59,19 +60,45 @@ def ingest(records, data):
         shutil.copyfile(path, os.path.join(folder, "%s-%s.json" % (sha, stamp)))
 
 
-def load_runs(data):
+def first_parent_depth(git_dir, rev):
+    if not git_dir or not re.match(r"^[0-9a-f]{7,40}$", rev or ""):
+        return None
+    try:
+        out = subprocess.run(["git", "-C", git_dir, "rev-list", "--count", "--first-parent", rev, "--"],
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, universal_newlines=True, check=True)
+        return int(out.stdout)
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return None
+
+
+def backfill(record, git_dir):
+    """Add depth and merge_base_depth to a record without them (schema 1); True if done."""
+    depth = first_parent_depth(git_dir, record.get("sha"))
+    if depth is None:
+        return False
+    record["depth"] = depth
+    if record.get("merge_base_depth") is None:
+        record["merge_base_depth"] = first_parent_depth(git_dir, record.get("merge_base_main"))
+    return True
+
+
+def load_runs(data, git_dir=None):
     runs, skipped = {}, 0
     for path in sorted(glob.glob(os.path.join(data, "raw", "*", "*", "*.json"))):
         with open(path) as handle:
             record = json.load(handle)
-        # records without first-parent ancestry (schema 1) cannot be ordered
+        if record.get("sha") and record.get("depth") is None and backfill(record, git_dir):
+            # once: the backfilled record is published with data/raw
+            with open(path, "w") as handle:
+                json.dump(record, handle, indent=1)
+        # records without first-parent ancestry cannot be ordered
         if not record.get("sha") or record.get("depth") is None:
             skipped += 1
             continue
         partition = os.path.basename(os.path.dirname(os.path.dirname(path)))
         runs.setdefault(partition, []).append(record)
     if skipped:
-        print("aggregate: skipped %d record(s) without ancestry" % skipped, file=sys.stderr)
+        print("aggregate: skipped %d record(s) without ancestry (see --git)" % skipped, file=sys.stderr)
     return runs
 
 
@@ -213,8 +240,8 @@ def aggregate_partition(partition, records, cutoff):
             "commits": out_commits, "series": series}, branches
 
 
-def aggregate(data, repo_url, order, branch_days, hidden):
-    runs = load_runs(data)
+def aggregate(data, repo_url, order, branch_days, hidden, git_dir=None):
+    runs = load_runs(data, git_dir)
     agg_dir = os.path.join(data, "agg")
     os.makedirs(agg_dir, exist_ok=True)
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -312,6 +339,8 @@ def main():
                         help="show branches with a run in the last N days (0: all)")
     parser.add_argument("--hide", default=os.environ.get("PERF_HIDE", "arlh"),
                         help="partitions not shown (data/raw keeps them)")
+    parser.add_argument("--git", default=os.environ.get("PERF_GIT_DIR"),
+                        help="clone of the measured repository (all branches) to add the ancestry of older records")
     args = parser.parse_args()
 
     if args.ingest:
@@ -320,7 +349,7 @@ def main():
         text, _ = report(args.data, args.report, args.dashboard)
         print(text)
         return 0
-    index = aggregate(args.data, args.repo_url, args.order.split(), args.branch_days, args.hide.split())
+    index = aggregate(args.data, args.repo_url, args.order.split(), args.branch_days, args.hide.split(), args.git)
     print("aggregate: %d partitions, %d tests, %d branches" % (
         len(index["partitions"]), len(index["tests"]), len(index["branches"])))
     return 0

@@ -19,6 +19,8 @@ PERF_REPO=${PERF_REPO:-git@github.com:libxsmm/libxsmm-perf.git}
 PERF_REPO_BRANCH=${PERF_REPO_BRANCH:-main}
 PERF_PAGES_URL=${PERF_PAGES_URL:-https://libxsmm.github.io/libxsmm-perf/}
 PYTHON=$(command -v python3)
+# history of all branches: aggregate.py adds the ancestry of records that lack it
+export PERF_GIT_DIR=${PERF_GIT_DIR:-$(git -C "${HERE}" rev-parse --show-toplevel 2>/dev/null || true)}
 WORKDIR=$(mktemp -d)
 trap 'rm -rf "${WORKDIR}"' EXIT
 
