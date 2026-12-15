@@ -484,7 +484,10 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   if ( NULL != l_env_plan ) {
     unsigned int l_rows = 0, l_n0 = 0, l_n1 = 0;
     const int l_nargs = sscanf( l_env_plan, "%ux%u,%u", &l_rows, &l_n0, &l_n1 );
-    if ( (l_nargs >= 2) && (l_rows > 0) ) {
+    /* blocks of rows % vlen != 0 shift the following tiles off the alignment of aligned A/C moves */
+    const unsigned int l_aligned = ( (l_rows >= l_m) || (0 == (l_rows % l_vlen)) ||
+                                     (0 == (i_xgemm_desc->flags & (LIBXSMM_GEMM_FLAG_ALIGN_A | LIBXSMM_GEMM_FLAG_ALIGN_C))) ) ? 1 : 0;
+    if ( (l_nargs >= 2) && (l_rows > 0) && (0 != l_aligned) ) {
       l_n_best = libxsmm_generator_gemm_x86_rb_make_strips( l_m, l_vlen, l_rows, l_max_vecs, l_best );
       if ( l_n_best > 0 ) {
         unsigned int l_s, l_ok = 1;
@@ -494,8 +497,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
           const unsigned int l_n_areg = libxsmm_generator_gemm_x86_rb_n_max( l_uarch, l_m_vecs, LIBXSMM_X86_RB_LAYOUT_AREG );
           const unsigned int l_n_req = ( (l_best[l_s].m_block == l_rows) || (l_nargs < 3) ) ? l_n0 : l_n1;
           if ( (l_n_legacy == 0) && (l_n_areg == 0) ) l_ok = 0;
-          l_best[l_s].layout = ( (l_n_req <= l_n_legacy) || (l_n_areg == 0) ) ? LIBXSMM_X86_RB_LAYOUT_LEGACY : LIBXSMM_X86_RB_LAYOUT_AREG;
-          l_best[l_s].n_cap = LIBXSMM_MAX( 1, LIBXSMM_MIN( l_n_req, LIBXSMM_MAX( l_n_legacy, l_n_areg ) ) );
+          l_best[l_s].layout = ( (l_n_req > l_n_legacy) && (l_n_areg > l_n_legacy) ) ? LIBXSMM_X86_RB_LAYOUT_AREG : LIBXSMM_X86_RB_LAYOUT_LEGACY;
+          l_best[l_s].n_cap = LIBXSMM_MAX( 1, LIBXSMM_MIN( l_n_req, ( LIBXSMM_X86_RB_LAYOUT_AREG == l_best[l_s].layout ) ? l_n_areg : l_n_legacy ) );
         }
         if ( l_ok != 0 ) {
           return libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best );

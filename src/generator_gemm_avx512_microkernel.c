@@ -764,11 +764,12 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_nofsdbcst( lib
         return;
       }
   } else {
-      if ( (l_m_blocking < 1) || (l_m_blocking > 4) ) {
+      /* more than 4 vectors: plain F32/F64 tiles of the x86 register-blocking planner */
+      if ( (l_m_blocking < 1) || (l_m_blocking > 8) || ((l_m_blocking > 4) && (0 != l_vreg_ab_offset)) ) {
         LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_M_BLOCK );
         return;
       }
-      if ( (((l_m_blocking*i_n_blocking) + l_m_blocking + 1) > 32) && (i_n_blocking < 7) ) {
+      if ( (((l_m_blocking*i_n_blocking) + l_m_blocking + 1) > 32) && ((i_n_blocking < 7) || (l_m_blocking > 4)) ) {
         LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_REG_BLOCK );
         return;
       }

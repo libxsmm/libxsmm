@@ -175,6 +175,14 @@ This folder is to be removed (or moved) before merging.
       cost), 0 errors. coldc2 (512 MB, vs no prefetch): K=16 next tile / K=64 this tile / K=256 this tile:
         EMR 1.12/1.34/1.13, GNR 1.07/1.30/1.11, Zen5 1.19/1.51/1.17, CWF 1.39/1.27/1.09,
         RPL-P 1.13/1.16/1.07, RPL-E 1.24/1.19/1.05, LNL-P 1.00/1.09/1.08, LNL-E 1.12/1.17/1.06.
+  PR #1139 review fixes, round 2:
+      - VL512 tiles with 5-8 M vectors (e.g. skx 80x30x16 -> 80x5) failed the debug-only (!NDEBUG) M-block check of
+        avx512_microkernel_nofsdbcst (max 4). The kernel itself handles them (SDE-validated in release builds), so the
+        check now allows up to 8 vectors for plain F32/F64 (no extra A/B vregs) when m*n + m + 1 <= 32.
+      - forced plans: row blocks with rows % vlen != 0 (and rows < M) rejected if ALIGN_A/ALIGN_C is set (following
+        tiles would be misaligned for VMOVAPS); N clamped to the chosen layout's limit, AREG only if it allows more
+        columns than legacy (before: 32x4 on AVX2 picked AREG with the legacy N limit -> REG_BLOCK error).
+      - check_sde.sh: exit code of SDE/gemm_kernel propagated (not only incomplete output).
       Original plan notes:
       Wiring: plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
       when env set; plan_legacy memsets). Kernel driver generator_gemm_sse_avx_avx2_avx512.c: load_C call (~1444)
