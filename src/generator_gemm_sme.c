@@ -2950,8 +2950,10 @@ LIBXSMM_API_INLINE void libxsmm_sme_brza_group( libxsmm_sme_ctx* x, const libxsm
   libxsmm_sme_alu_reg( c, LIBXSMM_AARCH64_INSTR_GP_SUB_SR, LIBXSMM_SME_X_T1, LIBXSMM_SME_X_T1, LIBXSMM_SME_X_T0, 0 );
   libxsmm_aarch64_instruction_alu_move( c, LIBXSMM_AARCH64_INSTR_GP_STR_I_OFF, LIBXSMM_SME_X_WS, LIBXSMM_AARCH64_GP_REG_UNDEF, 16, LIBXSMM_SME_X_T1 );
   {
-    const long long l_stride[2] = { (long long)d->c1, (long long)d->c2 };
+    long long l_stride[2];
     unsigned int l_i;
+    l_stride[0] = (long long)d->c1;
+    l_stride[1] = (long long)d->c2;
     for ( l_i = 0; l_i < 2; ++l_i ) {
       libxsmm_aarch64_instruction_alu_move( c, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF, LIBXSMM_SME_X_WS, LIBXSMM_AARCH64_GP_REG_UNDEF, (int)(8 * l_i),
                                             LIBXSMM_SME_X_LGRP );
