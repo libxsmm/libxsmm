@@ -413,6 +413,8 @@ LIBXSMM_API_INLINE void libxsmm_sme_ldst( const libxsmm_sme_type* t, libxsmm_gen
                                              unsigned int nregs, unsigned int strided, unsigned int xn, int imm_vl, unsigned int pred ) {
   if ( 1 == nregs ) {
     libxsmm_aarch64_instruction_sve_move( c, store ? t->st1 : t->ld1, xn, LIBXSMM_AARCH64_GP_REG_UNDEF, imm_vl, z, pred );
+  } else if ( 2 != nregs && 4 != nregs ) {
+    LIBXSMM_HANDLE_ERROR( c, LIBXSMM_ERR_GENERAL );
   } else {
     unsigned int l_instr;
     if ( 0 != strided ) {
@@ -1069,6 +1071,7 @@ LIBXSMM_API_INLINE unsigned int libxsmm_sme_scr_bytes( const libxsmm_sme_type* t
  * buffer; stage 2 reloads them crosswise (r vectors), zips again and stores VL rows of the panel. */
 LIBXSMM_API_INLINE void libxsmm_sme_tr_ops( libxsmm_sme_ctx* x, unsigned int G, unsigned int pred ) {
   const libxsmm_sme_type* t = &x->t;
+  const unsigned int l_r = t->r;   /* same bound for both stages */
   const long long l_bcol = libxsmm_sme_bcol( x );
   unsigned int l_qlast[LIBXSMM_SME_NTRB][LIBXSMM_SME_RMAX], l_qlast_n[LIBXSMM_SME_NTRB] = { 0, 0 };
   unsigned int l_g, l_h, l_gq, l_q, l_mm, l_nn, l_i;
@@ -1088,7 +1091,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_tr_ops( libxsmm_sme_ctx* x, unsigned int G, 
       const unsigned int l_piece = LIBXSMM_SME_TDUMP * l_g + l_h;
       const unsigned int l_scr = x->scr_off + libxsmm_sme_scr_bytes( t ) * (l_piece % LIBXSMM_SME_NSCR);
       unsigned int l_st1[LIBXSMM_SME_RMAX], l_ld2[LIBXSMM_SME_SCR_VEC], l_nld2 = 0;
-      for ( l_gq = 0; l_gq < t->r; ++l_gq ) {
+      for ( l_gq = 0; l_gq < l_r; ++l_gq ) {
         const unsigned int l_qi = l_gq % LIBXSMM_SME_NTRB, l_qb = LIBXSMM_SME_Z_TR + 4 * l_qi;
         unsigned int l_lds[4], l_z, l_st;
         for ( l_q = 0; l_q < 4; ++l_q ) {
@@ -1120,7 +1123,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_tr_ops( libxsmm_sme_ctx* x, unsigned int G, 
       for ( l_mm = 0; l_mm < 4; ++l_mm ) {
         const unsigned int l_qi = l_mm % LIBXSMM_SME_NTRB, l_qb = LIBXSMM_SME_Z_TR + 4 * l_qi;
         unsigned int l_lds[LIBXSMM_SME_RMAX], l_z;
-        for ( l_gq = 0; l_gq < t->r; ++l_gq ) {
+        for ( l_gq = 0; l_gq < l_r; ++l_gq ) {
           const unsigned int l_idx = 4 * l_gq + l_mm;   /* vector of the scratch piece */
           l_lds[l_gq] = libxsmm_sme_op_begin( x );
           libxsmm_sme_add_imm( &x->opcode, LIBXSMM_SME_X_T1, LIBXSMM_SME_X_WS,
@@ -1133,9 +1136,9 @@ LIBXSMM_API_INLINE void libxsmm_sme_tr_ops( libxsmm_sme_ctx* x, unsigned int G, 
         }
         l_z = libxsmm_sme_op_begin( x );
         libxsmm_aarch64_instruction_sme2_zip( &x->opcode, t->zipr, l_qb, l_qb );
-        for ( l_gq = 0; l_gq < t->r; ++l_gq ) libxsmm_sme_op_dep( x, l_z, l_lds[l_gq], x->d_load );
+        for ( l_gq = 0; l_gq < l_r; ++l_gq ) libxsmm_sme_op_dep( x, l_z, l_lds[l_gq], x->d_load );
         libxsmm_sme_op_end( x, l_z, 1 );
-        for ( l_nn = 0; l_nn < t->r; ++l_nn ) {
+        for ( l_nn = 0; l_nn < l_r; ++l_nn ) {
           const unsigned int l_row = t->vl * l_g + t->r * l_mm + l_nn;
           const unsigned int l_st = libxsmm_sme_op_begin( x );
           libxsmm_sme_add_imm( &x->opcode, LIBXSMM_SME_X_T0, LIBXSMM_SME_X_TDST,
@@ -1145,7 +1148,7 @@ LIBXSMM_API_INLINE void libxsmm_sme_tr_ops( libxsmm_sme_ctx* x, unsigned int G, 
           libxsmm_sme_op_end( x, l_st, 0 );
           l_qlast[l_qi][l_nn] = l_st;
         }
-        l_qlast_n[l_qi] = t->r;
+        l_qlast_n[l_qi] = l_r;
       }
       for ( l_i = 0; l_i < l_nld2; ++l_i ) x->scr_last[l_piece % LIBXSMM_SME_NSCR][l_i] = l_ld2[l_i];
       x->scr_last_n[l_piece % LIBXSMM_SME_NSCR] = l_nld2;
