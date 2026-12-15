@@ -40,8 +40,10 @@ jobs:
     if: always() && needs.Measure.result != 'cancelled'
     runs-on: ubuntu-latest
     steps:
+    # aggregator and dashboard from the default branch: a stale branch must not roll back the shared site
     - uses: actions/checkout@v7
       with:
+        ref: ${{ github.event.repository.default_branch }}
         sparse-checkout: scripts/perf
     - uses: actions/download-artifact@v4
       with:

@@ -27,7 +27,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NUM = r"([0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)"
-NA_PATTERNS = ("kernel: reference", "JIT failed", "could not create a kernel")
+# a successful reference fallback exits with 254 (failed validation stays FAIL)
+NA_PATTERNS = ("JIT failed", "could not create a kernel")
 
 # tool: (binary, metric regex, unit, better, metric is total time over REPS)
 TOOLS = {
@@ -169,7 +170,7 @@ def run_case(case, reps, env, perf, timeout):
             ghz = read_ghz(csv)
         os.remove(csv)
     text = out + err
-    # 254: eltwise/equation samples fell back to a reference kernel
+    # 254: the sample fell back to a reference kernel and passed validation
     if 254 == code or any(p in text for p in NA_PATTERNS):
         return "n/a", None, None, None, None
     match = re.search(TOOLS[case.tool][1], text)
