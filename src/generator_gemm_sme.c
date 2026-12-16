@@ -565,6 +565,8 @@ LIBXSMM_API_INLINE void libxsmm_sme_prologue( libxsmm_sme_ctx* x ) {
   libxsmm_aarch64_instruction_alu_set_imm64( c, LIBXSMM_SME_X_KA, (unsigned long long)t->eb * ((0 != x->a_packed) ? x->mpad : x->lda) );
 
   libxsmm_aarch64_instruction_sm( c, LIBXSMM_AARCH64_INSTR_SME_SMSTART );
+  /* zero ZA explicitly */
+  libxsmm_aarch64_instruction_sme_zero( c, LIBXSMM_SME_ZA_ALL );
   libxsmm_aarch64_instruction_sve_pcompute( c, LIBXSMM_AARCH64_INSTR_SVE_PTRUE, LIBXSMM_SME_P_ALL, LIBXSMM_AARCH64_GP_REG_UNDEF,
                                             LIBXSMM_AARCH64_GP_WIDTH_W, LIBXSMM_AARCH64_GP_REG_UNDEF, LIBXSMM_AARCH64_SVE_PATTERN_ALL,
                                             (libxsmm_aarch64_sve_type)t->ptrue_type );
