@@ -203,7 +203,7 @@ This folder is to be removed (or moved) before merging.
         tile_sweep.sh disables them (calibration of the plain schedule) and fails on missing/invalid results.
       - bench.sh: every run validated (exit status, one finite result, error <= 1e-3), nonzero exit on any failure.
       - codegen_check.sh: ignores the caller's LIBXSMM_X86_GEMM_REGBLOCK, RB_REGBLOCK=0 (default) | default | 1.
-      - samples/xgemm/kernel_test/regblock_splitm_nt.sh (runner kernel_test_regblock.sh): forced two-strip plans, strided BR NT, padded ldc.
+      - samples/xgemm/kernel_test/regblock_splitm_nt.sh (run by kernel_test.sh): forced two-strip plans, strided BR NT, padded ldc.
       Original plan notes:
       Wiring: plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
       when env set; plan_legacy memsets). Kernel driver generator_gemm_sse_avx_avx2_avx512.c: load_C call (~1444)

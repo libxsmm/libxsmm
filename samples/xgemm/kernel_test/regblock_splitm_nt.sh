@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # x86 register blocking: forced plans with two M strips of different N widths (split-M pointer rewinds),
 # F32 NT, strided batch-reduce, padded ldc; gemm_kernel compares every output against its reference
-# (run via kernel_test_regblock.sh). Elsewhere the variables are ignored and the plain kernel is tested.
+# (run by kernel_test.sh). Elsewhere the variables are ignored and the plain kernel is tested.
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 TESTFILE=$(mktemp)

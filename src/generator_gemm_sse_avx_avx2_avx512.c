@@ -333,6 +333,8 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
   unsigned int l_n_N[2] = {0,0};       /* size of blocks */
   libxsmm_x86_rb_plan l_rb_plan;
   unsigned int l_rb_pass = 0;
+  /* labels 0/1 of the next-tile C prefetch guard, allocated on first use */
+  libxsmm_jump_label_tracker* l_pf_labels = NULL;
   unsigned int l_rb_error = 0;
   unsigned int l_rb_row = 0;           /* row/column of C the A/B/C pointers refer to between passes */
   unsigned int l_rb_col = 0;
@@ -1448,12 +1450,15 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
           const int l_pf_off = (int)(l_m_blocking * l_micro_kernel_config.datatype_size_out);
           const unsigned int l_next_h = ( l_rb_mseg + 1 < l_pass->n_mseg ) ? l_pass->mseg[l_rb_mseg+1].m_block : 0;
           if ( l_pass->mseg[l_rb_mseg].m_range > l_m_blocking ) {
-            libxsmm_jump_label_tracker* l_pf_labels = (libxsmm_jump_label_tracker*)malloc(sizeof(libxsmm_jump_label_tracker));
             if ( NULL == l_pf_labels ) {
-              LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ALLOC );
-              return;
+              l_pf_labels = (libxsmm_jump_label_tracker*)malloc(sizeof(libxsmm_jump_label_tracker));
+              if ( NULL == l_pf_labels ) {
+                LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ALLOC );
+                return;
+              }
             }
-            libxsmm_reset_jump_label_tracker( l_pf_labels );
+            l_pf_labels->label_address[0] = 0; l_pf_labels->label_source[0].ref_count = 0;
+            l_pf_labels->label_address[1] = 0; l_pf_labels->label_source[1].ref_count = 0;
             /* gp_reg_mloop holds the end row of the current tile */
             libxsmm_x86_instruction_alu_imm( io_generated_code, LIBXSMM_X86_INSTR_CMPQ, i_gp_reg_mapping->gp_reg_mloop, l_m_done );
             libxsmm_x86_instruction_jump_to_label( io_generated_code, LIBXSMM_X86_INSTR_JGE, 0, l_pf_labels );
@@ -1466,7 +1471,6 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
               libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_next_h, l_n_blocking, l_pf_off );
               libxsmm_x86_instruction_register_jump_label( io_generated_code, 1, l_pf_labels );
             }
-            free( l_pf_labels );
           } else if ( l_next_h > 0 ) {
             libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_next_h, l_n_blocking, l_pf_off );
           }
@@ -1849,6 +1853,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
     l_micro_kernel_config.rb_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY;
     libxsmm_generator_gemm_footer_nloop( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, &l_micro_kernel_config, &l_rb_desc_pass, l_n_blocking, l_n_done );
   }
+  free( l_pf_labels );
 
   /* In this case we vnni-format C from scratch */
   if (l_micro_kernel_config.vnni_format_C > 0) {
