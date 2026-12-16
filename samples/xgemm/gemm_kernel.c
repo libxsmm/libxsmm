@@ -5584,6 +5584,7 @@ int main(int argc, char* argv []) {
       printf("%f GFLOPS for libxsmm\n", ((double)((double)l_reps * (double)l_m * (double)l_n * (double)l_k * (double)l_br) * (double)l_n_threads * 2.0) / (l_runtime_libxsmm * 1.0e9));
       printf("%f GB/s\n", ((double)((double)l_reps * (((((double)l_m * (double)l_k * l_dtype_a_size) + ((double)l_k * (double)l_n * l_dtype_b_size)) * (double)l_br) + ((double)l_m * (double)l_n * l_dtype_c_size)) * (double)l_n_threads)) / (l_runtime_libxsmm * 1.0e9));
       printf("max. error: %f\n", error);
+      printf("kernel: %s\n", (0 != is_reference_kernel) ? "reference" : "jit");
 #if !defined(LIBXSMM_PARALLEL_KERNEL_TEST)
       l_retry_case = 0;
 #endif

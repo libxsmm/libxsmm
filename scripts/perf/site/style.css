@@ -1,0 +1,28 @@
+body { font: 14px/1.4 system-ui, sans-serif; margin: 0; color: #222; background: #fafafa; }
+header { display: flex; align-items: baseline; gap: 2em; padding: 0.6em 1.2em; background: #0b3d91; color: #fff; }
+header h1 { font-size: 1.2em; margin: 0; }
+header nav a { color: #fff; margin-right: 1.2em; text-decoration: none; }
+header nav a.active { border-bottom: 2px solid #fff; }
+#generated { margin-left: auto; font-size: 0.85em; opacity: 0.8; }
+main { padding: 1em 1.2em; }
+.controls { display: flex; flex-wrap: wrap; gap: 1em; align-items: center; margin-bottom: 1em; }
+.controls label { display: inline-flex; gap: 0.3em; align-items: center; }
+.controls input[type=text] { width: 14em; }
+table.grid { border-collapse: collapse; font-size: 12px; }
+table.grid th, table.grid td { border: 1px solid #ddd; padding: 2px 6px; text-align: right; white-space: nowrap; }
+table.grid th { background: #eee; position: sticky; top: 0; }
+table.grid td.id { text-align: left; font-family: monospace; }
+table.grid tr.group td { background: #dde4f0; font-weight: bold; text-align: left; }
+table.grid tr.summary td { font-weight: bold; background: #f3f3f3; }
+table.grid td.cell { cursor: pointer; min-width: 7em; }
+td.na { color: #999; }
+td.fail { background: #d33; color: #fff; }
+.small { font-size: 0.85em; color: #555; }
+.legend span { display: inline-block; margin-right: 1.2em; }
+.legend i { display: inline-block; width: 1em; height: 0.8em; margin-right: 0.3em; vertical-align: middle; }
+svg.chart { background: #fff; border: 1px solid #ddd; }
+svg.chart text { font: 11px system-ui, sans-serif; fill: #444; }
+svg.chart .axis { stroke: #999; }
+svg.chart .grid { stroke: #eee; }
+svg.chart circle { cursor: pointer; }
+.error { color: #b00; }
