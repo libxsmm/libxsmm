@@ -36,7 +36,8 @@ fi
 echo "x86 GEMM target: ${ARCH:-none}, register blocking planner: $([ "1" = "${ELIGIBLE}" ] && echo yes || echo no)"
 
 RESULT=0
-for PLAN in "16x4,7" "8x2,5" "24x3,1"; do
+# plans "<rows>x<n main>,<n tail>" within the N limits of all planner targets (SSE: 3 for 16 rows, 2 for 24 rows)
+for PLAN in "16x3,2" "8x2,5" "24x2,1"; do
   for BETA in 0 1; do
     # separate files: verbose stderr (LIBXSMM_VERBOSE) can land inside the buffered stdout result lines
     LIBXSMM_X86_GEMM_RB_PLAN=${PLAN} ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel" F32 F32 F32 F32 "${TESTFILE}" 1 ${BETA} 0 0 0 1 0 0 0 strdbr 5 ${BETA} 1 1 0 > "${OUTFILE}" 2> "${ERRFILE}"
@@ -54,13 +55,35 @@ for PLAN in "16x4,7" "8x2,5" "24x3,1"; do
         echo "ERROR: plan ${PLAN} beta=${BETA}: missing, repeated, or inaccurate results"
         exit 1
       fi
-      # planner targets: one plan per shape, and at least one with M strips of different N blocks ("[n off+range/block: m off+...")
-      if [ "1" = "${ELIGIBLE}" ] && ! awk -v n="${NSHAPES}" '/^LIBXSMM_X86_GEMM_RB:/ {
-             ++plans; np = split($0, p, "\\[n "); split("", nb)
-             for (i = 2; i <= np; ++i) { split(p[i], a, "[/:]"); split(p[i], b, "m "); split(b[2], c, "+"); nb[c[1]] = a[2] }
-             for (x in nb) for (y in nb) if (x != y && nb[x] != nb[y]) found = 1 }
-           END { exit (!found || plans != n) }' "${ERRFILE}"; then
-        echo "ERROR: plan ${PLAN} beta=${BETA}: missing plans or no kernel with M strips of different N blocks"
+      # planner targets: per kernel exactly the requested plan ("[n off+range/block: m off+range/block<flags>]"), i.e., strips
+      # of <rows> rows plus the remainder, each covering N with the equalized blocks of its N cap; at least one split-M kernel
+      if [ "1" = "${ELIGIBLE}" ] && ! awk -v n="${NSHAPES}" -v plan="${PLAN}" '
+           function lo(N, cap) { return int(N / (int((N - 1) / cap) + 1)) }
+           function hi(N, cap,  ch) { ch = int((N - 1) / cap) + 1; return (N % ch) ? lo(N, cap) + 1 : lo(N, cap) }
+           BEGIN { split(plan, q, /[x,]/); R = q[1] + 0; C0 = q[2] + 0; C1 = q[3] + 0 }
+           /^LIBXSMM_X86_GEMM_RB:/ {
+             ++plans; match($0, /M=[0-9]+/); M = substr($0, RSTART + 2, RLENGTH - 2) + 0
+             match($0, /N=[0-9]+/); N = substr($0, RSTART + 2, RLENGTH - 2) + 0
+             split("", off); split("", rng); split("", hgt); split("", cap); split("", cover); split("", wmax); ok = 1
+             full = int(M / R) * R; ns = 0
+             if (full > 0) { off[++ns] = 0; rng[ns] = full; hgt[ns] = R; cap[ns] = C0 }
+             if (M > full) { off[++ns] = full; rng[ns] = M - full; hgt[ns] = M - full; cap[ns] = C1 }
+             np = split($0, p, "\\[n ")
+             for (i = 2; i <= np; ++i) {
+               if (2 != split(p[i], t, " m ")) ok = 0
+               split(p[i], d, /[^0-9]+/); s = 0
+               for (j = 1; j <= ns; ++j) if (off[j] == d[4] + 0) s = j
+               if (0 == s || d[5] + 0 != rng[s] || d[6] + 0 != hgt[s]) ok = 0
+               if (0 != s) {
+                 b = d[3] + 0; cover[s] += d[2]; if (b > wmax[s]) wmax[s] = b
+                 if ((b != lo(N, cap[s]) && b != hi(N, cap[s])) || (d[2] % b)) ok = 0
+               }
+             }
+             for (j = 1; j <= ns; ++j) if (cover[j] != N || wmax[j] != hi(N, cap[j])) ok = 0
+             if (!ok) { print "unexpected plan: " $0; bad = 1 }
+             if (2 == ns && wmax[1] != wmax[2]) found = 1 }
+           END { exit (bad || !found || plans != n) }' "${ERRFILE}"; then
+        echo "ERROR: plan ${PLAN} beta=${BETA}: kernels do not use the requested plan (or no split-M kernel)"
         exit 1
       fi
     fi
