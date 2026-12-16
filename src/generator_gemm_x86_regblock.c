@@ -579,7 +579,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
         l_best_score = l_score;
         l_n_best = l_n_cand;
         l_best[0] = l_cand[0];
-        l_best[1] = l_cand[1];
+        if ( l_n_cand > 1 ) l_best[1] = l_cand[1];
       }
     }
   }
