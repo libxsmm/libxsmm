@@ -18,6 +18,7 @@ for M in 21 37 45; do
 done
 
 export LIBXSMM_X86_GEMM_REGBLOCK=1
+export LIBXSMM_X86_GEMM_RB_VERBOSE=1
 RESULT=0
 for PLAN in "16x4,7" "8x2,5" "24x3,1"; do
   for BETA in 0 1; do
@@ -32,6 +33,15 @@ for PLAN in "16x4,7" "8x2,5" "24x3,1"; do
              key = $5" "$6" "$7; ++count[key]; ++lines; if ($16 !~ /^[0-9.]+$/ || ($16 + 0) >= 0.000012) bad = 1 }
            END { for (key in count) if (1 != count[key]) bad = 1; exit (bad || lines != n) }' "${OUTFILE}"; then
         echo "ERROR: plan ${PLAN} beta=${BETA}: missing, repeated, or inaccurate results"
+        exit 1
+      fi
+      # x86 prints the plans: at least one kernel must have M strips with different N blocks ("[n off+range/block: m off+...")
+      if grep -q "^LIBXSMM_X86_GEMM_RB:" "${ERRFILE}" && ! awk '/^LIBXSMM_X86_GEMM_RB:/ {
+             np = split($0, p, "\\[n "); split("", nb)
+             for (i = 2; i <= np; ++i) { split(p[i], a, "[/:]"); split(p[i], b, "m "); split(b[2], c, "+"); nb[c[1]] = a[2] }
+             for (x in nb) for (y in nb) if (x != y && nb[x] != nb[y]) found = 1 }
+           END { exit !found }' "${ERRFILE}"; then
+        echo "ERROR: plan ${PLAN} beta=${BETA}: no kernel with M strips of different N blocks"
         exit 1
       fi
     fi

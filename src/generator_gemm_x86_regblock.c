@@ -443,9 +443,10 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb
   const unsigned int l_vlen = i_micro_kernel_config->vector_length;
   const unsigned int l_k = (unsigned int)i_xgemm_desc->k;
   const unsigned int l_acck = libxsmm_generator_gemm_x86_rb_acck_on( i_uarch, l_k );
-  /* add_C emits VEX code; the product sum is rounded (and may overflow) before C is added, see documentation/libxsmm_mm.md */
+  /* add_C emits VEX code; the product sum is rounded (and may overflow) before C is added, see documentation/libxsmm_mm.md.
+     K=0 keeps C as is: +0 accumulators would turn a -0 in C into +0 */
   const unsigned int l_clate = ( ((NULL == l_env_clate) || (0 != atoi(l_env_clate))) && (0 == (LIBXSMM_GEMM_FLAG_BETA_0 & i_xgemm_desc->flags)) &&
-                                 (0 == i_micro_kernel_config->fused_colbias) && (i_uarch->isa != LIBXSMM_X86_RB_ISA_SSE) ) ? 1 : 0;
+                                 (0 == i_micro_kernel_config->fused_colbias) && (i_uarch->isa != LIBXSMM_X86_RB_ISA_SSE) && (l_k > 0) ) ? 1 : 0;
   const unsigned int l_cpf_env = ( NULL != l_env_cpf ) ? (unsigned int)atoi(l_env_cpf) : 3;
   /* 1: current tile (needs a K loop to hide the latency), 2: next M tile, 3 (default): by K. Cold-C bench (EMR/GNR/Zen5,
      C from memory): K >= 64 this tile +12-52%, K = 16 next tile +10-24%, K = 4 next tile -5..-11%; hot C <= 1% cost */

@@ -1450,6 +1450,15 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
           const int l_pf_off = (int)(l_m_blocking * l_micro_kernel_config.datatype_size_out);
           const unsigned int l_next_h = ( l_rb_mseg + 1 < l_pass->n_mseg ) ? l_pass->mseg[l_rb_mseg+1].m_block : 0;
           if ( l_pass->mseg[l_rb_mseg].m_range > l_m_blocking ) {
+            /* upper bound of the guard: cmp, jge, jmp, and one prefetch per C cache line of both tile heights (<= 16 bytes each) */
+            const unsigned int l_pf_bytes = 16 * ( 3 + l_n_blocking * ( LIBXSMM_UPDIV( l_m_blocking * l_micro_kernel_config.datatype_size_out, 64 ) +
+                                                                          LIBXSMM_UPDIV( l_next_h * l_micro_kernel_config.datatype_size_out, 64 ) ) );
+            if ( (io_generated_code->code_type > 1) && ((io_generated_code->buffer_size < io_generated_code->code_size) ||
+                                                        (io_generated_code->buffer_size - io_generated_code->code_size < l_pf_bytes)) ) {
+              free( l_pf_labels );
+              LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_BUFFER_TOO_SMALL );
+              return;
+            }
             if ( NULL == l_pf_labels ) {
               l_pf_labels = (libxsmm_jump_label_tracker*)malloc(sizeof(libxsmm_jump_label_tracker));
               if ( NULL == l_pf_labels ) {
