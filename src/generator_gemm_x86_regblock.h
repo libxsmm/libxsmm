@@ -31,7 +31,6 @@ typedef struct libxsmm_x86_rb_mseg {
   unsigned int layout;
   unsigned int clate; /* beta=1 as beta=0 plus C added after the K loop (libxsmm_generator_gemm_x86_rb_add_C) */
   unsigned int c_prefetch; /* C prefetch at tile start: 1 = this tile, 2 = next M tile */
-  unsigned int kdisp; /* micro_kernel_config.rb_kdisp */
 } libxsmm_x86_rb_mseg;
 
 /* columns [n_off, n_off+n_range) are processed by a runtime loop with blocks of n_block columns;
@@ -61,7 +60,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_legacy( libxs
                                                                            const unsigned int                 i_n_N[2],
                                                                            const unsigned int                 i_n_n[2] );
 
-/* register blocking plan: planner if LIBXSMM_X86_GEMM_REGBLOCK is set and the kernel qualifies, legacy otherwise */
+/* register blocking plan: planner if the kernel qualifies (LIBXSMM_X86_GEMM_REGBLOCK=0 disables), legacy otherwise */
 LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxsmm_x86_rb_plan*               o_plan,
                                                                            const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                                            const libxsmm_gemm_descriptor*     i_xgemm_desc,

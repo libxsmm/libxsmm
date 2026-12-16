@@ -364,8 +364,10 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_is_applicable( con
                                     LIBXSMM_GEMM_FLAG_VNNI_A | LIBXSMM_GEMM_FLAG_VNNI_B | LIBXSMM_GEMM_FLAG_TRANS_A | LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK;
   const libxsmm_datatype l_dt = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc_orig->datatype );
   if ( ((i_arch < LIBXSMM_X86_AVX2) || (i_arch > LIBXSMM_X86_AVX2_SRF)) &&
-       ((i_arch < LIBXSMM_X86_AVX512_VL256_SKX) || (i_arch > LIBXSMM_X86_AVX512_GNR) || (i_arch == LIBXSMM_X86_AVX512_VL128_SKX)) ) return 0;
+       ((i_arch < LIBXSMM_X86_AVX512_VL256_SKX) || (i_arch > LIBXSMM_X86_AVX512_ACE2_HPC) || (i_arch == LIBXSMM_X86_AVX512_VL128_SKX)) ) return 0;
   if ( (l_dt != LIBXSMM_DATATYPE_F32) && (l_dt != LIBXSMM_DATATYPE_F64) ) return 0;
+  /* F32/F64 never take AMX; on ACE2_HPC they use the TOP1PS/TOP1PD outer-product kernel */
+  if ( libxsmm_x86_is_ace_hpc_gemm( i_arch, i_xgemm_desc_orig ) != 0 ) return 0;
   if ( l_dt != (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc_orig->datatype ) ) return 0;
   if ( (i_xgemm_desc_orig->flags & l_excl_flags) != 0 ) return 0;
   if ( libxsmm_is_runtime_set_ld_gemm( i_xgemm_desc_orig ) != 0 ) return 0;
@@ -402,7 +404,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_add_C( libxsmm_generated_c
   }
 }
 
-/* K-loop options of the planner, on by default (LIBXSMM_X86_GEMM_RB_ACCK=0 / _CLATE=0 / _CPF=0 disable; _KDISP=1 enables) */
+/* K-loop options of the planner, on by default (LIBXSMM_X86_GEMM_RB_ACCK=0 / _CLATE=0 / _CPF=0 disable) */
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb_plan*               io_plan,
                                                                   const libxsmm_x86_rb_uarch*        i_uarch,
                                                                   const libxsmm_micro_kernel_config* i_micro_kernel_config,
@@ -410,8 +412,6 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb
   const char *const l_env_acck = getenv("LIBXSMM_X86_GEMM_RB_ACCK");
   const char *const l_env_clate = getenv("LIBXSMM_X86_GEMM_RB_CLATE");
   const char *const l_env_cpf = getenv("LIBXSMM_X86_GEMM_RB_CPF");
-  const char *const l_env_kdisp = getenv("LIBXSMM_X86_GEMM_RB_KDISP");
-  const unsigned int l_kdisp = ( (NULL != l_env_kdisp) && (0 != atoi(l_env_kdisp)) && (i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX2) ) ? 1 : 0;
   const unsigned int l_vlen = i_micro_kernel_config->vector_length;
   const unsigned int l_k = (unsigned int)i_xgemm_desc->k;
   /* K <= 23 is fully unrolled and already uses the acc sets; for tiny K the extra zero/reduce costs (EMR: K=1 0.77x) */
@@ -432,7 +432,6 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb
       /* the extra add per accumulator costs throughput-bound tiles at small K (LNL-P K=4, >= 8 accs: down to 0.83x) */
       l_seg->clate = ( (l_clate != 0) && ((l_accs < 8) || (l_k >= 16)) ) ? 1 : 0;
       l_seg->c_prefetch = l_cpf;
-      l_seg->kdisp = l_kdisp;
     }
   }
 }
@@ -473,7 +472,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   unsigned int l_n_best = 0, l_mv, l_max_vecs, l_n_uarch, l_u, l_t;
   double l_best_score = -1.0;
 
-  if ( (NULL == l_env) || (0 == atoi(l_env)) || (l_vlen == 0) ||
+  if ( ((NULL != l_env) && (0 == atoi(l_env))) || (l_vlen == 0) ||
        (libxsmm_generator_gemm_x86_rb_is_applicable( i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, i_arch ) == 0) ) {
     return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
   }

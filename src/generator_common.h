@@ -1750,10 +1750,6 @@ LIBXSMM_EXTERN_C typedef struct libxsmm_micro_kernel_config {
 
   /* x86 SIMD register layout of the current M block (generator_gemm_x86_regblock.h), 0: historic layout */
   unsigned int rb_layout;
-  /* rb_kdisp != 0: microkernels address A/B with rb_a_disp/rb_b_disp and leave the pointer advance to the K loop */
-  unsigned int rb_kdisp;
-  int rb_a_disp;
-  int rb_b_disp;
 } libxsmm_micro_kernel_config;
 
 /* structure for storing the current gp reg mapping */

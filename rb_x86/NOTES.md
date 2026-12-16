@@ -45,7 +45,8 @@ This folder is to be removed (or moved) before merging.
   N equalized per strip. Keeps the legacy plan unless modeled cost < 0.95 x legacy.
 - Phase 2b: AVX2 AREG layout (micro_kernel_config.rb_layout): A vectors in regs 0..m-1, single B broadcast
   reg m, acc 16-n*m.. -> n_max 14/6/4/2 for m=1/2/3/4 (legacy B-in-regs: 7/4/3/3).
-- Env: LIBXSMM_X86_GEMM_REGBLOCK=1 planner, LIBXSMM_X86_GEMM_RB_PLAN="<rows>x<n>[,<n2>]" force (layout AREG if
+- Env: LIBXSMM_X86_GEMM_REGBLOCK planner (default on, =0 legacy plans; codegen_check vs baseline needs =0),
+  LIBXSMM_X86_GEMM_RB_PLAN="<rows>x<n>[,<n2>]" force (layout AREG if
   n > legacy limit), LIBXSMM_X86_GEMM_RB_VERBOSE=1 print plans ("m" masked, "a" AREG).
 - Tools: bench.sh (interleaved base/new best-of-RB_ROUNDS, gemm_kernel file mode with error check),
   tile_sweep.sh (forced single-tile plans per layout/m/n/K -> calibration data), shapes/{square,mrem,small_mnk}.txt.
@@ -151,7 +152,7 @@ This folder is to be removed (or moved) before merging.
   4c. KDISP (22a79a73b, env LIBXSMM_X86_GEMM_RB_KDISP=1, AVX2 F32/F64 legacy + AREG microkernels): A/B addressed with
       k*lda / k*ldb displacements, one pointer add per K block instead of 2 per K step. Correct (native, NN/NT, beta 0/1).
       Neutral (kdisp/: ARL P/E 0.99-1.00, CWF 1.00, TWL 0.99-1.01 noise) -> the 2 adds per K step do not limit
-      modern front ends. Kept as opt-in, not extended to AVX-512.
+      modern front ends. Removed again (code and env).
   C prefetch, cold-C benchmark (rb_x86/cold_c.c + cluster_coldc.sh, shapes/coldc.txt: M 16-128, N 4-32, K 4-256,
       one kernel, hot A/B, C cycled in random order through 16 MB (L3) or 512 MB (memory)):
       - main vs branch without prefetch (cold): ~1.00-1.10 (gains of CLATE/planner carry over).
