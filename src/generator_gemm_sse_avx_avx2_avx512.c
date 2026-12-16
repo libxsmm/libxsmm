@@ -1471,6 +1471,10 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
               libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_next_h, l_n_blocking, l_pf_off );
               libxsmm_x86_instruction_register_jump_label( io_generated_code, 1, l_pf_labels );
             }
+            if ( 0 != io_generated_code->last_error ) {
+              free( l_pf_labels );
+              return;
+            }
           } else if ( l_next_h > 0 ) {
             libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_next_h, l_n_blocking, l_pf_off );
           }

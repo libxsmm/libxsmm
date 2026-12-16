@@ -5,7 +5,8 @@
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 TESTFILE=$(mktemp)
-trap 'rm -f "${TESTFILE}"' EXIT
+OUTFILE=$(mktemp)
+trap 'rm -f "${TESTFILE}" "${OUTFILE}"' EXIT
 
 for M in 21 37 45; do
   for N in 5 13 24; do
@@ -19,10 +20,19 @@ export LIBXSMM_X86_GEMM_REGBLOCK=1
 RESULT=0
 for PLAN in "16x4,7" "8x2,5" "24x3,1"; do
   for BETA in 0 1; do
-    LIBXSMM_X86_GEMM_RB_PLAN=${PLAN} ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel" F32 F32 F32 F32 "${TESTFILE}" 1 ${BETA} 0 0 0 1 0 0 0 strdbr 5 ${BETA} 1 1 0
+    LIBXSMM_X86_GEMM_RB_PLAN=${PLAN} ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel" F32 F32 F32 F32 "${TESTFILE}" 1 ${BETA} 0 0 0 1 0 0 0 strdbr 5 ${BETA} 1 1 0 > "${OUTFILE}" 2>&1
     RC=$?
+    cat "${OUTFILE}"
     # 254: correct results from the reference kernel (no JIT kernel on this platform), reported as REFER by tool_pexec
-    if [ "254" = "${RC}" ]; then RESULT=254; elif [ "0" != "${RC}" ]; then exit ${RC}; fi
+    if [ "254" = "${RC}" ]; then RESULT=254; elif [ "0" != "${RC}" ]; then exit ${RC}; else
+      # JIT: exactly one result per shape within the F32 tolerance (a retried case reports its shape twice)
+      if ! awk -v n="$(wc -l < "${TESTFILE}")" '$1 == "F32" && NF >= 16 { key = $5" "$6" "$7; ++count[key]; ++lines;
+             if ($16 !~ /^[0-9.]+$/ || ($16 + 0) >= 0.000012) bad = 1 }
+           END { for (key in count) if (1 != count[key]) bad = 1; exit (bad || lines != n) }' "${OUTFILE}"; then
+        echo "ERROR: plan ${PLAN} beta=${BETA}: missing, repeated, or inaccurate results"
+        exit 1
+      fi
+    fi
   done
 done
 exit ${RESULT}

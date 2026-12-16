@@ -4524,6 +4524,13 @@ void libxsmm_x86_instruction_jump_to_label( libxsmm_generated_code*     io_gener
     return;
   }
 
+  /* a jump takes at most 6 bytes */
+  if ( (io_generated_code->code_type > 1) && ((io_generated_code->buffer_size < io_generated_code->code_size) ||
+                                              (io_generated_code->buffer_size - io_generated_code->code_size < 6)) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_BUFFER_TOO_SMALL );
+    return;
+  }
+
   /* add addr at current position and instruction to tracking structure */
   l_pos = io_jump_label_tracker->label_source[i_label_no].ref_count;
   io_jump_label_tracker->label_source[i_label_no].instr_type[l_pos] = i_jmp_instr;
