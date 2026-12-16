@@ -22,24 +22,34 @@ fi
 
 TMP=$(mktemp -d)
 ROUNDS=${RB_ROUNDS:-3}
-run() { # $1: tree, $2: env, $3: shape file; drops failed or non-finite measurements
-  env $2 taskset -c "${CPU}" "$1/samples/xgemm/gemm_kernel" ${DT} ${DT} ${DT} ${DT} "$3" 1 "${BETA}" 0 0 "${TA}" "${TB}" 0 0 0 \
-    nobr 1 0 "${REPS}" 1 2>&1 | tee -a "${TMP}/raw.txt" | awk -v dt=${DT} '$1==dt && NF>=16 && ($14+0) > 0 && $14 !~ /inf|nan/ { print $5,$6,$7,$8,$9,$10,$14,$16 }'
+FAIL=0
+run() { # $1: tree, $2: env, $3: shape file, $4: result file; fails unless the run gives one finite, correct result
+  local OUT RC=0
+  OUT=$(set -o pipefail; env $2 taskset -c "${CPU}" "$1/samples/xgemm/gemm_kernel" ${DT} ${DT} ${DT} ${DT} "$3" 1 "${BETA}" 0 0 "${TA}" "${TB}" 0 0 0 \
+    nobr 1 0 "${REPS}" 1 2>&1 | tee -a "${TMP}/raw.txt") || RC=$?
+  echo "${OUT}" | awk -v dt=${DT} '$1==dt && NF>=16 { print $5,$6,$7,$8,$9,$10,$14,$16 }' > "${TMP}/run.txt"
+  if [ "${RC}" != "0" ] || [ "$(wc -l < "${TMP}/run.txt")" != "1" ] || \
+     ! awk '($7+0) > 0 && $7 !~ /inf|nan/ && $8 !~ /inf|nan/ && ($8+0) <= 1e-3 { ok = 1 } END { exit !ok }' "${TMP}/run.txt"; then
+    return 1
+  fi
+  cat "${TMP}/run.txt" >> "$4"
 }
 # per shape, alternate base/new for ROUNDS rounds and keep the best of each (laptops throttle, WSL migrates vCPUs)
 while read -r LINE; do
   [ -z "${LINE}" ] && continue
   echo "${LINE}" > "${TMP}/shape.txt"
   : > "${TMP}/b.txt"; : > "${TMP}/n.txt"
+  OK=1
   for R in $(seq 1 "${ROUNDS}"); do
-    run "${BASE}" "${RB_ENV_BASE}" "${TMP}/shape.txt" >> "${TMP}/b.txt"
-    run "${ROOT}" "${RB_ENV_NEW}" "${TMP}/shape.txt" >> "${TMP}/n.txt"
+    run "${BASE}" "${RB_ENV_BASE}" "${TMP}/shape.txt" "${TMP}/b.txt" || OK=0
+    run "${ROOT}" "${RB_ENV_NEW}" "${TMP}/shape.txt" "${TMP}/n.txt" || OK=0
   done
   B=$(sort -k7,7gr "${TMP}/b.txt" | head -1); N=$(sort -k7,7gr "${TMP}/n.txt" | head -1)
-  if [ -n "${B}" ] && [ -n "${N}" ]; then
+  if [ "${OK}" = "1" ] && [ -n "${B}" ] && [ -n "${N}" ]; then
     echo "${B} ${N}" >> "${TMP}/pairs.txt"
   else
-    echo "${LINE} FAILED (base: ${B:-none}, new: ${N:-none})" >> "${TMP}/failed.txt"
+    echo "${LINE} FAILED (a run failed, gave no/several results or a wrong result; best base: ${B:-none}, new: ${N:-none})" >> "${TMP}/failed.txt"
+    FAIL=1
   fi
 done < "${SHAPES}"
 if [ -n "${RB_RAW}" ]; then cp "${TMP}/raw.txt" "${RB_RAW}"; fi
@@ -49,5 +59,6 @@ awk '
   { err = ($8 > $16) ? $8 : $16; r = $15/$7; s += log(r); n++;
     if (err > 1e-3) bad++;
     printf("%5i %5i %5i %5i %5i %5i %9.2f %9.2f %6.3f%s\n", $1,$2,$3,$4,$5,$6,$7,$15,r,(err > 1e-3) ? "  ERROR" : "") }
-  END { if (n > 0) printf("geomean new/base: %.4f over %i shapes, errors: %i\n", exp(s/n), n, bad) }' "${TMP}/pairs.txt"
+  END { if (n > 0) printf("geomean new/base: %.4f over %i shapes, errors: %i\n", exp(s/n), n, bad); exit (bad > 0) }' "${TMP}/pairs.txt" || FAIL=1
 rm -rf "${TMP}"
+exit ${FAIL}

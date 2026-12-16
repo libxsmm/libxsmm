@@ -191,6 +191,19 @@ This folder is to be removed (or moved) before merging.
         tiles would be misaligned for VMOVAPS); N clamped to the chosen layout's limit, AREG only if it allows more
         columns than legacy (before: 32x4 on AVX2 picked AREG with the legacy N limit -> REG_BLOCK error).
       - check_sde.sh: exit code of SDE/gemm_kernel propagated (not only incomplete output).
+  PR #1139 review fixes, round 3 (review on 7987ae314):
+      - kept by decision: planner default-on (#3) and DMR/ACE1/ACE2 (#11, SDE-validated, now in check_sde defaults);
+        CLATE default-on (#1) with the numerics (rounding, A*B overflow before C) documented in libxsmm_mm.md.
+      - M=0/N=0: empty plan (legacy emitter read mseg[-1] for M=0, planner divided by n_cap=0 for N=0).
+      - C prefetch mode 2: cmp gp_reg_mloop/jge skips the same-height hint on a segment's last tile; then the next
+        segment's first tile (its height) or nothing after the last segment.
+      - cost model: single-vector AVX-512 candidates scored with the ACCK acc sets for K > 23 (uarch.acck), legacy
+        estimate without. Default codegen changes vs 7987ae314: K=23 (prefetch guard) and narrow-N K>23 AVX-512 plans.
+      - libxsmm_compute_equalized_blocking: ranges in O(1) (same values); forced plans get the K-loop options,
+        tile_sweep.sh disables them (calibration of the plain schedule) and fails on missing/invalid results.
+      - bench.sh: every run validated (exit status, one finite result, error <= 1e-3), nonzero exit on any failure.
+      - codegen_check.sh: ignores the caller's LIBXSMM_X86_GEMM_REGBLOCK, RB_REGBLOCK=0 (default) | default | 1.
+      - samples/xgemm/kernel_test/regblock_splitm_nt.sh (runner kernel_test_regblock.sh): forced two-strip plans, strided BR NT, padded ldc.
       Original plan notes:
       Wiring: plan field `clate` (header generator_gemm_x86_regblock.h, set in plan_create
       when env set; plan_legacy memsets). Kernel driver generator_gemm_sse_avx_avx2_avx512.c: load_C call (~1444)

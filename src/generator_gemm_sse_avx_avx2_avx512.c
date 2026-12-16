@@ -1441,9 +1441,35 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
           libxsmm_generator_initialize_avx512_mask( io_generated_code, i_gp_reg_mapping->gp_reg_help_2, 7, l_mask_count, LIBXSMM_DATATYPE_I32 );
         }
 
-        if ( l_pass->mseg[l_rb_mseg].c_prefetch != 0 ) {
-          libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_n_blocking,
-                                                    (2 == l_pass->mseg[l_rb_mseg].c_prefetch) ? (int)(l_m_blocking * l_micro_kernel_config.datatype_size_out) : 0 );
+        if ( 1 == l_pass->mseg[l_rb_mseg].c_prefetch ) {
+          libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_n_blocking, 0 );
+        } else if ( 2 == l_pass->mseg[l_rb_mseg].c_prefetch ) {
+          /* next M tile: this segment's height while tiles remain, then the next segment's first tile (none after the last) */
+          const int l_pf_off = (int)(l_m_blocking * l_micro_kernel_config.datatype_size_out);
+          const unsigned int l_next_h = ( l_rb_mseg + 1 < l_pass->n_mseg ) ? l_pass->mseg[l_rb_mseg+1].m_block : 0;
+          if ( l_pass->mseg[l_rb_mseg].m_range > l_m_blocking ) {
+            libxsmm_jump_label_tracker* l_pf_labels = (libxsmm_jump_label_tracker*)malloc(sizeof(libxsmm_jump_label_tracker));
+            if ( NULL == l_pf_labels ) {
+              LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ALLOC );
+              return;
+            }
+            libxsmm_reset_jump_label_tracker( l_pf_labels );
+            /* gp_reg_mloop holds the end row of the current tile */
+            libxsmm_x86_instruction_alu_imm( io_generated_code, LIBXSMM_X86_INSTR_CMPQ, i_gp_reg_mapping->gp_reg_mloop, l_m_done );
+            libxsmm_x86_instruction_jump_to_label( io_generated_code, LIBXSMM_X86_INSTR_JGE, 0, l_pf_labels );
+            libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_n_blocking, l_pf_off );
+            if ( l_next_h > 0 ) {
+              libxsmm_x86_instruction_jump_to_label( io_generated_code, LIBXSMM_X86_INSTR_JMP, 1, l_pf_labels );
+            }
+            libxsmm_x86_instruction_register_jump_label( io_generated_code, 0, l_pf_labels );
+            if ( l_next_h > 0 ) {
+              libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_next_h, l_n_blocking, l_pf_off );
+              libxsmm_x86_instruction_register_jump_label( io_generated_code, 1, l_pf_labels );
+            }
+            free( l_pf_labels );
+          } else if ( l_next_h > 0 ) {
+            libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_next_h, l_n_blocking, l_pf_off );
+          }
         }
         if ( l_pass->mseg[l_rb_mseg].clate != 0 ) {
           libxsmm_gemm_descriptor l_rb_desc_beta0 = *l_xgemm_desc;

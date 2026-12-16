@@ -6,7 +6,7 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "${HERE}/.." && pwd)
 SDE=${RB_SDE:-$(ls -d /swtools/sde/sde-*/sde64 2>/dev/null | tail -1)}
-SHAPES=$1; TARGETS=${2:-"skx clx cpx spr gnr avx512_vl256 avx512_vl256_clx avx512_vl256_cpx"}
+SHAPES=$1; TARGETS=${2:-"skx clx cpx spr gnr dmr ace1 ace2 avx512_vl256 avx512_vl256_clx avx512_vl256_cpx"}
 if [ ! -f "${SHAPES}" ]; then SHAPES="${HERE}/shapes/${SHAPES}.txt"; fi
 make -s -C "${ROOT}/samples/xgemm" gemm_kernel > /dev/null
 FAIL=0

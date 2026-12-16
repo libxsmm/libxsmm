@@ -131,6 +131,7 @@ typedef struct libxsmm_x86_rb_uarch {
   double areg_f;      /* factor on the K-step time of AREG tiles with at least 2 vectors */
   double fp_uops;     /* uops per accumulator update: 1 (FMA) or 2 (mul + add) */
   double b_shuf;      /* shuffles per B column and K step (SSE F32 broadcast), one shuffle per cycle */
+  unsigned int acck;  /* single-vector tiles get the ACCK accumulator sets also in a K loop (K > 23) */
 } libxsmm_x86_rb_uarch;
 
 #define LIBXSMM_X86_RB_MAX_UARCH 2
@@ -149,7 +150,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_avx2_params( libxsmm_x
                                                                        double i_areg_k, double i_strm_k ) {
   o_uarch->fma_ipc = i_fma_ipc; o_uarch->fma_lat = i_fma_lat; o_uarch->ld_ipc = i_ld_ipc; o_uarch->width = i_width;
   o_uarch->c_per_acc = i_c_per_acc; o_uarch->tile_const = 0.0; o_uarch->areg_k = i_areg_k; o_uarch->strm_k = i_strm_k;
-  o_uarch->areg_f = 1.0; o_uarch->fp_uops = 1.0; o_uarch->b_shuf = 0.0;
+  o_uarch->areg_f = 1.0; o_uarch->fp_uops = 1.0; o_uarch->b_shuf = 0.0; o_uarch->acck = 0;
 }
 
 /* models of the core types the code of i_arch runs on; returns their number. AVX2 parameters are effective values
@@ -227,8 +228,10 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm
   const double l_ld = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_SSE) && (i_m_vecs > 1) ) ? (double)((i_m_vecs - 1) * i_n + 1 + i_n) : (double)(i_m_vecs + i_n);
   const double l_uops = l_fma * i_uarch->fp_uops + l_ld + (double)i_n * i_uarch->b_shuf + 2.0 + ((i_mask != 0) ? i_uarch->mask_uops : 0.0);
   /* the AVX-512 single-vector kernel rotates over extra accumulator sets to hide the FMA latency; in a K loop
-     the sets are reduced at the end of every unrolled body, which serializes again (measured on EMR) */
-  const double l_acc_sets = ( ((i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256)) && (i_m_vecs == 1) && (i_k <= 23) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
+     the sets are reduced at the end of every unrolled body, which serializes again (measured on EMR), unless ACCK
+     keeps them across the whole K loop */
+  const double l_acc_sets = ( ((i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256)) && (i_m_vecs == 1) &&
+                              ((i_k <= 23) || (0 != i_uarch->acck) || (LIBXSMM_X86_RB_LAYOUT_ACCK == i_layout)) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
   double l_t_k = l_fma / i_uarch->fma_ipc;
   l_t_k = LIBXSMM_MAX( l_t_k, l_ld / i_uarch->ld_ipc );
   l_t_k = LIBXSMM_MAX( l_t_k, (double)i_n * i_uarch->b_shuf );
@@ -423,20 +426,24 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_add_C( libxsmm_generated_c
   }
 }
 
+/* K <= 23 is fully unrolled and already uses the acc sets; for tiny K the extra zero/reduce costs (EMR: K=1 0.77x) */
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_acck_on( const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_k ) {
+  const char *const l_env_acck = getenv("LIBXSMM_X86_GEMM_RB_ACCK");
+  return ( ((NULL == l_env_acck) || (0 != atoi(l_env_acck))) && (i_k > 23) &&
+           ((i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256)) ) ? 1 : 0;
+}
+
 /* K-loop options of the planner, on by default (LIBXSMM_X86_GEMM_RB_ACCK=0 / _CLATE=0 / _CPF=0 disable) */
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb_plan*               io_plan,
                                                                   const libxsmm_x86_rb_uarch*        i_uarch,
                                                                   const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                                   const libxsmm_gemm_descriptor*     i_xgemm_desc ) {
-  const char *const l_env_acck = getenv("LIBXSMM_X86_GEMM_RB_ACCK");
   const char *const l_env_clate = getenv("LIBXSMM_X86_GEMM_RB_CLATE");
   const char *const l_env_cpf = getenv("LIBXSMM_X86_GEMM_RB_CPF");
   const unsigned int l_vlen = i_micro_kernel_config->vector_length;
   const unsigned int l_k = (unsigned int)i_xgemm_desc->k;
-  /* K <= 23 is fully unrolled and already uses the acc sets; for tiny K the extra zero/reduce costs (EMR: K=1 0.77x) */
-  const unsigned int l_acck = ( ((NULL == l_env_acck) || (0 != atoi(l_env_acck))) && (l_k > 23) &&
-                                ((i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256)) ) ? 1 : 0;
-  /* add_C emits VEX code */
+  const unsigned int l_acck = libxsmm_generator_gemm_x86_rb_acck_on( i_uarch, l_k );
+  /* add_C emits VEX code; the product sum is rounded (and may overflow) before C is added, see documentation/libxsmm_mm.md */
   const unsigned int l_clate = ( ((NULL == l_env_clate) || (0 != atoi(l_env_clate))) && (0 == (LIBXSMM_GEMM_FLAG_BETA_0 & i_xgemm_desc->flags)) &&
                                  (0 == i_micro_kernel_config->fused_colbias) && (i_uarch->isa != LIBXSMM_X86_RB_ISA_SSE) ) ? 1 : 0;
   const unsigned int l_cpf_env = ( NULL != l_env_cpf ) ? (unsigned int)atoi(l_env_cpf) : 3;
@@ -493,6 +500,12 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   unsigned int l_n_best = 0, l_mv, l_max_vecs, l_n_uarch, l_u, l_t;
   double l_best_score = -1.0;
 
+  /* empty C: no N passes (the emitter expects at least one M segment per pass, the planner a non-zero N) */
+  if ( (0 == i_xgemm_desc->m) || (0 == i_xgemm_desc->n) ) {
+    memset( o_plan, 0, sizeof(*o_plan) );
+    return 0;
+  }
+
   /* SSE/AVX only on request (LIBXSMM_X86_GEMM_REGBLOCK=1) until their models are fitted */
   if ( ((NULL != l_env) && (0 == atoi(l_env))) || ((NULL == l_env) && (i_arch < LIBXSMM_X86_AVX2)) || (l_vlen == 0) ||
        (libxsmm_generator_gemm_x86_rb_is_applicable( i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, i_arch ) == 0) ) {
@@ -525,7 +538,9 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
           l_best[l_s].n_cap = LIBXSMM_MAX( 1, LIBXSMM_MIN( l_n_req, ( LIBXSMM_X86_RB_LAYOUT_AREG == l_best[l_s].layout ) ? l_n_areg : l_n_legacy ) );
         }
         if ( l_ok != 0 ) {
-          return libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best );
+          const unsigned int l_err = libxsmm_generator_gemm_x86_rb_plan_from_strips( o_plan, i_xgemm_desc, l_vlen, l_best, l_n_best );
+          if ( 0 == l_err ) libxsmm_generator_gemm_x86_rb_plan_kopts( o_plan, l_uarch, i_micro_kernel_config, i_xgemm_desc );
+          return l_err;
         }
       }
     }
@@ -536,6 +551,10 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   }
   for ( l_t = 0; l_t < l_n_uarch; ++l_t ) {
     l_legacy_cost[l_t] = libxsmm_generator_gemm_x86_rb_plan_cost( &l_uarchs[l_t], i_xgemm_desc, l_vlen, &l_legacy );
+  }
+  /* candidates are scored with the accumulator sets kopts will emit, the legacy estimate above without (planner-off code) */
+  for ( l_t = 0; l_t < l_n_uarch; ++l_t ) {
+    l_uarchs[l_t].acck = libxsmm_generator_gemm_x86_rb_acck_on( &l_uarchs[l_t], (unsigned int)i_xgemm_desc->k );
   }
   /* candidates are optimal for one of the core models; the score is the worst ratio to the historic plan over all
      core types the code may run on (hybrid parts) */

@@ -42,6 +42,12 @@ A shape that violates either limit is not rejected: the dispatch transparently f
 
 The operand extent limit applies to the sparse kernels as well: `libxsmm_create_spgemm_csr_areg` (and hence `libxsmm_fsspmdm_create`, which builds on it) requires `ldb`&middot;`k` and `ldc`&middot;`m` to stay below 2 GiB. Oversized shapes no longer yield a kernel that reads and writes outside of the operands; `libxsmm_fsspmdm_create` falls back to its dense kernel instead.
 
+### x86 Register Blocking<a name="x86-register-blocking"></a>
+
+For plain F32/F64 GEMMs (no fused operations, no VNNI or transposed A, no address/offset batch-reduce, compile-time leading dimensions), the JIT chooses the register blocking of AVX2 (HSW, ADL, SRF) and AVX-512 (256- and 512-bit, SKX up to GNR, DMR, ACE1, and ACE2) kernels by a per-microarchitecture cost model. On ACE2_HPC, these GEMMs keep using the FP32/FP64 outer-product kernel. The planner is enabled by default; `LIBXSMM_X86_GEMM_REGBLOCK=0` restores the previous blocking, and `LIBXSMM_X86_GEMM_REGBLOCK=1` additionally enables the planner for SSE3, SSE4.2, and AVX code. With the planner, the following K-loop options are enabled by default and can be disabled individually: extra accumulator sets for single-vector AVX-512 tiles (`LIBXSMM_X86_GEMM_RB_ACCK=0`), adding C after the K loop if beta=1 (`LIBXSMM_X86_GEMM_RB_CLATE=0`), and prefetching C (`LIBXSMM_X86_GEMM_RB_CPF=0`).
+
+**Numerics of adding C after the K loop**: like optimized BLAS kernels, the accumulators start at zero and C is added after all products are summed, whereas the previous code accumulated into C. Results can differ in rounding, and a sum of products that overflows (or cancels) before C is added is no longer compensated by C (e.g., F32 with `A=FLT_MAX`, `B=2`, and `C=-FLT_MAX` yields infinity instead of `FLT_MAX`). Set `LIBXSMM_X86_GEMM_RB_CLATE=0` to accumulate into C.
+
 ### Manual Code Dispatch
 
 Successively calling a kernel (i.e., multiple times) allows for amortizing the cost of the code dispatch. Moreover, to customize the dispatch mechanism, one can rely on the following interface.

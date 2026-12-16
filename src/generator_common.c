@@ -1496,18 +1496,12 @@ LIBXSMM_API_INTERN unsigned int libxsmm_compute_equalized_blocking(
   unsigned int l_n1 = l_n2 + 1;
   unsigned int l_N2 = 0;
   unsigned int l_N1 = 0;
-  unsigned int l_chunk = 0;
   unsigned int l_ret = 0;
 
   /* ranges */
   if (l_n1 > i_max_block) l_n1 = i_max_block;
-  for (l_chunk = 0; l_chunk < l_number_of_chunks; ++l_chunk) {
-    if (l_chunk < l_modulo) {
-      l_N1 += l_n1;
-    } else {
-      l_N2 += l_n2;
-    }
-  }
+  l_N1 = l_modulo * l_n1;
+  l_N2 = (l_number_of_chunks - l_modulo) * l_n2;
 
   /* if we have perfect blocking, swap n2 and n1 */
   if ( l_modulo == 0 ) {

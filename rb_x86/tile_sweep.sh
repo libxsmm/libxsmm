@@ -40,9 +40,15 @@ for L in ${LAYOUTS}; do for MV in ${MVS}; do
       echo "${M} ${NN} ${K} ${M} ${K} ${M}" > "${TMP}/s.txt"
       BEST=0
       for R in $(seq 1 "${ROUNDS}"); do
-        G=$(LIBXSMM_X86_GEMM_REGBLOCK=1 LIBXSMM_X86_GEMM_RB_PLAN="${M}x${N}" taskset -c "${CPU}" "${ROOT}/samples/xgemm/gemm_kernel" \
-            ${DT} ${DT} ${DT} ${DT} "${TMP}/s.txt" 1 1 0 0 0 0 0 0 0 nobr 1 0 "${REPS}" 0 2>&1 | awk -v dt=${DT} '$1==dt && NF>=15 { print $14 }')
-        BEST=$(echo "${G:-0} ${BEST}" | awk '{ print ($1 > $2) ? $1 : $2 }')
+        # calibration measures the plain tile schedule: K-loop options off
+        OUT=$(set -o pipefail; LIBXSMM_X86_GEMM_REGBLOCK=1 LIBXSMM_X86_GEMM_RB_PLAN="${M}x${N}" \
+              LIBXSMM_X86_GEMM_RB_ACCK=0 LIBXSMM_X86_GEMM_RB_CLATE=0 LIBXSMM_X86_GEMM_RB_CPF=0 taskset -c "${CPU}" "${ROOT}/samples/xgemm/gemm_kernel" \
+            ${DT} ${DT} ${DT} ${DT} "${TMP}/s.txt" 1 1 0 0 0 0 0 0 0 nobr 1 0 "${REPS}" 0 2>&1 | awk -v dt=${DT} '$1==dt && NF>=15 { print $14 }') || {
+          echo "tile ${L} ${MV}x${N} K=${K}: gemm_kernel failed" >&2; exit 1; }
+        if [ "$(echo "${OUT}" | grep -c .)" != "1" ] || ! echo "${OUT}" | awk '($1+0) > 0 && $1 !~ /inf|nan/ { ok = 1 } END { exit !ok }'; then
+          echo "tile ${L} ${MV}x${N} K=${K}: expected one positive, finite GFLOPS value, got '${OUT}'" >&2; exit 1
+        fi
+        BEST=$(echo "${OUT} ${BEST}" | awk '{ print ($1 > $2) ? $1 : $2 }')
       done
       echo "$L ${MV} ${N} ${K} ${BEST}"
     done
