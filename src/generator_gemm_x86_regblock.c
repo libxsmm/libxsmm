@@ -110,6 +110,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_legacy( libxs
 #define LIBXSMM_X86_RB_ISA_AVX2   0
 #define LIBXSMM_X86_RB_ISA_VL512  1
 #define LIBXSMM_X86_RB_ISA_VL256  2
+#define LIBXSMM_X86_RB_ISA_SSE    3
+#define LIBXSMM_X86_RB_ISA_AVX    4
 
 /* ISA and throughput/latency parameters of a core, in cycles and instructions per cycle (vector width of the ISA) */
 typedef struct libxsmm_x86_rb_uarch {
@@ -127,6 +129,8 @@ typedef struct libxsmm_x86_rb_uarch {
   double areg_k;      /* extra cycles per K step of the AREG layout */
   double strm_k;      /* extra cycles per K step of the legacy layout with streamed A (AVX2, 4 vectors) */
   double areg_f;      /* factor on the K-step time of AREG tiles with at least 2 vectors */
+  double fp_uops;     /* uops per accumulator update: 1 (FMA) or 2 (mul + add) */
+  double b_shuf;      /* shuffles per B column and K step (SSE F32 broadcast), one shuffle per cycle */
 } libxsmm_x86_rb_uarch;
 
 #define LIBXSMM_X86_RB_MAX_UARCH 2
@@ -145,7 +149,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_avx2_params( libxsmm_x
                                                                        double i_areg_k, double i_strm_k ) {
   o_uarch->fma_ipc = i_fma_ipc; o_uarch->fma_lat = i_fma_lat; o_uarch->ld_ipc = i_ld_ipc; o_uarch->width = i_width;
   o_uarch->c_per_acc = i_c_per_acc; o_uarch->tile_const = 0.0; o_uarch->areg_k = i_areg_k; o_uarch->strm_k = i_strm_k;
-  o_uarch->areg_f = 1.0;
+  o_uarch->areg_f = 1.0; o_uarch->fp_uops = 1.0; o_uarch->b_shuf = 0.0;
 }
 
 /* models of the core types the code of i_arch runs on; returns their number. AVX2 parameters are effective values
@@ -168,9 +172,16 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigne
     libxsmm_generator_gemm_x86_rb_set_avx2_params( l_u, 1.36, 4.9, 1.38, 6.0, 0.0, -0.29, -0.06 );
     o_uarch[1] = *l_u; l_n = 2;
     libxsmm_generator_gemm_x86_rb_set_avx2_params( &o_uarch[1], 1.55, 4.3, 1.38, 6.0, 0.2, 0.15, -0.2 );
+  } else if ( i_arch <= LIBXSMM_X86_AVX ) {
+    /* not fitted yet: mul + add on two ports (one accumulator update per cycle), add latency on the chain */
+    libxsmm_generator_gemm_x86_rb_set_avx2_params( l_u, 1.0, 4.0, 2.0, 4.0, 1.0, 0.0, 0.0 );
+    l_u->isa = ( i_arch == LIBXSMM_X86_AVX ) ? LIBXSMM_X86_RB_ISA_AVX : LIBXSMM_X86_RB_ISA_SSE;
+    l_u->max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; l_u->areg_max_vecs = 0; l_u->fp_uops = 2.0;
+    /* SSE masked loads are scalar move sequences, AVX uses VMASKMOVPS/PD */
+    l_u->mask_uops = ( i_arch == LIBXSMM_X86_AVX ) ? 1.0 : 4.0;
   } else if ( i_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) {
     o_uarch->fma_ipc = 2.0; o_uarch->fma_lat = 4.0; o_uarch->ld_ipc = 2.0; o_uarch->width = 4.0;
-    o_uarch->c_per_acc = 1.5; o_uarch->tile_const = 12.0; o_uarch->areg_k = 0.0; o_uarch->strm_k = 0.0; o_uarch->areg_f = 1.0;
+    o_uarch->c_per_acc = 1.5; o_uarch->tile_const = 12.0; o_uarch->areg_k = 0.0; o_uarch->strm_k = 0.0; o_uarch->areg_f = 1.0; o_uarch->fp_uops = 1.0; o_uarch->b_shuf = 0.0;
     /* AVX-512 microkernels have a single (historic) layout per vector length; masking is free */
     o_uarch->isa = ( i_arch < LIBXSMM_X86_AVX512_SKX ) ? LIBXSMM_X86_RB_ISA_VL256 : LIBXSMM_X86_RB_ISA_VL512;
     o_uarch->max_vecs = 8; o_uarch->max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; o_uarch->mask_uops = 0.0;
@@ -185,6 +196,12 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigne
 LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_n_max( const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_m_vecs, unsigned int i_layout ) {
   if ( (i_m_vecs == 0) || (i_m_vecs > i_uarch->max_vecs) || (i_layout > i_uarch->max_layout) ) {
     return 0;
+  } else if ( i_uarch->isa == LIBXSMM_X86_RB_ISA_SSE ) {
+    /* n B + A (one vector) or one A/product temporary (A reloaded per column) + m*n accumulators */
+    return ( i_m_vecs == 1 ) ? 7 : 15 / (i_m_vecs + 1);
+  } else if ( i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX ) {
+    /* n B + m A (one streamed A for 1 or >= 3 vectors) + at least one product temporary + m*n accumulators */
+    return ( i_m_vecs == 1 ) ? 7 : ( ( i_m_vecs == 2 ) ? 4 : 14 / (i_m_vecs + 1) );
   } else if ( i_uarch->isa != LIBXSMM_X86_RB_ISA_AVX2 ) {
     if ( i_m_vecs == 1 ) {
       return 28;                           /* fsdbcst: B as broadcast memory operand of the FMA */
@@ -206,13 +223,15 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_n_max( const libxs
 LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_m_vecs,
                                                                    unsigned int i_n, unsigned int i_mask, unsigned int i_layout, unsigned int i_k ) {
   const double l_fma = (double)(i_m_vecs * i_n);
-  const double l_ld = (double)(i_m_vecs + i_n);
-  const double l_uops = l_fma + l_ld + 2.0 + ((i_mask != 0) ? i_uarch->mask_uops : 0.0);
+  /* SSE multiplies in place, so with more than one vector all but the last A vector are reloaded per column */
+  const double l_ld = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_SSE) && (i_m_vecs > 1) ) ? (double)((i_m_vecs - 1) * i_n + 1 + i_n) : (double)(i_m_vecs + i_n);
+  const double l_uops = l_fma * i_uarch->fp_uops + l_ld + (double)i_n * i_uarch->b_shuf + 2.0 + ((i_mask != 0) ? i_uarch->mask_uops : 0.0);
   /* the AVX-512 single-vector kernel rotates over extra accumulator sets to hide the FMA latency; in a K loop
      the sets are reduced at the end of every unrolled body, which serializes again (measured on EMR) */
-  const double l_acc_sets = ( (i_uarch->isa != LIBXSMM_X86_RB_ISA_AVX2) && (i_m_vecs == 1) && (i_k <= 23) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
+  const double l_acc_sets = ( ((i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256)) && (i_m_vecs == 1) && (i_k <= 23) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
   double l_t_k = l_fma / i_uarch->fma_ipc;
   l_t_k = LIBXSMM_MAX( l_t_k, l_ld / i_uarch->ld_ipc );
+  l_t_k = LIBXSMM_MAX( l_t_k, (double)i_n * i_uarch->b_shuf );
   l_t_k = LIBXSMM_MAX( l_t_k, i_uarch->fma_lat / LIBXSMM_MIN( l_acc_sets, (double)LIBXSMM_MAX( i_k, 1 ) ) );
   l_t_k = LIBXSMM_MAX( l_t_k, l_uops / i_uarch->width );
   if ( i_layout == LIBXSMM_X86_RB_LAYOUT_AREG ) {
@@ -363,7 +382,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_is_applicable( con
   const unsigned int l_excl_flags = LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI | LIBXSMM_GEMM_FLAG_BATCH_REDUCE_ADDRESS | LIBXSMM_GEMM_FLAG_BATCH_REDUCE_OFFSET |
                                     LIBXSMM_GEMM_FLAG_VNNI_A | LIBXSMM_GEMM_FLAG_VNNI_B | LIBXSMM_GEMM_FLAG_TRANS_A | LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK;
   const libxsmm_datatype l_dt = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc_orig->datatype );
-  if ( ((i_arch < LIBXSMM_X86_AVX2) || (i_arch > LIBXSMM_X86_AVX2_SRF)) &&
+  if ( ((i_arch < LIBXSMM_X86_SSE3) || (i_arch > LIBXSMM_X86_AVX2_SRF)) &&
        ((i_arch < LIBXSMM_X86_AVX512_VL256_SKX) || (i_arch > LIBXSMM_X86_AVX512_ACE2_HPC) || (i_arch == LIBXSMM_X86_AVX512_VL128_SKX)) ) return 0;
   if ( (l_dt != LIBXSMM_DATATYPE_F32) && (l_dt != LIBXSMM_DATATYPE_F64) ) return 0;
   /* F32/F64 never take AMX; on ACE2_HPC they use the TOP1PS/TOP1PD outer-product kernel */
@@ -415,9 +434,11 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb
   const unsigned int l_vlen = i_micro_kernel_config->vector_length;
   const unsigned int l_k = (unsigned int)i_xgemm_desc->k;
   /* K <= 23 is fully unrolled and already uses the acc sets; for tiny K the extra zero/reduce costs (EMR: K=1 0.77x) */
-  const unsigned int l_acck = ( ((NULL == l_env_acck) || (0 != atoi(l_env_acck))) && (i_uarch->isa != LIBXSMM_X86_RB_ISA_AVX2) && (l_k > 23) ) ? 1 : 0;
+  const unsigned int l_acck = ( ((NULL == l_env_acck) || (0 != atoi(l_env_acck))) && (l_k > 23) &&
+                                ((i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256)) ) ? 1 : 0;
+  /* add_C emits VEX code */
   const unsigned int l_clate = ( ((NULL == l_env_clate) || (0 != atoi(l_env_clate))) && (0 == (LIBXSMM_GEMM_FLAG_BETA_0 & i_xgemm_desc->flags)) &&
-                                 (0 == i_micro_kernel_config->fused_colbias) ) ? 1 : 0;
+                                 (0 == i_micro_kernel_config->fused_colbias) && (i_uarch->isa != LIBXSMM_X86_RB_ISA_SSE) ) ? 1 : 0;
   const unsigned int l_cpf_env = ( NULL != l_env_cpf ) ? (unsigned int)atoi(l_env_cpf) : 3;
   /* 1: current tile (needs a K loop to hide the latency), 2: next M tile, 3 (default): by K. Cold-C bench (EMR/GNR/Zen5,
      C from memory): K >= 64 this tile +12-52%, K = 16 next tile +10-24%, K = 4 next tile -5..-11%; hot C <= 1% cost */
@@ -472,12 +493,16 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   unsigned int l_n_best = 0, l_mv, l_max_vecs, l_n_uarch, l_u, l_t;
   double l_best_score = -1.0;
 
-  if ( ((NULL != l_env) && (0 == atoi(l_env))) || (l_vlen == 0) ||
+  /* SSE/AVX only on request (LIBXSMM_X86_GEMM_REGBLOCK=1) until their models are fitted */
+  if ( ((NULL != l_env) && (0 == atoi(l_env))) || ((NULL == l_env) && (i_arch < LIBXSMM_X86_AVX2)) || (l_vlen == 0) ||
        (libxsmm_generator_gemm_x86_rb_is_applicable( i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, i_arch ) == 0) ) {
     return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
   }
   l_n_uarch = libxsmm_generator_gemm_x86_rb_get_uarch( i_arch, l_uarchs );
   l_max_vecs = l_uarch->max_vecs;
+  if ( (LIBXSMM_X86_RB_ISA_SSE == l_uarch->isa) && (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ) {
+    for ( l_u = 0; l_u < l_n_uarch; ++l_u ) l_uarchs[l_u].b_shuf = 1.0;
+  }
 
   /* forced plan "<rows>x<n>[,<n>]": main blocks of <rows> rows with N block <n>, optional N block of the leftover strip */
   if ( NULL != l_env_plan ) {

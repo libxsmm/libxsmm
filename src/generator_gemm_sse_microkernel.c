@@ -77,9 +77,13 @@ void libxsmm_generator_gemm_sse_microkernel( libxsmm_generated_code*            
   const unsigned int l_b_col_runtime_ld = ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) > 0) ? 0 : libxsmm_is_runtime_set_ldb_gemm( i_xgemm_desc );
   /* k packing factor for VNNI */
   unsigned int l_k_pack_factor = 1;
+  /* F32/F64: n B + A (one vector) or one A/product temporary + m*n accumulators; I8/I16 need further temporaries */
+  const unsigned int l_n_max = ( (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
+                                 (LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) )
+                               ? ( (l_m_blocking == 1) ? 7 : 15 / (l_m_blocking + 1) ) : 3;
 
   /* check that m_blocking is a multiple of vlen and that n_blocking is valid */
-  if ( (i_n_blocking > 3) || (i_n_blocking < 1) ) {
+  if ( (i_n_blocking > l_n_max) || (i_n_blocking < 1) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_N_BLOCK );
     return;
   }

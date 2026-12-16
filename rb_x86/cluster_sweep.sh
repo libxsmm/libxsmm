@@ -27,6 +27,7 @@ if [ -n "${PCORE}" ]; then CORES="P:${PCORE}"; fi
 if [ -n "${ECORE}" ]; then CORES="${CORES} E:${ECORE}"; fi
 if [ -z "${CORES}" ]; then CORES="X:2"; fi
 if grep -q avx512f /proc/cpuinfo; then ISA=vl512; else ISA=avx2; fi
+ISA=${RB_ISA:-${ISA}}
 for CC in ${CORES}; do
   TYPE=${CC%%:*}; CPU=${CC#*:}
   for PREC in SP DP; do

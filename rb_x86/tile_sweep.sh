@@ -2,7 +2,7 @@
 # Usage: tile_sweep.sh <SP|DP> [K-list]
 # Measures every feasible tile (M = m vectors, N = 4 tiles of n columns) via forced plans and prints
 # "layout m_vecs n K gflops" (best of RB_ROUNDS). Calibration data for the tile cost model.
-# Env: RB_ISA = avx2 (default) | vl512 | vl256, RB_CPU, RB_ROUNDS, RB_NOMAKE
+# Env: RB_ISA = avx2 (default) | vl512 | vl256 | sse (JIT target wsm) | avx (snb), RB_CPU, RB_ROUNDS, RB_NOMAKE
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "${HERE}/.." && pwd)
@@ -11,13 +11,20 @@ ROUNDS=${RB_ROUNDS:-5}; CPU=${RB_CPU:-0}; ISA=${RB_ISA:-avx2}
 # JIT for the swept ISA unless LIBXSMM_TARGET is given (e.g. adl/srf for hybrid-specific code paths)
 if [ "${ISA}" = "avx2" ] && grep -q avx512f /proc/cpuinfo; then export LIBXSMM_TARGET=${LIBXSMM_TARGET:-hsw}; fi
 if [ "${ISA}" = "vl256" ]; then export LIBXSMM_TARGET=${LIBXSMM_TARGET:-avx512_vl256}; fi
+if [ "${ISA}" = "sse" ]; then export LIBXSMM_TARGET=${LIBXSMM_TARGET:-wsm}; fi
+if [ "${ISA}" = "avx" ]; then export LIBXSMM_TARGET=${LIBXSMM_TARGET:-snb}; fi
 case ${PREC} in SP) DT=F32; VL=8;; DP) DT=F64; VL=4;; esac
 if [ "${ISA}" = "vl512" ]; then VL=$((VL * 2)); fi
-if [ "${ISA}" = "avx2" ]; then LAYOUTS="0 1"; MVS="1 2 3 4 5 6 7"; else LAYOUTS="0"; MVS="1 2 3 4 5 6 7 8"; fi
+if [ "${ISA}" = "sse" ]; then VL=$((VL / 2)); fi
+if [ "${ISA}" = "avx2" ]; then LAYOUTS="0 1"; MVS="1 2 3 4 5 6 7"; elif [ "${ISA}" = "sse" ] || [ "${ISA}" = "avx" ]; then LAYOUTS="0"; MVS="1 2 3 4 5 6 7"; else LAYOUTS="0"; MVS="1 2 3 4 5 6 7 8"; fi
 if [ -z "${RB_NOMAKE}" ]; then make -s -C "${ROOT}/samples/xgemm" gemm_kernel > /dev/null; fi
 TMP=$(mktemp -d)
 nmax() { # $1 layout (0 legacy, 1 areg), $2 m_vecs; mirrors libxsmm_generator_gemm_x86_rb_n_max
-  if [ "${ISA}" != "avx2" ]; then
+  if [ "${ISA}" = "sse" ]; then
+    if [ "$2" = "1" ]; then echo 7; else echo $(( 15 / ($2 + 1) )); fi
+  elif [ "${ISA}" = "avx" ]; then
+    if [ "$2" = "1" ]; then echo 7; elif [ "$2" = "2" ]; then echo 4; else echo $(( 14 / ($2 + 1) )); fi
+  elif [ "${ISA}" != "avx2" ]; then
     if [ "$2" = "1" ]; then echo 28; elif [ "${ISA}" = "vl256" ]; then echo $(( 31 / ($2 + 1) )); else echo $(( (31 - $2) / $2 )); fi
   elif [ "$1" = "1" ]; then echo $(( (16 - $2 - 1) / $2 )); elif [ "$2" = "1" ]; then echo 7; elif [ "$2" = "4" ]; then echo 3; else echo $(( (16 - $2) / ($2 + 1) )); fi
 }
