@@ -1449,7 +1449,11 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
           /* next M tile: this segment's height while tiles remain, then the next segment's first tile (none after the last) */
           const int l_pf_off = (int)(l_m_blocking * l_micro_kernel_config.datatype_size_out);
           const unsigned int l_next_h = ( l_rb_mseg + 1 < l_pass->n_mseg ) ? l_pass->mseg[l_rb_mseg+1].m_block : 0;
-          if ( l_pass->mseg[l_rb_mseg].m_range > l_m_blocking ) {
+          if ( (l_pass->mseg[l_rb_mseg].m_range > l_m_blocking) && (NULL == l_pf_labels) ) {
+            /* the prefetch is optional: without a tracker the segment is emitted without it */
+            l_pf_labels = (libxsmm_jump_label_tracker*)malloc(sizeof(libxsmm_jump_label_tracker));
+          }
+          if ( (l_pass->mseg[l_rb_mseg].m_range > l_m_blocking) && (NULL != l_pf_labels) ) {
             /* upper bound of the guard: cmp, jge, jmp, and one prefetch per C cache line of both tile heights (<= 16 bytes each) */
             const unsigned int l_pf_bytes = 16 * ( 3 + l_n_blocking * ( LIBXSMM_UPDIV( l_m_blocking * l_micro_kernel_config.datatype_size_out, 64 ) +
                                                                           LIBXSMM_UPDIV( l_next_h * l_micro_kernel_config.datatype_size_out, 64 ) ) );
@@ -1458,13 +1462,6 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
               free( l_pf_labels );
               LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_BUFFER_TOO_SMALL );
               return;
-            }
-            if ( NULL == l_pf_labels ) {
-              l_pf_labels = (libxsmm_jump_label_tracker*)malloc(sizeof(libxsmm_jump_label_tracker));
-              if ( NULL == l_pf_labels ) {
-                LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ALLOC );
-                return;
-              }
             }
             l_pf_labels->label_address[0] = 0; l_pf_labels->label_source[0].ref_count = 0;
             l_pf_labels->label_address[1] = 0; l_pf_labels->label_source[1].ref_count = 0;
@@ -1484,7 +1481,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
               free( l_pf_labels );
               return;
             }
-          } else if ( l_next_h > 0 ) {
+          } else if ( (l_pass->mseg[l_rb_mseg].m_range <= l_m_blocking) && (l_next_h > 0) ) {
             libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_next_h, l_n_blocking, l_pf_off );
           }
         }

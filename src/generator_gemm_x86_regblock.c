@@ -507,8 +507,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
     return 0;
   }
 
-  /* SSE/AVX only on request (LIBXSMM_X86_GEMM_REGBLOCK=1) until their models are fitted */
-  if ( ((NULL != l_env) && (0 == atoi(l_env))) || ((NULL == l_env) && (i_arch < LIBXSMM_X86_AVX2)) || (l_vlen == 0) ||
+  /* SSE/AVX only on request (LIBXSMM_X86_GEMM_REGBLOCK=1) until their models are fitted; K=0 has no K loop to optimize */
+  if ( ((NULL != l_env) && (0 == atoi(l_env))) || ((NULL == l_env) && (i_arch < LIBXSMM_X86_AVX2)) || (l_vlen == 0) || (0 == i_xgemm_desc->k) ||
        (libxsmm_generator_gemm_x86_rb_is_applicable( i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, i_arch ) == 0) ) {
     return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
   }
@@ -570,7 +570,9 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
       }
       if ( libxsmm_generator_gemm_x86_rb_plan_from_strips( &l_tmp, i_xgemm_desc, l_vlen, l_cand, l_n_cand ) != 0 ) continue;
       for ( l_t = 0; l_t < l_n_uarch; ++l_t ) {
-        const double l_ratio = libxsmm_generator_gemm_x86_rb_plan_cost( &l_uarchs[l_t], i_xgemm_desc, l_vlen, &l_tmp ) / l_legacy_cost[l_t];
+        /* a zero-cost legacy estimate (no work modeled) gives no reason to change the plan */
+        const double l_cost = libxsmm_generator_gemm_x86_rb_plan_cost( &l_uarchs[l_t], i_xgemm_desc, l_vlen, &l_tmp );
+        const double l_ratio = ( l_legacy_cost[l_t] > 0.0 ) ? (l_cost / l_legacy_cost[l_t]) : 1.0;
         l_score = LIBXSMM_MAX( l_score, l_ratio );
       }
       if ( (l_best_score < 0.0) || (l_score < l_best_score) ) {
