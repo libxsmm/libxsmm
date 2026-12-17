@@ -50,7 +50,6 @@
 #include "../src/generator_gemm_reference_impl.c"
 #include "../src/generator_gemm_rv64.c"
 #include "../src/generator_gemm_sme.c"
-#include "../src/generator_gemm_sme_microkernel.c"
 #include "../src/generator_gemm_sse_avx_avx2_avx512.c"
 #include "../src/generator_gemm_sse_avx_avx2_avx512_inner_product.c"
 #include "../src/generator_gemm_sse_inner_product_microkernel.c"
