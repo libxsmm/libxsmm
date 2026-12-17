@@ -1,11 +1,11 @@
-# Proposal: LIBXSMM performance-regression CI (single core, 100 cases, 7 partitions)
+# Proposal: LIBXSMM performance-regression CI (single core, 500 cases, 7 partitions)
 
 Status: **reviewed** (decisions in section 9). Phase 0 is implemented: [scripts/tool_perf.txt](../tool_perf.txt) (cases), [scripts/tool_perf.sh](../tool_perf.sh) / [scripts/tool_perf.py](../tool_perf.py) (runner), [.github/workflows/libxsmm-perf.yml](../../.github/workflows/libxsmm-perf.yml) with [.github/scripts/perf.sh](../../.github/scripts/perf.sh) (GitHub Actions on the self-hosted `pcl-tiergarten` runner, Slurm). Phase 1 is implemented in [scripts/perf](.) (aggregation, publishing, dashboard).
 
 ## 1. Goals
 
 * Detect performance regressions on every commit (main and branches) before they reach a release.
-* Run the same 100 test IDs on `arl adl cwf emr gnrap zen5 gb300` (single core, exclusive node), so that a test ID can be followed over time, across branches, and across hardware.
+* Run the same 500 test IDs on `arl adl cwf emr gnrap zen5 gb300` (single core, exclusive node), so that a test ID can be followed over time, across branches, and across hardware.
 * Publish every result keyed by git SHA and show it on a static GitHub Pages dashboard (trend, heat map, branch-vs-branch comparison).
 
 `cwf` is Clearwater Forest (as in the existing pipelines, `LIBXSMM_TARGET=srf`). Partition names and node features were not verified from this workstation because it has no Slurm client.
@@ -35,14 +35,14 @@ Maximum register block (M×N of C held in registers):
 
 Key observation: **M=64, N=6 (FP32) and M=32, N=6 (FP64) are full-block shapes on all three vector ISAs** (64 = 2·32 = 4·16 and 6 = 2·3). These are the "peak probe" cases. Each ISA also gets its exact native block, so that the dashboard can show register-blocking efficiency per partition.
 
-## 3. Proposed 100 test cases
+## 3. Test cases (100 + 400 register-blocking cases)
 
 Common settings: `alpha=1`; tight leading dimensions (lda=M, ldb=K, ldc=M) unless noted; NN layout unless noted; 16-bit and 8-bit A use VNNI format (`vnni_a=1`) unless the case is marked *flat*; β=1 unless noted; `nopf`. "strd/addr/offs n" means the stride, address, or offset batch-reduce type with a BR count of n.
 
 Most GEMM cases use the existing single-size CLI of `samples/xgemm/gemm_kernel`, so phase 0 needs no new benchmark code:
 `gemm_kernel A B COMP C M N K lda ldb ldc alpha beta 0 0 tA tB vA vB vC nopf {nobr|strdbr|addrbr|offsbr|spmm} {br|spfrac} 1 REPS 0 [binop unop]`
 
-### 3.1 FP32 — `F32_F32_F32_F32` (28)
+### 3.1 FP32 — `F32_F32_F32_F32` (28, plus 315 register-blocking cases, see 3.9)
 
 | ID | M×N×K | Variant | Why |
 |---|---|---|---|
@@ -75,7 +75,7 @@ Most GEMM cases use the existing single-size CLI of `samples/xgemm/gemm_kernel`,
 | F32-27 | 32×32×32 | offs 32 | offset BR |
 | F32-28 | 64×64×64 | colbias + ReLU (binop 1, unop 1) | fused epilogue |
 
-### 3.2 FP64 — `F64_F64_F64_F64` (14)
+### 3.2 FP64 — `F64_F64_F64_F64` (14, plus 85 register-blocking cases, see 3.9)
 
 | ID | M×N×K | Variant | Why |
 |---|---|---|---|
@@ -184,7 +184,28 @@ No partition has native FP8, so these cases mainly track the conversion paths.
 | T-10 | eltwise_unary_simple | GELU fwd BF16, 64×1024 | **needs a timing loop** |
 | X-01 | utilities/dispatch | cached kernel lookup latency | code registry |
 
-Total: 28 + 14 + 19 + 6 + 10 + 8 + 4 + 11 = **100**.
+### 3.9 Register blocking, FP32/FP64 (400)
+
+The 100 cases above probe a few register blocks per ISA. The register blocking of the outer-product F32/F64 kernels (PR #1139: blocking planner, C added after the K loop, C prefetch) changes the code of many more shapes, mostly small or with M/N remainders. These 400 cases cover them. They come from the sweeps of that PR: the small_mnk (768 shapes), mrem, square, and largek sets, run on `arl lnl rpl cwf twl emr gnrap zen5` (P and E core on hybrid parts), new code vs main.
+
+* **Selection:** per set and precision, half of the cases are the shapes with the lowest minimum speedup over all partitions and cores (regression watch), the other half the shapes with the largest geomean speedup. Shapes already in sections 3.1/3.2 are skipped.
+* **Variants:** transposed B (NT), beta=0, and strided batch-reduce (8) of a subset, and K around the unrolling threshold of the K loop (16, 23, 24, 64).
+* **IDs:** `F32-29`..`F32-343` and `F64-15`..`F64-99`, i.e., they belong to the FP32 and FP64 groups; the manifest lists them after the cases of 3.1 and 3.2, with a comment line per kind of shape.
+
+| Kind | Cases | Shapes |
+|---|---|---|
+| FP32 small M/N/K, NN, beta=1 | 120 | M, N 1–64, K 4/16/64 |
+| FP32 M remainders, NN, beta=1 | 40 | M 1–80, N 24, K 32 |
+| FP32 square, NN, beta=1 | 30 | n×n×n |
+| FP32 large K, NN, beta=1 | 30 | M 16–80, N 4–32, K 256–2048 |
+| FP32 transposed B | 30 | from the small/remainder groups |
+| FP32 beta=0 | 30 | from the small/remainder groups |
+| FP32 strided batch-reduce (8) | 20 | from the remainder group |
+| FP32 K threshold | 15 | M 17–72, N 4–13, K 16/23/24/64 |
+| FP64 small M/N/K, NN, beta=1 | 60 | M, N 1–64, K 4/16/64 |
+| FP64 large K, transposed B, beta=0 | 25 | from the FP32 large-K and FP64 small groups |
+
+Total: 28 + 14 + 19 + 6 + 10 + 8 + 4 + 11 + 400 = **500**.
 
 The JIT time of every GEMM case is recorded as a secondary metric at no extra cost, because `gemm_kernel` already prints "…s for creating jit".
 
@@ -206,7 +227,7 @@ All partitions, including gb300, run the identical case list. On some partitions
   * 64: emr, gnrap, zen5
   * AMX BF16: 1024
   * AMX INT8: 2048 ops/cycle
-* **Runtime:** about 100 cases × 5 rounds × (0.2 s + JIT and validation). That is on the order of 10 minutes per partition.
+* **Runtime:** about 500 cases × 5 rounds × (0.2 s + JIT and validation), on the order of 20–30 minutes per partition (one round of the 400 RB cases including calibration: about 2 minutes on LNL).
 
 ## 5. Regression detection
 
@@ -256,7 +277,7 @@ The aggregate files hold `tests[]`, `heads{branch: sha}` (latest run per branch)
 The dashboard is a static single page with no backend: HTML plus Apache ECharts (vendored), with data fetched from `data/agg`. All views are shareable through URL parameters.
 
 1. **Overview (landing page)**
-   * Heat map: 100 test rows (grouped by category, collapsible) × 7 partition columns, for one ref (default: latest main).
+   * Heat map: 500 test rows (grouped by category, collapsible) × 7 partition columns, for one ref (default: latest main).
    * Cell color = Δ % vs. baseline; `n/a` and `FAIL` are shown distinctly.
    * Header: perf index per partition, i.e. the geomean of normalized performance.
    * List of the latest confirmed regressions.
@@ -266,7 +287,7 @@ The dashboard is a static single page with no backend: HTML plus Apache ECharts 
    * Multi-select test, category, and partition.
    * Branch overlay: a branch's commits are drawn as a side series that starts at its merge-base point, like a git graph.
 3. **Compare** (`?base=<ref|sha>&head=<ref|sha>`)
-   * A 100 × 7 ratio table, sortable, with a geomean per partition and per category, plus a histogram of the ratios.
+   * A 500 × 7 ratio table, sortable, with a geomean per partition and per category, plus a histogram of the ratios.
    * If the base SHA was not measured on a partition, the nearest measured first-parent ancestor is used and shown.
    * This is the link the job summary of every run points to.
 4. **Branches** (implemented): every branch with a run in the last `PERF_BRANCH_DAYS` (default 90) days, judged by the branch's own runs. Its latest run (the branch head, even after a force-push to an older SHA) is compared with the nearest measured main ancestor of its merge base per partition (geomean and number of tests slower/faster than the noise threshold); the trend view overlays any number of branches as dashed lines starting at that base. Inactive branches only drop out of the dashboard; `data/raw` keeps them. Partitions listed in `PERF_HIDE` (`aggregate.py --hide`, default `arlh`) are not shown; their records stay in `data/raw`.
@@ -289,7 +310,7 @@ Off-the-shelf alternatives I considered:
 * **Bencher.dev:** good branch compare and thresholds, but it is SaaS or must be self-hosted.
 * **Conbench:** needs a server.
 
-Recommendation: the custom static site, because the 100 × 7 heat map and the SHA compare view are the main use cases.
+Recommendation: the custom static site, because the 500 × 7 heat map and the SHA compare view are the main use cases.
 
 ## 8. Implementation phases
 
