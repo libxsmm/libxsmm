@@ -21,7 +21,7 @@ env:
 jobs:
   Measure:
     runs-on: [ self-hosted, pcl-tiergarten ]
-    timeout-minutes: 1440
+    timeout-minutes: 1540
     steps:
     - uses: actions/checkout@v7
       with:
