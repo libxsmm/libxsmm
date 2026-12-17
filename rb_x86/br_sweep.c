@@ -12,7 +12,7 @@
  * Usage: br_sweep <libxsmm.so base> <libxsmm.so new> <M> [NMAX [KMAX]]
  * Prints per N, K: "M N K count gflops_base gflops_new new/base jit_us_base jit_us_new ok_base ok_new".
  * Env: BRS_TARGET_US (time per measurement, default 200), BRS_ROUNDS (default 3),
- *      BRS_SMALL (M*N*K up to which count=16, otherwise 8; default 100000). */
+ *      BRS_SMALL (M*N*K up to which count=16, otherwise 8; default 100000), BRS_COUNT (fixed count). */
 #include <libxsmm.h>
 #include <dlfcn.h>
 #include <stdio.h>
@@ -66,7 +66,8 @@ int main(int argc, char* argv[]) {
   const double target = getenv("BRS_TARGET_US") ? atof(getenv("BRS_TARGET_US")) : 200.0;
   const int rounds = getenv("BRS_ROUNDS") ? atoi(getenv("BRS_ROUNDS")) : 3;
   const long small = getenv("BRS_SMALL") ? atol(getenv("BRS_SMALL")) : 100000;
-  const size_t sa = (size_t)m * kmax * 16, sb = (size_t)kmax * nmax * 16, sc = (size_t)m * nmax;
+  const int fixed = getenv("BRS_COUNT") ? atoi(getenv("BRS_COUNT")) : 0, cmax = (16 < fixed) ? fixed : 16;
+  const size_t sa = (size_t)m * kmax * cmax, sb = (size_t)kmax * nmax * cmax, sc = (size_t)m * nmax;
   REAL *a, *b, *c0, *cref, *cw;
   lib_t lib[2];
   size_t i;
@@ -88,7 +89,7 @@ int main(int argc, char* argv[]) {
 
   for (n = 1; n <= nmax; ++n) {
     for (k = 1; k <= kmax; ++k) {
-      const int count = ((long)m * n * k <= small) ? 16 : 8;
+      const int count = (0 < fixed) ? fixed : (((long)m * n * k <= small) ? 16 : 8);
       unsigned long long cnt = (unsigned long long)count;
       libxsmm_gemmfunction kernel[2];
       libxsmm_gemm_param param;
