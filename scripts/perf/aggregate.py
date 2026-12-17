@@ -40,6 +40,18 @@ def rnd(value):
     return None if value is None else round(value, 4)
 
 
+def order_tests(tests):
+    """Groups (ID prefix) in first-seen order; tests added later to a group join it."""
+    groups = {}
+    for test in tests:
+        groups.setdefault(test.split("-")[0], len(groups))
+
+    def key(test):
+        prefix, _, num = test.partition("-")
+        return (groups[prefix], int(num) if num.isdigit() else float("inf"), test)
+    return sorted(tests, key=key)
+
+
 def parse_time(text):
     try:
         return datetime.datetime.fromisoformat(text).timestamp()
@@ -161,6 +173,7 @@ def aggregate_partition(partition, records, cutoff):
             if result["id"] not in meta:
                 tests.append(result["id"])
             meta[result["id"]] = {k: result.get(k) for k in ("tool", "unit", "better")}
+    tests = order_tests(tests)
 
     # baseline: every run of a main commit (reruns count), by first-parent depth; n/a runs are None
     history = {}
@@ -274,7 +287,7 @@ def aggregate(data, repo_url, order, branch_days, hidden, git_dir=None):
         "generated": now.isoformat(timespec="seconds"),
         "repo_url": repo_url,
         "partitions": known,
-        "tests": [dict(id=t, **meta[t]) for t in tests],
+        "tests": [dict(id=t, **meta[t]) for t in order_tests(tests)],
         "branches": branches,
         "branch_info": info,
         "branch_days": branch_days,
