@@ -229,14 +229,17 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_batches( const libxsmm_g
   return ( 0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_STRIDE) ) ? 16.0 : 1.0;
 }
 
-/* cache lines of A per K step that a tile of i_m_block rows streams from L2; 0 if A stays in L1 (32 KB). Every M tile
-   and N block re-streams all batches of a batch-reduce (EMR 33x1x61 BR16: M split 0.53x) */
-LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_a_lines( const libxsmm_gemm_descriptor* i_xgemm_desc, unsigned int i_m_block ) {
+/* cache lines of A per K step that a tile of i_m_block rows streams from L2; 0 if A stays in L1 (AVX-512 parts: 48 KB,
+   else 32 KB). Every M tile and N block re-streams all batches of a batch-reduce (EMR 33x1x61 BR16: M split 0.53x) */
+LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_a_lines( const libxsmm_x86_rb_uarch*    i_uarch,
+                                                                 const libxsmm_gemm_descriptor* i_xgemm_desc,
+                                                                 unsigned int                   i_m_block ) {
   const unsigned int l_size = LIBXSMM_TYPESIZE( (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) );
   const unsigned int l_col = (unsigned int)i_xgemm_desc->lda * l_size;
   const unsigned int l_bytes = i_m_block * l_size;
+  const double l_l1 = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256) ) ? 49152.0 : 32768.0;
   unsigned int l_align = 64;
-  if ( (double)l_col * (double)i_xgemm_desc->k * libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc ) <= 32768.0 ) return 0.0;
+  if ( (double)l_col * (double)i_xgemm_desc->k * libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc ) <= l_l1 ) return 0.0;
   while ( 0 != (l_col % l_align) ) l_align >>= 1;
   /* bytes plus the misalignment of the column starts; a tile reads at least one line per column (EMR F64 8x2x54 BR16:
      two 4-row tiles 0.66x), lines across tile boundaries count once (CWF: touched lines lose 40-row AREG tiles, 0.89x);
@@ -261,9 +264,7 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm
   const double l_acc_sets = ( (0 != l_avx512) && (i_m_vecs == 1) &&
                               ((i_k <= 23) || (0 != i_uarch->acck) || (LIBXSMM_X86_RB_LAYOUT_ACCK == i_layout)) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
   double l_t_k = l_fma / i_uarch->fma_ipc;
-  /* K=1 single-vector AVX-512 tiles: B as broadcast memory operand of one FMA each, Zen5 sustains ~1.6 per cycle
-     (15x28x1 BR16 split into two such strips: Zen5 0.74x, EMR 0.96x; with K > 1 such strips win on EMR) */
-  l_t_k = LIBXSMM_MAX( l_t_k, l_ld / ( (0 != l_avx512 && i_m_vecs == 1 && i_k == 1) ? 1.6 : i_uarch->ld_ipc ) );
+  l_t_k = LIBXSMM_MAX( l_t_k, l_ld / i_uarch->ld_ipc );
   l_t_k = LIBXSMM_MAX( l_t_k, (double)i_n * i_uarch->b_shuf );
   l_t_k = LIBXSMM_MAX( l_t_k, i_uarch->fma_lat / LIBXSMM_MIN( l_acc_sets, (double)LIBXSMM_MAX( i_k, 1 ) ) );
   l_t_k = LIBXSMM_MAX( l_t_k, l_uops / i_uarch->width );
@@ -285,7 +286,7 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_strip_cost( const libxsm
   const unsigned int l_m_vecs = LIBXSMM_UPDIV( i_strip->m_block, i_vlen );
   const unsigned int l_mask = ( (i_strip->m_block % i_vlen) != 0 ) ? 1 : 0;
   const unsigned int l_m_tiles = i_strip->m_range / i_strip->m_block;
-  const double l_a_lines = libxsmm_generator_gemm_x86_rb_a_lines( i_xgemm_desc, i_strip->m_block );
+  const double l_a_lines = libxsmm_generator_gemm_x86_rb_a_lines( i_uarch, i_xgemm_desc, i_strip->m_block );
   const double l_batches = libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc );
   unsigned int l_N1 = 0, l_n1 = 0, l_N2 = 0, l_n2 = 0;
   double l_cost = 0.0;
@@ -375,7 +376,7 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_plan_cost( const libxsmm
       l_cost += (double)(l_pass->n_range / l_pass->n_block) * (double)(l_seg->m_range / l_seg->m_block) *
         libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, LIBXSMM_UPDIV( l_seg->m_block, i_vlen ), l_pass->n_block,
                                                  l_seg->use_mask, l_seg->layout, (unsigned int)i_xgemm_desc->k,
-                                                 libxsmm_generator_gemm_x86_rb_a_lines( i_xgemm_desc, l_seg->m_block ),
+                                                 libxsmm_generator_gemm_x86_rb_a_lines( i_uarch, i_xgemm_desc, l_seg->m_block ),
                                                  libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc ) );
     }
   }
@@ -600,6 +601,9 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
       double l_score = 0.0;
       unsigned int l_s;
       if ( (l_n_cand == 0) || (libxsmm_generator_gemm_x86_rb_n_max( &l_uarchs[l_u], l_mv, LIBXSMM_X86_RB_LAYOUT_LEGACY ) == 0) ) continue;
+      /* K=1: single-vector AVX-512 strips load every B element once per FMA (BR16 9x23x1, 15x28x1: Zen5 0.74x, EMR 0.94x) */
+      if ( (1 == l_mv) && (l_m > l_vlen) && (1 == i_xgemm_desc->k) &&
+           ((LIBXSMM_X86_RB_ISA_VL512 == l_uarch->isa) || (LIBXSMM_X86_RB_ISA_VL256 == l_uarch->isa)) ) continue;
       for ( l_s = 0; l_s < l_n_cand; ++l_s ) {
         libxsmm_generator_gemm_x86_rb_strip_best_n( &l_uarchs[l_u], i_xgemm_desc, l_vlen, &(l_cand[l_s]) );
       }
