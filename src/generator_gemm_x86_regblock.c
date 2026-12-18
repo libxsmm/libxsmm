@@ -234,7 +234,8 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_batches( const libxsmm_g
    all batches of a batch-reduce (EMR 33x1x61 BR16: M split 0.53x) */
 LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_a_lines( const libxsmm_x86_rb_uarch*    i_uarch,
                                                                  const libxsmm_gemm_descriptor* i_xgemm_desc,
-                                                                 unsigned int                   i_m_block ) {
+                                                                 unsigned int                   i_m_block,
+                                                                 unsigned int                   i_n ) {
   const unsigned int l_size = LIBXSMM_TYPESIZE( (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) );
   const unsigned int l_col = (unsigned int)i_xgemm_desc->lda * l_size;
   const unsigned int l_bytes = i_m_block * l_size;
@@ -242,10 +243,11 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_a_lines( const libxsmm_x
   unsigned int l_align = 64;
   if ( (double)l_col * (double)i_xgemm_desc->k * libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc ) <= l_l1 ) return 0.0;
   while ( 0 != (l_col % l_align) ) l_align >>= 1;
-  /* bytes plus the misalignment of the column starts; a tile reads at least one line per column (EMR F64 8x2x54 BR16:
-     two 4-row tiles 0.66x), lines across tile boundaries count once (CWF: touched lines lose 40-row AREG tiles, 0.89x);
-     a full column shares lines with the next */
-  return LIBXSMM_MIN( LIBXSMM_MAX( 1.0, (double)(l_bytes + 64 - l_align) / 64.0 ), (double)l_col / 64.0 );
+  /* bytes plus the misalignment of the column starts; a tile of several columns reads at least one line per column
+     (EMR F64 8x2x54 BR16: two 4-row tiles 0.66x, single-column tiles win: F32 16x1x41..100 Zen5 1.3-1.45x), lines
+     across tile boundaries count once (CWF: touched lines lose 40-row AREG tiles, 0.89x); a full column shares lines
+     with the next */
+  return LIBXSMM_MIN( LIBXSMM_MAX( (i_n > 1) ? 1.0 : 0.0, (double)(l_bytes + 64 - l_align) / 64.0 ), (double)l_col / 64.0 );
 }
 
 /* i_batches > 1: batch-reduce, the K loop runs per batch and each batch costs loop overhead (CWF K=1: N block 2 vs 3) */
@@ -287,14 +289,15 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_strip_cost( const libxsm
   const unsigned int l_m_vecs = LIBXSMM_UPDIV( i_strip->m_block, i_vlen );
   const unsigned int l_mask = ( (i_strip->m_block % i_vlen) != 0 ) ? 1 : 0;
   const unsigned int l_m_tiles = i_strip->m_range / i_strip->m_block;
-  const double l_a_lines = libxsmm_generator_gemm_x86_rb_a_lines( i_uarch, i_xgemm_desc, i_strip->m_block );
   const double l_batches = libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc );
   unsigned int l_N1 = 0, l_n1 = 0, l_N2 = 0, l_n2 = 0;
   double l_cost = 0.0;
   libxsmm_compute_equalized_blocking( (unsigned int)i_xgemm_desc->n, i_strip->n_cap, &l_N1, &l_n1, &l_N2, &l_n2 );
-  l_cost += (double)(l_N1 / l_n1) * libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, l_m_vecs, l_n1, l_mask, i_strip->layout, (unsigned int)i_xgemm_desc->k, l_a_lines, l_batches );
+  l_cost += (double)(l_N1 / l_n1) * libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, l_m_vecs, l_n1, l_mask, i_strip->layout, (unsigned int)i_xgemm_desc->k,
+    libxsmm_generator_gemm_x86_rb_a_lines( i_uarch, i_xgemm_desc, i_strip->m_block, l_n1 ), l_batches );
   if ( l_n2 != 0 ) {
-    l_cost += (double)(l_N2 / l_n2) * libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, l_m_vecs, l_n2, l_mask, i_strip->layout, (unsigned int)i_xgemm_desc->k, l_a_lines, l_batches );
+    l_cost += (double)(l_N2 / l_n2) * libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, l_m_vecs, l_n2, l_mask, i_strip->layout, (unsigned int)i_xgemm_desc->k,
+      libxsmm_generator_gemm_x86_rb_a_lines( i_uarch, i_xgemm_desc, i_strip->m_block, l_n2 ), l_batches );
   }
   return (double)l_m_tiles * l_cost;
 }
@@ -377,7 +380,7 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_plan_cost( const libxsmm
       l_cost += (double)(l_pass->n_range / l_pass->n_block) * (double)(l_seg->m_range / l_seg->m_block) *
         libxsmm_generator_gemm_x86_rb_tile_cost( i_uarch, LIBXSMM_UPDIV( l_seg->m_block, i_vlen ), l_pass->n_block,
                                                  l_seg->use_mask, l_seg->layout, (unsigned int)i_xgemm_desc->k,
-                                                 libxsmm_generator_gemm_x86_rb_a_lines( i_uarch, i_xgemm_desc, l_seg->m_block ),
+                                                 libxsmm_generator_gemm_x86_rb_a_lines( i_uarch, i_xgemm_desc, l_seg->m_block, l_pass->n_block ),
                                                  libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc ) );
     }
   }
