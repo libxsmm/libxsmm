@@ -2,7 +2,8 @@
 # Slurm job: strided BRGEMM sweep (rb_x86/br_sweep.c), F32 and F64, M x N x K = 1..100 each, NN, beta=1,
 # minimal LDs, count 16 (M*N*K <= 100000) or 8; base vs. new libxsmm.so interleaved in one process per core.
 # Submit: sbatch -p <partition> rb_x86/br_sweep.sh <base tree> <new tree> <result dir>
-# Env: BRS_WORKERS (cores, one per L2, default 8), BRS_MMAX (default 100), BRS_TARGET_US, BRS_ROUNDS.
+# Env: BRS_WORKERS (cores, one per L2, default 8), BRS_MMAX (default 100), BRS_TARGET_US, BRS_ROUNDS,
+#      BRS_LIBXSMM_TARGET (LIBXSMM_TARGET of both builds, e.g. avx512_vl256).
 # Output: <result dir>/<partition>/{F32,F64}/M<m>.txt (rerun resumes), summary.txt.
 #SBATCH -N 1
 #SBATCH --exclusive
@@ -16,6 +17,7 @@ export BRS_TARGET_US=${BRS_TARGET_US:-500} BRS_ROUNDS=${BRS_ROUNDS:-5}
 mkdir -p "${OUT}/bin" "${OUT}/F32" "${OUT}/F64"
 unset $(env | grep -o '^LIBXSMM_[A-Za-z0-9_]*') || true
 export LIBXSMM_VERBOSE=0
+if [ "${BRS_LIBXSMM_TARGET}" ]; then export LIBXSMM_TARGET=${BRS_LIBXSMM_TARGET}; fi
 
 gcc -O2 -DREAL=float -I"${NEW}/include" "${NEW}/rb_x86/br_sweep.c" -ldl -o "${OUT}/bin/br_sweep_F32"
 gcc -O2 -DREAL=double -I"${NEW}/include" "${NEW}/rb_x86/br_sweep.c" -ldl -o "${OUT}/bin/br_sweep_F64"
@@ -24,7 +26,7 @@ gcc -O2 -DREAL=double -I"${NEW}/include" "${NEW}/rb_x86/br_sweep.c" -ldl -o "${O
 CPUS=$(lscpu -p=CPU,CACHE | grep -v '^#' | awk -F'[,:]' 'NR == 1 { skip = $4 } $4 != skip && !($4 in seen) { seen[$4] = 1; print $1 }' | head -n "${WORKERS}")
 { hostname; lscpu | grep -E 'Model name|^CPU\(s\)'; echo "cpus:" ${CPUS}
   echo "base: $(cat "${BASE}/COMMIT" 2>/dev/null)"; echo "new: $(cat "${NEW}/COMMIT" 2>/dev/null)"
-  echo "BRS_TARGET_US=${BRS_TARGET_US} BRS_ROUNDS=${BRS_ROUNDS}"; date; } > "${OUT}/info.txt"
+  echo "BRS_TARGET_US=${BRS_TARGET_US} BRS_ROUNDS=${BRS_ROUNDS} LIBXSMM_TARGET=${LIBXSMM_TARGET:-auto}"; date; } > "${OUT}/info.txt"
 
 TASKS=""
 for M in $(seq "${MMAX}" -1 1); do TASKS="${TASKS} F32:${M} F64:${M}"; done
