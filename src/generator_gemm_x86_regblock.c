@@ -229,15 +229,16 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_batches( const libxsmm_g
   return ( 0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BATCH_REDUCE_STRIDE) ) ? 16.0 : 1.0;
 }
 
-/* cache lines of A per K step that a tile of i_m_block rows streams from L2; 0 if A stays in L1 (AVX-512 parts: 48 KB,
-   else 32 KB). Every M tile and N block re-streams all batches of a batch-reduce (EMR 33x1x61 BR16: M split 0.53x) */
+/* cache lines of A per K step that a tile of i_m_block rows streams from L2; 0 if A stays in L1 (AVX-512 parts: 48 KB
+   L1 of which A gets ~40 KB (EMR BR16: 36 KB stays, 43 KB streams), else 32 KB). Every M tile and N block re-streams
+   all batches of a batch-reduce (EMR 33x1x61 BR16: M split 0.53x) */
 LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_a_lines( const libxsmm_x86_rb_uarch*    i_uarch,
                                                                  const libxsmm_gemm_descriptor* i_xgemm_desc,
                                                                  unsigned int                   i_m_block ) {
   const unsigned int l_size = LIBXSMM_TYPESIZE( (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) );
   const unsigned int l_col = (unsigned int)i_xgemm_desc->lda * l_size;
   const unsigned int l_bytes = i_m_block * l_size;
-  const double l_l1 = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256) ) ? 49152.0 : 32768.0;
+  const double l_l1 = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256) ) ? 40960.0 : 32768.0;
   unsigned int l_align = 64;
   if ( (double)l_col * (double)i_xgemm_desc->k * libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc ) <= l_l1 ) return 0.0;
   while ( 0 != (l_col % l_align) ) l_align >>= 1;
