@@ -48,6 +48,48 @@ typedef struct libxsmm_x86_rb_plan {
   libxsmm_x86_rb_npass pass[LIBXSMM_X86_RB_MAX_PASSES];
 } libxsmm_x86_rb_plan;
 
+/* ISA classes of the cost model */
+#define LIBXSMM_X86_RB_ISA_AVX2   0
+#define LIBXSMM_X86_RB_ISA_VL512  1
+#define LIBXSMM_X86_RB_ISA_VL256  2
+#define LIBXSMM_X86_RB_ISA_SSE    3
+#define LIBXSMM_X86_RB_ISA_AVX    4
+
+/* core types the code of one arch may run on (hybrid parts: P and E core) */
+#define LIBXSMM_X86_RB_MAX_UARCH 2
+
+/* ISA and throughput/latency parameters of a core, in cycles and instructions per cycle (vector width of the ISA) */
+typedef struct libxsmm_x86_rb_uarch {
+  unsigned int isa;
+  unsigned int max_vecs;    /* largest M block in vectors */
+  unsigned int max_layout;  /* layouts 0..max_layout are available */
+  unsigned int areg_max_vecs; /* largest M block in vectors for the AREG layout */
+  double fma_ipc;     /* FMAs per cycle */
+  double fma_lat;     /* FMA latency */
+  double ld_ipc;      /* loads per cycle */
+  double width;       /* allocated uops per cycle */
+  double c_per_acc;   /* cycles per accumulator for loading/storing C */
+  double tile_const;  /* fixed cycles per tile (loop, pointer updates) */
+  double mask_uops;   /* extra uops per masked A load */
+  double areg_k;      /* extra cycles per K step of the AREG layout */
+  double strm_k;      /* extra cycles per K step of the legacy layout with streamed A (AVX2, 4 vectors) */
+  double areg_f;      /* factor on the K-step time of AREG tiles with at least 2 vectors */
+  double fp_uops;     /* uops per accumulator update: 1 (FMA) or 2 (mul + add) */
+  double b_shuf;      /* shuffles per B column and K step (SSE F32 broadcast), one shuffle per cycle */
+  unsigned int acck;  /* single-vector tiles get the ACCK accumulator sets also in a K loop (K > 23) */
+  double a_l2;        /* cycles per cache line of A streamed from L2 */
+  double br_const;    /* cycles per batch and tile of a batch-reduce (pointer reloads, loop) */
+} libxsmm_x86_rb_uarch;
+
+/* one M strip of a planner candidate: rows [m_off, m_off+m_range) in blocks of m_block rows, N blocked with at most n_cap columns */
+typedef struct libxsmm_x86_rb_strip {
+  unsigned int m_off;
+  unsigned int m_range;
+  unsigned int m_block;
+  unsigned int n_cap;
+  unsigned int layout;
+} libxsmm_x86_rb_strip;
+
 /* applies the M-masking state of a segment (as get_m_blocking does) */
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_masking( libxsmm_micro_kernel_config* io_micro_kernel_config,
                                                                    unsigned int                 i_use_mask );
