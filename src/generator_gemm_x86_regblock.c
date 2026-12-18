@@ -243,21 +243,26 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_a_lines( const libxsmm_g
   return LIBXSMM_MIN( (double)l_lines * l_align / 64.0, (double)l_col / 64.0 );
 }
 
-/* i_batches > 1: batch-reduce, the K loop runs per batch and each batch costs loop overhead (ACCK: zero/reduce the sets) */
+/* i_batches > 1: batch-reduce, the K loop runs per batch and each batch costs loop overhead (CWF K=1: N block 2 vs 3) */
 LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_m_vecs,
                                                                    unsigned int i_n, unsigned int i_mask, unsigned int i_layout, unsigned int i_k,
                                                                    double i_a_lines, double i_batches ) {
   const double l_fma = (double)(i_m_vecs * i_n);
   /* SSE multiplies in place, so with more than one vector all but the last A vector are reloaded per column */
   const double l_ld = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_SSE) && (i_m_vecs > 1) ) ? (double)((i_m_vecs - 1) * i_n + 1 + i_n) : (double)(i_m_vecs + i_n);
+  const unsigned int l_avx512 = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256) ) ? 1 : 0;
+  /* the AVX-512 model (hand-set C costs) ranks plans of batch-reduce kernels best per batch (EMR: per-call scaling 0.91x) */
+  const double l_batches = ( 0 != l_avx512 ) ? 1.0 : i_batches;
   const double l_uops = l_fma * i_uarch->fp_uops + l_ld + (double)i_n * i_uarch->b_shuf + 2.0 + ((i_mask != 0) ? i_uarch->mask_uops : 0.0);
   /* the AVX-512 single-vector kernel rotates over extra accumulator sets to hide the FMA latency; in a K loop
      the sets are reduced at the end of every unrolled body, which serializes again (measured on EMR), unless ACCK
      keeps them across the whole K loop */
-  const double l_acc_sets = ( ((i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256)) && (i_m_vecs == 1) &&
+  const double l_acc_sets = ( (0 != l_avx512) && (i_m_vecs == 1) &&
                               ((i_k <= 23) || (0 != i_uarch->acck) || (LIBXSMM_X86_RB_LAYOUT_ACCK == i_layout)) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
   double l_t_k = l_fma / i_uarch->fma_ipc;
-  l_t_k = LIBXSMM_MAX( l_t_k, l_ld / i_uarch->ld_ipc );
+  /* single-vector AVX-512 tiles take B as broadcast memory operand: Zen5 sustains ~1.6 per cycle (15x28x1 BR16 split
+     into two such strips: Zen5 0.74x, EMR 0.96x) */
+  l_t_k = LIBXSMM_MAX( l_t_k, l_ld / ( (0 != l_avx512 && i_m_vecs == 1) ? 1.6 : i_uarch->ld_ipc ) );
   l_t_k = LIBXSMM_MAX( l_t_k, (double)i_n * i_uarch->b_shuf );
   l_t_k = LIBXSMM_MAX( l_t_k, i_uarch->fma_lat / LIBXSMM_MIN( l_acc_sets, (double)LIBXSMM_MAX( i_k, 1 ) ) );
   l_t_k = LIBXSMM_MAX( l_t_k, l_uops / i_uarch->width );
@@ -268,12 +273,7 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm
   } else if ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX2) && (i_m_vecs == 4) ) {
     l_t_k += i_uarch->strm_k;
   }
-  {
-    const unsigned int l_acck = ( ((i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256)) && (i_m_vecs == 1) &&
-                                  ((0 != i_uarch->acck) || (LIBXSMM_X86_RB_LAYOUT_ACCK == i_layout)) ) ? 1 : 0;
-    const double l_batch = ( i_batches > 1.0 ) ? ( i_uarch->br_const + ((0 != l_acck) ? 2.0 * i_uarch->fma_lat : 0.0) ) : 0.0;
-    return i_batches * ((double)i_k * l_t_k + l_batch) + i_uarch->c_per_acc * l_fma + i_uarch->tile_const;
-  }
+  return l_batches * ((double)i_k * l_t_k + ((l_batches > 1.0) ? i_uarch->br_const : 0.0)) + i_uarch->c_per_acc * l_fma + i_uarch->tile_const;
 }
 
 /* cost of a strip, N equalized with blocks of at most i_n_cap columns */
