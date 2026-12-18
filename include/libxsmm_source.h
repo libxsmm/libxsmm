@@ -55,6 +55,7 @@
 #include "../src/generator_gemm_sse_inner_product_microkernel.c"
 #include "../src/generator_gemm_sse_microkernel.c"
 #include "../src/generator_gemm_vsx_microkernel.c"
+#include "../src/generator_gemm_x86_regblock.c"
 #include "../src/generator_mateltwise.c"
 #include "../src/generator_mateltwise_aarch64.c"
 #include "../src/generator_mateltwise_common.c"

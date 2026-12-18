@@ -16,7 +16,7 @@
 ###############################################################################
 set -o pipefail
 
-TARGETS=${PERF_PARTITIONS:-"arl rpl:pcl-adl01 cwf:pcl-srfap01 emr:pcl-sprh16 gnrap:pcl-gnrap01 zen5:pcl-zen4 gb300:pcl-gb300a"}
+TARGETS=${PERF_PARTITIONS:-"arl rpl:pcl-adl01 cwf:pcl-srfap01 emr:pcl-sprh16 gnrap:pcl-gnrap01 zen5:pcl-zen4 gb300:pcl-gb300b"}
 PARTITIONS=$(for T in ${TARGETS}; do echo "${T%%:*}"; done)
 SRC=$(git rev-parse --show-toplevel)
 SHA=$(git -C "${SRC}" rev-parse HEAD)

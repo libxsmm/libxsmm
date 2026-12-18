@@ -10,6 +10,7 @@
 ******************************************************************************/
 #include "generator_mateltwise_transform_avx512.h"
 #include "generator_gemm_avx512_microkernel.h"
+#include "generator_gemm_x86_regblock.h"
 #include "generator_x86_instructions.h"
 #include "generator_common_x86.h"
 
@@ -763,11 +764,12 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_nofsdbcst( lib
         return;
       }
   } else {
-      if ( (l_m_blocking < 1) || (l_m_blocking > 4) ) {
+      /* more than 4 vectors: plain F32/F64 tiles of the x86 register-blocking planner */
+      if ( (l_m_blocking < 1) || (l_m_blocking > 8) || ((l_m_blocking > 4) && (0 != l_vreg_ab_offset)) ) {
         LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_M_BLOCK );
         return;
       }
-      if ( (((l_m_blocking*i_n_blocking) + l_m_blocking + 1) > 32) && (i_n_blocking < 7) ) {
+      if ( (((l_m_blocking*i_n_blocking) + l_m_blocking + 1) > 32) && ((i_n_blocking < 7) || (l_m_blocking > 4)) ) {
         LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_REG_BLOCK );
         return;
       }
@@ -2286,6 +2288,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_fsdbcst( libxs
   unsigned int  l_n;
   unsigned int  l_k;
   unsigned int  l_n_accs = 0;
+  unsigned int  l_acck = 0;
   unsigned char l_vec_name_ld_a = i_micro_kernel_config->vector_name;
   unsigned int  l_vreg_ab_offset = 0;
   unsigned int  l_k_pack_factor = 1;
@@ -2320,6 +2323,11 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_fsdbcst( libxs
     l_n_accs = l_k_iters;
     l_n_accs = (l_n_accs == 0) ? 1 : l_n_accs;
   }
+  /* ACCK: sets are zeroed/reduced around the K loop (all sets, independent of this body's K) */
+  l_acck = ( (LIBXSMM_X86_RB_LAYOUT_ACCK == i_micro_kernel_config->rb_layout) && (l_k_iters > 0) ) ? 1 : 0;
+  if ( l_acck != 0 ) {
+    l_n_accs = (i_n_blocking >= 12) ? 1 : ( (i_n_blocking >= 6) ? 2 : 4 );
+  }
 
   /* for flat VNNI layout kernel set masking register */
   if ( (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) &&
@@ -2338,7 +2346,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_fsdbcst( libxs
   }
 
   /* xor additional accumulator, if needed */
-  for ( l_k = 1; l_k < l_n_accs; l_k++) {
+  for ( l_k = 1; (l_acck == 0) && (l_k < l_n_accs); l_k++) {
     for ( l_n = 0; l_n < i_n_blocking; l_n++) {
       libxsmm_x86_instruction_vec_compute_3reg( io_generated_code,
                                            i_micro_kernel_config->vxor_instruction,
@@ -2628,7 +2636,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_fsdbcst( libxs
   }
 
   /* add additional accumulators, if needed */
-  for ( l_k = 1; l_k < l_n_accs; l_k++) {
+  for ( l_k = 1; (l_acck == 0) && (l_k < l_n_accs); l_k++) {
     for ( l_n = 0; l_n < i_n_blocking; l_n++) {
       if ( (LIBXSMM_DATATYPE_F32  == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
            (LIBXSMM_DATATYPE_F64  == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
@@ -2649,6 +2657,28 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_fsdbcst( libxs
                                              i_micro_kernel_config->vector_reg_count - i_n_blocking + l_n );
       } else {
         /* should not happen */
+      }
+    }
+  }
+}
+
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_fsdbcst_acc_sets( libxsmm_generated_code*            io_generated_code,
+                                                                        const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                        const unsigned int                 i_n_blocking,
+                                                                        const unsigned int                 i_reduce ) {
+  const unsigned int l_n_accs = (i_n_blocking >= 12) ? 1 : ( (i_n_blocking >= 6) ? 2 : 4 );
+  const unsigned int l_top = i_micro_kernel_config->vector_reg_count;
+  unsigned int l_k, l_n;
+  for ( l_k = 1; l_k < l_n_accs; l_k++) {
+    for ( l_n = 0; l_n < i_n_blocking; l_n++) {
+      const unsigned int l_set = l_top - (i_n_blocking*(l_k+1)) + l_n;
+      if ( i_reduce == 0 ) {
+        libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, i_micro_kernel_config->vxor_instruction,
+                                                  i_micro_kernel_config->vector_name, l_set, l_set, l_set );
+      } else {
+        libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, i_micro_kernel_config->vadd_instruction,
+                                                  i_micro_kernel_config->vector_name, l_set,
+                                                  l_top - i_n_blocking + l_n, l_top - i_n_blocking + l_n );
       }
     }
   }

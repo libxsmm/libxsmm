@@ -1,0 +1,95 @@
+# x86 Register Blocking Planner: Engineering Notes
+
+Design, parameters, measurements, and lessons of the register blocking planner for the x86 SSE/AVX/AVX2/AVX-512 outer-product F32/F64 GEMM kernels (PR #1139). The tools are described in [README.md](README.md). Update this file at the end of every tuning round (results tables, findings, open issues).
+
+## Code map
+
+* `src/generator_gemm_x86_regblock.{c,h}`: plan types, legacy plan (reproduces the historic blocking byte-identically), cost model, planner (`libxsmm_generator_gemm_x86_rb_plan_create`), K-loop options (`_plan_kopts`), helpers (`_move_ptrs`, `_add_C`, `_prefetch_C`), plan printing.
+* `src/generator_gemm_sse_avx_avx2_avx512.c`: kernel driver; N passes and M segments come from the plan (`l_rb_plan`), per segment masking/layout/CLATE/C prefetch; ACCK accumulator sets around the K loop.
+* Microkernels: `generator_gemm_avx2_microkernel.c` (legacy layout: B broadcasts in registers; AREG layout: A vectors in registers, one B broadcast), `generator_gemm_sse_microkernel.c`, `generator_gemm_avx_microkernel.c` (register-based N limits), `generator_gemm_avx512_microkernel.c` (fsdbcst = single vector with B as broadcast memory operand and 1/2/4 accumulator sets; nofsdbcst = A in registers).
+* Test: `samples/xgemm/kernel_test/regblock_splitm_nt.sh` (forced two-strip plans, strided BR NT, padded ldc; run by `kernel_test.sh`).
+
+## Plans
+
+A plan is up to `LIBXSMM_X86_RB_MAX_PASSES` N passes (column range, N block); each pass has M segments (row range, M block, mask, layout, CLATE, C prefetch). The planner builds at most two M strips: main blocks of `mv` vectors plus one leftover block, each strip with its own N block (equalized by `libxsmm_compute_equalized_blocking`). Pointer bookkeeping between passes: `_move_ptrs`; the N-loop footer rewinds by the pass's M range.
+
+Verbose (`LIBXSMM_X86_GEMM_RB_VERBOSE=1`): `LIBXSMM_X86_GEMM_RB: arch=1105 M=99 N=27 K=54: [n 0+14/14: m 0+96/32cp] ...`, i.e., `[n <off>+<range>/<block>: m <off>+<range>/<block><flags>]` with flags `m` masked, `a` AREG, `k` ACCK, `c` CLATE, `p` prefetch C (this tile), `q` prefetch C (next M tile).
+
+Environment: `LIBXSMM_X86_GEMM_REGBLOCK=0` (historic blocking, all ISAs; planner on by default for SSE3..AVX2_SRF and AVX-512 VL256/VL512 up to ACE2, NVL included), `LIBXSMM_X86_GEMM_RB_PLAN=<rows>x<n>[,<n2>]` (forced plan, AREG if n exceeds the legacy limit), `LIBXSMM_X86_GEMM_RB_ACCK=0`, `_CLATE=0`, `_CPF=0|1|2` (default 3 = by K), `_VERBOSE=1`. Not planned: fusion, VNNI, transposed A, address/offset batch-reduce, runtime LDs, ACE2_HPC (TOP1PS/PD kernels), AMX.
+
+## Cost model (`libxsmm_generator_gemm_x86_rb_tile_cost`)
+
+Per K step of a tile with `m` vectors and `n` columns: `t_k = max(m*n/fma_ipc, loads/ld_ipc, n*b_shuf, fma_lat/acc_sets, uops/width, a_lines*a_l2)`, plus AREG (`areg_k`, `*areg_f` if m >= 2) or streamed-A (`strm_k`, AVX2 m=4) adjustments. Tile cost `= batches*(K*t_k + br_const) + c_per_acc*m*n + tile_const`.
+
+* `acc_sets` (AVX-512 single vector): 4/2/1 for n < 6 / < 12 / >= 12 if K <= 23 (unrolled) or ACCK, else 1.
+* A streaming (`_rb_a_lines`): when A (all batches) exceeds L1 (AVX2 32 KB; AVX-512 40 KB of the 48 KB L1), each tile streams its rows of A per K step from L2: lines = (bytes + 64 - column alignment)/64, at least one line per column for tiles of several columns, at most lda*size/64 (contiguous columns).
+* Batch-reduce (strided): count is a runtime value, assumed 16. AVX2/SSE/AVX models scale the K loop by 16 and add `br_const` per batch and tile; the AVX-512 model ranks plans per batch (scaling it lost 9% on EMR).
+* Candidates: per core model and `mv` = 1..max_vecs, strips via `_make_strips`, per strip the cheapest layout and N cap (`_strip_best_n`; AREG only if the N block exceeds the legacy limit). Score = max over core models of cost/legacy cost (hybrid ADL/SRF code runs on P and E cores); accepted if < 0.95, else the legacy plan.
+* Rules: K=1 on AVX-512 never splits M > VL into single-vector strips (B loaded per FMA; Zen5 0.74x).
+* K-loop options (`_plan_kopts`): ACCK for single-vector AVX-512 segments if K > 23; CLATE (accumulate from zero, add C after the K loop) if beta=1, no SSE, K > 0, and (accs < 8 or K >= 16); C prefetch: K > 23 this tile, 16 <= K <= 23 next M tile, else none.
+
+Parameters (`_get_uarch`; AVX2 values fitted with `fit_model.py`, others hand-set):
+
+| model | fma_ipc | fma_lat | ld_ipc | width | c_per_acc | areg_k | strm_k | other |
+|---|---|---|---|---|---|---|---|---|
+| AVX2 P (Raptor Cove; HSW..SKL client) | 1.5 | 4.6 | 2.5 | 3.1 | 0.05 | -0.44 | -0.1 | |
+| ADL E (Gracemont) | 1.43 | 4.3 | 1.38 | 6.0 | 0.55 | -0.29 | 0.16 | areg_f 1.13 |
+| SRF P (Lion Cove) | 1.36 | 4.9 | 1.38 | 6.0 | 0.0 | -0.29 | -0.06 | |
+| SRF E (Skymont/Darkmont) | 1.55 | 4.3 | 1.38 | 6.0 | 0.2 | 0.15 | -0.2 | |
+| SSE/AVX (unfitted) | 1.0 | 4.0 | 2.0 | 4.0 | 1.0 | 0 | 0 | fp_uops 2, mask_uops 4 (SSE)/1, SSE F32 b_shuf 1 |
+| AVX-512 | 2.0 | 4.0 | 2.0 | 4 (6 SPR+) | 1.5 | 0 | 0 | tile_const 12, max 8 vectors |
+
+All models: `a_l2` 2.5 cycles per line, `br_const` 3 cycles. N limits (`_n_max`): AVX2 legacy 7 / (16-m)/(m+1) / 3 for m=4; AREG (15-m)/m; SSE 7 / 15/(m+1); AVX 7 / 4 / 14/(m+1); AVX-512 single vector 28, VL256 31/(m+1), VL512 (31-m)/m.
+
+## Results (geomean new/main, 0 errors everywhere)
+
+Shape sets (`job.sh bench`, planner + ACCK + CLATE + C prefetch, hot caches):
+
+| part / core | small_mnk SP / DP | mrem SP | square SP | largek SP |
+|---|---|---|---|---|
+| arl P / E | 1.603 / 1.328, 1.260 / 1.143 | 1.180, 1.044 | 1.183, 1.107 | 1.099, 1.043 |
+| lnl P / E | 1.593 / 1.327, 1.259 / 1.143 | 1.176, 1.045 | 1.183, 1.107 | 1.098, 1.043 |
+| rpl P / E | 1.550 / 1.303, 1.151 / 1.084 | 1.158, 1.031 | 1.219, 1.042 | 1.099, 1.056 |
+| cwf | 1.289 / 1.164 | 1.046 | 1.113 | 1.049 |
+| twl | 1.165 / 1.091 | 1.035 | 1.060 | 1.056 |
+| emr | 1.132 / 1.104 | 1.051 | 1.066 | 1.063 |
+| gnrap | 1.112 / 1.089 | 1.053 | 1.052 | 1.068 |
+| zen5 | 1.094 / 1.074 | 1.076 | 1.058 | 1.023 |
+
+Strided batch-reduce cube (`br_sweep.sh`, 1M shapes per precision, final model):
+
+| node | F32 geomean, <0.9, <0.8 | F64 geomean, <0.9, <0.8 |
+|---|---|---|
+| cwf (Xeon 6990E+) | 1.057, 73, 0 | 1.032, 28, 1 |
+| emr (Platinum 8592+) | 1.053, 172, 30 | 1.060, 184, 50 |
+| zen5 (Ryzen 9 9950X) | 1.033, 47, 11 | 1.044, 161, 44 |
+| emr, `avx512_vl256` | 1.037, 230, 81 | 1.034, 138, 53 |
+
+Cold C (`job.sh coldc`, 512 MB, C prefetch vs none; K=16 next tile / K=64 / K=256 this tile): EMR 1.12/1.34/1.13, GNR 1.07/1.30/1.11, Zen5 1.19/1.51/1.17, CWF 1.39/1.27/1.09, RPL-P 1.13/1.16/1.07, RPL-E 1.24/1.19/1.05; hot cost <= 1%.
+
+SSE/AVX (planner vs historic, before they became default): SSE +1-4% on P cores and servers, F64 small_mnk ~0.99 with ~55 shapes < 0.9 on E cores; AVX +3-14% on P cores/servers (ARL-P small_mnk SP 1.14, EMR 1.13), E cores 0.98-1.03 with 50-67 shapes < 0.9.
+
+## Findings and lessons (chronological)
+
+* Historic blocking: greedy max M block (AVX2 F32 32, AVX-512 F32 64) plus one remainder; N blocking from the first M block only; SSE/AVX/AVX2 N <= 3, so M <= VL had only 3 FMA chains. Main wins come from more independent accumulators for small M (up to 4x for M < VL) and from per-strip N blocks for M remainders.
+* Calibrate on native machines: WSL2 noise is +-6% per shape. Tile model fits: rms log error 0.29-0.33 -> 0.06-0.09. Gracemont: ~1 ymm FMA + 1.4 loads per cycle, AREG with m >= 2 ~13% slower (areg_f instead of forbidding AREG on ADL, which had cost RPL-P 4-8%). Skymont/Darkmont behave like small P cores.
+* AVX-512: single-vector tiles need n >= 12 for peak when K > 23; ACCK (sets live across the K loop) gained EMR small_mnk SP 1.011 -> 1.052 (up to 3x), but K = 1..3 lost (0.77x) -> K > 23 only.
+* CLATE wins by taking the C load off the FMA chains (small K: 1.3-2.2x), costs throughput-bound tiles at K = 4 (LNL-P up to 0.83x) -> accs < 8 or K >= 16. Numerics documented in `documentation/libxsmm_mm.md`.
+* KDISP (displacement addressing of A/B in the K loop): neutral on all parts, removed.
+* Batch-reduce cube, round 1: CWF F32 46k / F64 70k shapes < 0.9, EMR/Zen5 1-4k (N <= 2). Cause: A of all batches exceeds L1 and is re-streamed per M tile and N block; M splits and smaller N blocks multiply that traffic (EMR 33x1x61: 0.53x, CWF 99x60x50: N block 2 vs 3, 0.75x). Fix: A streaming term.
+* Round 2 leftovers: CWF K=1 large M (N block 2 vs 3 tie: compute model cannot break it), EMR F64 8x2xK (two 4-row tiles each read whole lines), Zen5 K=1 single-vector splits.
+* Round 3 (method: plan_diff + head to head on changed shapes only; accept only if faster shapes keep their gains):
+  * batch scaling: CWF changed shapes +5.5% (faster ones +4.5%), EMR -9% -> AVX2/SSE/AVX only.
+  * one-line floor only for tiles of several columns: single-column ACCK splits win 1.3-1.5x even with A from L2.
+  * AVX-512 L1 for A 40 KB (16x1x41 F32 at 42 KB keeps the split; F64 16x2x23 at 47 KB loses it 0.53x); a 32-48 KB ramp lost more on EMR.
+  * K=1 single-vector splits: Zen5 0.74x, EMR 0.94x (a 1.6/cycle broadcast load model changed 15-40k plans and lost on EMR).
+
+## Open issues
+
+* EMR/VL256 N = 2, K > 23: ACCK M splits into a 4-row tile plus remainder (F64 M=5, VL256 F32 M = 9-11) run at ~0.70x; `LIBXSMM_X86_GEMM_RB_ACCK=0` restores 1.0. Single-column splits win, two-column ones lose; not captured by the model (candidate: no single-vector ACCK M splits for N >= 2 in batch-reduce kernels).
+* Zen5 F64 M = 5-8, N = 21-27, K = 2: single-vector splits 0.77x (EMR mixed, 5x22x2 1.21x); the K=1 rule could extend to K=2 at EMR's expense.
+* EMR M = 92-98, N = 2, K = 9: ~0.87x (6-vector strip vs 64 + remainder), cause unknown.
+* SSE and AVX models are unfitted (E-core losses above): run `job.sh tiles` with `PRF_ISA=sse|avx` and fit; `fit_model.py` models AVX2 tiles (extend `cost()` with fp_uops/b_shuf/mask_uops for SSE/AVX).
+* AVX-512 parameters are hand-set; a VL512/VL256 tile sweep fit (n >= 12 behaviour, acc sets) would replace them.
+* Batch count assumption (16): batch counts known at dispatch could be passed in the descriptor.
+* Zen5 vs. Intel AVX-512 differ (broadcast memory operands); the arch ID does not tell them apart (Zen5 detects as CPX).

@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+###############################################################################
+# Copyright (c) Intel Corporation - All rights reserved.                      #
+# This file is part of the LIBXSMM library.                                   #
+#                                                                             #
+# For information on the license, see the LICENSE file.                       #
+# Further information: https://github.com/libxsmm/libxsmm/                    #
+# SPDX-License-Identifier: BSD-3-Clause                                       #
+###############################################################################
+# Strided BRGEMM sweep (br_sweep.c) of two builds of libxsmm.so (make STATIC=0): F32/F64, NN, beta=1, minimal LDs,
+# count 16 (M*N*K <= BRS_SMALL) or 8; base and new run interleaved in one process per core, results validated exactly.
+# Usage: [sbatch -p <partition>] br_sweep.sh <base tree> <new tree> <result dir>
+#   Full cube M x N x K = 1..BRS_MMAX x 1..100 x 1..100 (resumable per M), or only the shapes listed in
+#   BRS_SHAPES_F32 / BRS_SHAPES_F64 ("M N K" lines, e.g., from plan_diff.sh; only listed precisions run).
+# Env: BRS_WORKERS (cores, one per L2, default 8), BRS_MMAX (100), BRS_TARGET_US (500), BRS_ROUNDS (5), BRS_SMALL,
+#      BRS_LIBXSMM_TARGET (LIBXSMM_TARGET of both builds, e.g., avx512_vl256).
+# Output: <result dir>/<partition|host>/{F32,F64}/M<m>.txt (cube) or L<worker>.txt (lists), info.txt, summary.txt.
+#SBATCH -N 1
+#SBATCH --exclusive
+#SBATCH -t 12:00:00
+#SBATCH -J prf_brsweep
+set -e
+HERE=$(cd "$(dirname "$0")" && pwd -P)
+if [ ! -f "${HERE}/common.sh" ] && [ "${SLURM_JOB_ID}" ]; then # sbatch runs a copy of the script
+  HERE=$(dirname "$(scontrol show job "${SLURM_JOB_ID}" | sed -n 's/^ *Command=\([^ ]*\).*/\1/p')")
+fi
+. "${HERE}/common.sh"
+if [ "3" != "$#" ]; then
+  >&2 echo "Usage: $0 <base tree> <new tree> <result dir>"
+  exit 1
+fi
+BASE=$(cd "$1" && pwd -P); NEW=$(cd "$2" && pwd -P)
+OUT=$(prf_outdir "$(mkdir -p "$3" && cd "$3" && pwd -P)")
+WORKERS=${BRS_WORKERS:-8}; MMAX=${BRS_MMAX:-100}
+export BRS_TARGET_US=${BRS_TARGET_US:-500} BRS_ROUNDS=${BRS_ROUNDS:-5}
+mkdir -p "${OUT}/bin" "${OUT}/F32" "${OUT}/F64"
+unset $(env | grep -o '^LIBXSMM_[A-Za-z0-9_]*') || true
+export LIBXSMM_VERBOSE=0
+if [ "${BRS_LIBXSMM_TARGET}" ]; then export LIBXSMM_TARGET=${BRS_LIBXSMM_TARGET}; fi
+for T in "${BASE}" "${NEW}"; do
+  if [ ! -e "${T}/lib/libxsmm.so" ]; then >&2 echo "ERROR: ${T}/lib/libxsmm.so missing (make STATIC=0)"; exit 1; fi
+done
+
+gcc -O2 -DREAL=float -I"${NEW}/include" "${HERE}/br_sweep.c" -ldl -o "${OUT}/bin/br_sweep_F32"
+gcc -O2 -DREAL=double -I"${NEW}/include" "${HERE}/br_sweep.c" -ldl -o "${OUT}/bin/br_sweep_F64"
+
+CPUS=$(prf_l2_cpus "${WORKERS}")
+{ hostname; lscpu | grep -E 'Model name|^CPU\(s\)'; echo "cpus:" ${CPUS}
+  for T in base:"${BASE}" new:"${NEW}"; do # COMMIT file: trees copied with git archive
+    echo "${T%%:*}: ${T#*:} $(git -C "${T#*:}" rev-parse HEAD 2>/dev/null || cat "${T#*:}/COMMIT" 2>/dev/null)"; done
+  echo "BRS_TARGET_US=${BRS_TARGET_US} BRS_ROUNDS=${BRS_ROUNDS} LIBXSMM_TARGET=${LIBXSMM_TARGET:-auto}"
+  echo "shapes: ${BRS_SHAPES_F32:+F32 ${BRS_SHAPES_F32} }${BRS_SHAPES_F64:+F64 ${BRS_SHAPES_F64}}"; date; } > "${OUT}/info.txt"
+LIBS="${BASE}/lib/libxsmm.so ${NEW}/lib/libxsmm.so"
+NW=$(wc -w <<< "${CPUS}")
+
+if [ "${BRS_SHAPES_F32}${BRS_SHAPES_F64}" ]; then
+  worker() { # $1: worker index, $2: CPU; every NW-th listed shape
+    local X L
+    for X in F32 F64; do
+      L=BRS_SHAPES_${X}; L=${!L}
+      if [ "${L}" ]; then
+        awk -v w="$1" -v nw="${NW}" 'NF >= 3 && (NR - 1) % nw == w { print $1, $2, $3 }' "${L}" \
+          | taskset -c "$2" "${OUT}/bin/br_sweep_${X}" ${LIBS} - > "${OUT}/${X}/L$1.txt" 2> "${OUT}/${X}/L$1.err" || true
+      fi
+    done
+  }
+else
+  TASKS=""
+  for M in $(seq "${MMAX}" -1 1); do TASKS="${TASKS} F32:${M} F64:${M}"; done
+  worker() { # $1: worker index, $2: CPU; every NW-th (precision, M) task, skipping finished ones
+    local I=0 T X M F
+    for T in ${TASKS}; do
+      if [ "$((I % NW))" = "$1" ]; then
+        X=${T%%:*}; M=${T#*:}; F=${OUT}/${X}/M${M}.txt
+        if ! tail -n 1 "${F}" 2>/dev/null | grep -q DONE; then
+          taskset -c "$2" "${OUT}/bin/br_sweep_${X}" ${LIBS} "${M}" > "${F}.tmp" 2> "${F}.err" || true
+          mv "${F}.tmp" "${F}"
+        fi
+      fi
+      I=$((I + 1))
+    done
+  }
+fi
+W=0
+for CPU in ${CPUS}; do worker "${W}" "${CPU}" & W=$((W + 1)); done
+wait
+date >> "${OUT}/info.txt"
+python3 "${HERE}/report.py" summary "${OUT}" > "${OUT}/summary.txt" 2>&1 || true
+echo done > "${OUT}/DONE"

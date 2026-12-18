@@ -56,9 +56,14 @@ void libxsmm_generator_gemm_avx_microkernel( libxsmm_generated_code*            
   unsigned int l_b_idx_reg = LIBXSMM_X86_GP_REG_UNDEF, l_b_scale = 0;
   /* only the non-trans B column addressing depends on ldb */
   const unsigned int l_b_col_runtime_ld = ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) > 0) ? 0 : libxsmm_is_runtime_set_ldb_gemm( i_xgemm_desc );
+  /* n B + m A (one streamed A for 1 or >= 3 vectors) + product temporaries + m*n accumulators */
+  const unsigned int l_a_regs = ( l_m_blocking == 2 ) ? 2 : 1;
+  const unsigned int l_n_max = ( l_m_blocking == 1 ) ? 7 : ( ( l_m_blocking == 2 ) ? 4 : 14 / (l_m_blocking + 1) );
+  /* product temporaries rotate over the registers left between A and the accumulators */
+  const unsigned int l_n_tmp = ( l_vec_reg_acc_start > (i_n_blocking + l_a_regs) ) ? l_vec_reg_acc_start - (i_n_blocking + l_a_regs) : 1;
 
   /* check that m_blocking is a multiple of vlen and that n_blocking is valid */
-  if ( (i_n_blocking > 3) || (i_n_blocking < 1) ) {
+  if ( (i_n_blocking > l_n_max) || (i_n_blocking < 1) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_N_BLOCK );
     return;
   }
@@ -126,11 +131,11 @@ void libxsmm_generator_gemm_avx_microkernel( libxsmm_generated_code*            
                                            i_micro_kernel_config->vector_name,
                                            i_n_blocking,
                                            l_n,
-                                           i_n_blocking + l_n + 1 );
+                                           i_n_blocking + 1 + (l_n % l_n_tmp) );
       libxsmm_x86_instruction_vec_compute_3reg( io_generated_code,
                                            i_micro_kernel_config->vadd_instruction,
                                            i_micro_kernel_config->vector_name,
-                                           i_n_blocking + l_n + 1,
+                                           i_n_blocking + 1 + (l_n % l_n_tmp),
                                            l_vec_reg_acc_start + l_n,
                                            l_vec_reg_acc_start + l_n );
     }
@@ -168,7 +173,7 @@ void libxsmm_generator_gemm_avx_microkernel( libxsmm_generated_code*            
                                                       i_gp_reg_mapping->gp_reg_b, i_gp_reg_mapping->gp_reg_help_1, i_gp_reg_mapping->gp_reg_help_2,
                                                       i_micro_kernel_config->datatype_size_in2, l_b_offset );
 
-    if (l_m_blocking == 3) {
+    if (l_m_blocking >= 3) {
       /* load column vectors of A and multiply with all broadcasted row entries of B */
       for ( l_m = 0; l_m < l_m_blocking; l_m++ ) {
         if ( ( l_m == (l_m_blocking - 1) ) && (i_micro_kernel_config->use_masking_a_c != 0) ) {
@@ -198,11 +203,11 @@ void libxsmm_generator_gemm_avx_microkernel( libxsmm_generated_code*            
                                                i_micro_kernel_config->vector_name,
                                                i_n_blocking,
                                                l_n,
-                                               i_n_blocking + l_m + 1 );
+                                               i_n_blocking + 1 + (l_m % l_n_tmp) );
           libxsmm_x86_instruction_vec_compute_3reg( io_generated_code,
                                                i_micro_kernel_config->vadd_instruction,
                                                i_micro_kernel_config->vector_name,
-                                               i_n_blocking + l_m + 1,
+                                               i_n_blocking + 1 + (l_m % l_n_tmp),
                                                l_vec_reg_acc_start + l_m + (l_m_blocking * l_n),
                                                l_vec_reg_acc_start + l_m + (l_m_blocking * l_n) );
         }
@@ -238,11 +243,11 @@ void libxsmm_generator_gemm_avx_microkernel( libxsmm_generated_code*            
                                                i_micro_kernel_config->vector_name,
                                                i_n_blocking + l_m,
                                                l_n,
-                                               i_n_blocking + l_m_blocking + l_m );
+                                               i_n_blocking + l_m_blocking + (l_m % l_n_tmp) );
           libxsmm_x86_instruction_vec_compute_3reg( io_generated_code,
                                                i_micro_kernel_config->vadd_instruction,
                                                i_micro_kernel_config->vector_name,
-                                               i_n_blocking + l_m_blocking + l_m,
+                                               i_n_blocking + l_m_blocking + (l_m % l_n_tmp),
                                                l_vec_reg_acc_start + l_m + (l_m_blocking * l_n),
                                                l_vec_reg_acc_start + l_m + (l_m_blocking * l_n) );
         }

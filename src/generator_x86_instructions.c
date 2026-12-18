@@ -4477,13 +4477,13 @@ void libxsmm_x86_instruction_register_jump_label( libxsmm_generated_code*     io
   /* TODO: add checks in debug mode */
   if ( io_generated_code->code_type > 1 ) {
     unsigned int l_ref = 0;
-    libxsmm_jump_source l_source = io_jump_label_tracker->label_source[i_label_no];
+    const libxsmm_jump_source* l_source = &(io_jump_label_tracker->label_source[i_label_no]);
     /* first added label to tracker */
     io_jump_label_tracker->label_address[i_label_no] = io_generated_code->code_size;
     /* patching all previous references */
-    for ( l_ref = 0; l_ref < l_source.ref_count; ++l_ref ) {
-      unsigned int l_jmp_instr = l_source.instr_type[l_ref];
-      unsigned int l_position =   l_source.instr_addr[l_ref];
+    for ( l_ref = 0; l_ref < l_source->ref_count; ++l_ref ) {
+      unsigned int l_jmp_instr = l_source->instr_type[l_ref];
+      unsigned int l_position =   l_source->instr_addr[l_ref];
       /* This routine just does everything related to jumping. In this case, we know the destination/target */
       internal_x86_jumping ( io_generated_code, l_position, io_generated_code->code_size, l_jmp_instr );
       /* We do not need to forward the bytes here */
@@ -4521,6 +4521,13 @@ void libxsmm_x86_instruction_jump_to_label( libxsmm_generated_code*     io_gener
   /* check if we still have label we can jump to */
   if ( io_jump_label_tracker->label_source[i_label_no].ref_count == 512-1 ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_EXCEED_JMPLBL );
+    return;
+  }
+
+  /* a jump takes at most 6 bytes */
+  if ( (io_generated_code->code_type > 1) && ((io_generated_code->buffer_size < io_generated_code->code_size) ||
+                                              (io_generated_code->buffer_size - io_generated_code->code_size < 6)) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_BUFFER_TOO_SMALL );
     return;
   }
 

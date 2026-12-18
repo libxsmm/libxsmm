@@ -88,6 +88,12 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_fsdbcst( libxs
                                                                            const unsigned int                 i_n_blocking,
                                                                            const unsigned int                 i_k_blocking );
 
+/* zeroes (i_reduce == 0) or adds into the first set (i_reduce != 0) the extra accumulator sets of the fsdbcst kernel */
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_fsdbcst_acc_sets( libxsmm_generated_code*            io_generated_code,
+                                                                        const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                        const unsigned int                 i_n_blocking,
+                                                                        const unsigned int                 i_reduce );
+
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_microkernel_loadNinterleave_A_pair_k_i8_to_bf16( libxsmm_generated_code*            io_generated_code,
                                                                                                        const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
                                                                                                        const libxsmm_micro_kernel_config* i_micro_kernel_config,

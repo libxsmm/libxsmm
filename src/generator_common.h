@@ -1747,6 +1747,9 @@ LIBXSMM_EXTERN_C typedef struct libxsmm_micro_kernel_config {
   /* Auxiliary fields for ACE A^T prefetching */
   unsigned int ace_a_prefetch_ctrl;
   unsigned int ace_b_prefetch_ctrl;
+
+  /* x86 SIMD register layout of the current M block (generator_gemm_x86_regblock.h), 0: historic layout */
+  unsigned int rb_layout;
 } libxsmm_micro_kernel_config;
 
 /* structure for storing the current gp reg mapping */
