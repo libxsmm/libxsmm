@@ -86,6 +86,20 @@ This folder is to be removed (or moved) before merging.
 | emr (run2) | 1.01 | 1.01 | 1.01 | 1.01 |
 | gnrap (run2) | 1.01 | 1.01 | 1.02 | 1.01 |
 
+## Strided batch-reduce sweep (M, N, K 1..100, NN, beta=1, count 16 if M*N*K <= 1e5 else 8)
+- Tools: br_sweep.c (main and branch libxsmm.so in one process, interleaved best-of-5, exact integer validation;
+  list mode "-" and BRS_JIT_ONLY=1 for plan dumps), br_sweep.sh (Slurm, 8 cores one per L2, resumable).
+  Cluster: rb_brs/{main,newN} trees, plandump.sh/plancmp.sh (plans of all 1M shapes per LIBXSMM_TARGET, diff lists),
+  h2h.sh (old vs new build on changed shapes only), results rb_x86_results/brsweep{,2,3}/<part>.
+- Run 1: CWF F32 <0.9 46k, F64 70k; EMR/Zen5 ~1-4k (N <= 2). Cause: A of all batches exceeds L1 and is re-streamed
+  per M tile and N block (M splits, smaller N blocks). Model: A lines from L2 per K step (a_l2 2.5 cycles).
+- Run 2 (A streaming): <0.9 CWF 320/245, EMR 166/268, Zen5 212/260 (F32/F64); geomean 1.03-1.06.
+  Reproducible: CWF K=1 large M (n 2 vs 3 tie), EMR F64 8x2xK (sub-line A tiles), Zen5 K=1 single-vector M splits.
+- Round 3: batch scaling (x16, 3 cycles per batch and tile) helps AVX2 (CWF changed shapes +5.5%) but hurts AVX-512
+  (EMR -9% on improved shapes): AVX-512 stays per batch. A floor of one line per column only for tiles of several
+  columns; AVX-512 L1 for A 40 KB (a 32-48 KB ramp lost more); K=1 AVX-512: no single-vector M splits.
+  EMR K=1 tiny kernels are bimodal (code placement), not plan related.
+
 ## Results (local LNL laptop, WSL2, AVX2_SRF code path; NOISY, see below)
 - small_mnk SP 1.42x geomean, DP 1.24x, mrem SP 1.18x, square SP 1.11x, 0 errors (RB_ROUNDS=3).
   Up to 4x for M<VL (3 -> 12-14 FMA chains). ~70/768 shapes < 0.9 in one run, most are noise (re-measure with
