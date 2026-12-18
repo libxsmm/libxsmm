@@ -235,12 +235,13 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_a_lines( const libxsmm_g
   const unsigned int l_size = LIBXSMM_TYPESIZE( (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) );
   const unsigned int l_col = (unsigned int)i_xgemm_desc->lda * l_size;
   const unsigned int l_bytes = i_m_block * l_size;
-  unsigned int l_align = 64, l_off, l_lines = 0;
+  unsigned int l_align = 64;
   if ( (double)l_col * (double)i_xgemm_desc->k * libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc ) <= 32768.0 ) return 0.0;
   while ( 0 != (l_col % l_align) ) l_align >>= 1;
-  /* average lines touched at the column offsets lda * size generates; a full column shares lines with the next */
-  for ( l_off = 0; l_off < 64; l_off += l_align ) l_lines += (l_off + l_bytes - 1) / 64 + 1;
-  return LIBXSMM_MIN( (double)l_lines * l_align / 64.0, (double)l_col / 64.0 );
+  /* bytes plus the misalignment of the column starts; a tile reads at least one line per column (EMR F64 8x2x54 BR16:
+     two 4-row tiles 0.66x), lines across tile boundaries count once (CWF: touched lines lose 40-row AREG tiles, 0.89x);
+     a full column shares lines with the next */
+  return LIBXSMM_MIN( LIBXSMM_MAX( 1.0, (double)(l_bytes + 64 - l_align) / 64.0 ), (double)l_col / 64.0 );
 }
 
 /* i_batches > 1: batch-reduce, the K loop runs per batch and each batch costs loop overhead (CWF K=1: N block 2 vs 3) */
