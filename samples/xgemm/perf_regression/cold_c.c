@@ -1,3 +1,11 @@
+/******************************************************************************
+* Copyright (c) Intel Corporation - All rights reserved.                      *
+* This file is part of the LIBXSMM library.                                   *
+*                                                                             *
+* For information on the license, see the LICENSE file.                       *
+* Further information: https://github.com/libxsmm/libxsmm/                    *
+* SPDX-License-Identifier: BSD-3-Clause                                       *
+******************************************************************************/
 /* Cold-C benchmark: one JIT GEMM kernel, hot A/B, C cycled through many buffers (random order) so that C comes from
    L3/memory. Usage: cold_c <shape-file> [F32|F64] [beta 0|1] [C footprint MB] [reps]
    Shape file lines: m n k lda ldb ldc. Prints: m n k lda ldb ldc gflops_hot gflops_cold */

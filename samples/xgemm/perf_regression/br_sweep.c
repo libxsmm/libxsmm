@@ -8,11 +8,14 @@
 ******************************************************************************/
 /* Strided BRGEMM sweep (NN, beta=1, minimal LDs) of two libxsmm builds loaded into one process,
  * measured interleaved on the same core.
- * Build: cc -O2 -DREAL=float|double -I<tree>/include br_sweep.c -ldl
- * Usage: br_sweep <libxsmm.so base> <libxsmm.so new> <M> [NMAX [KMAX]]
- * Prints per N, K: "M N K count gflops_base gflops_new new/base jit_us_base jit_us_new ok_base ok_new".
+ * Build: cc -O2 -DREAL=float|double -I<tree>/include br_sweep.c -ldl (br_sweep.sh, plan_diff.sh)
+ * Usage: br_sweep <libxsmm.so base> <libxsmm.so new> <M | -> [NMAX [KMAX]]
+ *   M: all N, K up to NMAX, KMAX (default 100); "-": "M N K" lines from stdin.
+ * Prints per shape: "M N K count gflops_base gflops_new new/base jit_us_base jit_us_new ok_base ok_new".
+ * Inputs are small integers, so every summation order gives the exact result: ok=1 means bit-exact.
  * Env: BRS_TARGET_US (time per measurement, default 200), BRS_ROUNDS (default 3),
- *      BRS_SMALL (M*N*K up to which count=16, otherwise 8; default 100000), BRS_COUNT (fixed count). */
+ *      BRS_SMALL (M*N*K up to which count=16, otherwise 8; default 100000), BRS_COUNT (fixed count),
+ *      BRS_JIT_ONLY=1 (generate the new build's kernels only, e.g., plans with LIBXSMM_X86_GEMM_RB_VERBOSE=1). */
 #include <libxsmm.h>
 #include <dlfcn.h>
 #include <stdio.h>

@@ -1,5 +1,13 @@
+/******************************************************************************
+* Copyright (c) Intel Corporation - All rights reserved.                      *
+* This file is part of the LIBXSMM library.                                   *
+*                                                                             *
+* For information on the license, see the LICENSE file.                       *
+* Further information: https://github.com/libxsmm/libxsmm/                    *
+* SPDX-License-Identifier: BSD-3-Clause                                       *
+******************************************************************************/
 /* Dumps one line per (arch, dtype, flags, shape) with size and hash of the JIT code;
-   diffing the output of two builds proves byte-identical code generation. */
+   diffing the output of two builds proves byte-identical code generation (codegen_check.sh). */
 #include <libxsmm.h>
 #include <libxsmm_generator.h>
 #include "libxsmm_main.h"

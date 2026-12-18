@@ -156,7 +156,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_avx2_params( libxsmm_x
 }
 
 /* models of the core types the code of i_arch runs on; returns their number. AVX2 parameters are effective values
-   fitted to tile sweeps (rb_x86/fit_model.py, tiles with at least 6 accumulators), not documented uarch numbers */
+   fitted to tile sweeps (samples/xgemm/perf_regression/fit_model.py, tiles with at least 6 accumulators), not documented uarch numbers */
 LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_arch, libxsmm_x86_rb_uarch o_uarch[LIBXSMM_X86_RB_MAX_UARCH] ) {
   unsigned int l_n = 1;
   libxsmm_x86_rb_uarch* l_u = &o_uarch[0];

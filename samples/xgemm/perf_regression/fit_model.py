@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+###############################################################################
+# Copyright (c) Intel Corporation - All rights reserved.                      #
+# This file is part of the LIBXSMM library.                                   #
+#                                                                             #
+# For information on the license, see the LICENSE file.                       #
+# Further information: https://github.com/libxsmm/libxsmm/                    #
+# SPDX-License-Identifier: BSD-3-Clause                                       #
+###############################################################################
 """Fit the AVX2 tile cost model (libxsmm_generator_gemm_x86_rb_tile_cost) to a tile sweep.
 Usage: fit_model.py <tiles_SP.txt> [VL=8]
 Input lines: "layout m_vecs n K gflops" (tile_sweep.sh, 4 tiles of n columns per kernel).
