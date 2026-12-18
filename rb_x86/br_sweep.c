@@ -61,21 +61,39 @@ static double run(libxsmm_gemmfunction kernel, libxsmm_gemm_param* param, int re
 
 int main(int argc, char* argv[]) {
   const libxsmm_datatype dt = (sizeof(REAL) == 4) ? LIBXSMM_DATATYPE_F32 : LIBXSMM_DATATYPE_F64;
-  const int m = (3 < argc) ? atoi(argv[3]) : 0;
+  const int list = (3 < argc && 0 == strcmp("-", argv[3]));
+  const int mfix = (3 < argc && !list) ? atoi(argv[3]) : 0;
   const int nmax = (4 < argc) ? atoi(argv[4]) : 100, kmax = (5 < argc) ? atoi(argv[5]) : 100;
   const double target = getenv("BRS_TARGET_US") ? atof(getenv("BRS_TARGET_US")) : 200.0;
   const int rounds = getenv("BRS_ROUNDS") ? atoi(getenv("BRS_ROUNDS")) : 3;
   const long small = getenv("BRS_SMALL") ? atol(getenv("BRS_SMALL")) : 100000;
   const int fixed = getenv("BRS_COUNT") ? atoi(getenv("BRS_COUNT")) : 0, cmax = (16 < fixed) ? fixed : 16;
-  const size_t sa = (size_t)m * kmax * cmax, sb = (size_t)kmax * nmax * cmax, sc = (size_t)m * nmax;
+  const int jit_only = getenv("BRS_JIT_ONLY") ? atoi(getenv("BRS_JIT_ONLY")) : 0;
+  int *shapes = NULL, nshapes = 0, s, mmax = mfix, n, k, m;
+  size_t sa, sb, sc;
   REAL *a, *b, *c0, *cref, *cw;
   lib_t lib[2];
   size_t i;
-  int n, k;
-  if (6 < argc || 4 > argc || 0 >= m || 0 >= nmax || 0 >= kmax || 0 >= rounds) {
-    fprintf(stderr, "Usage: %s <libxsmm.so base> <libxsmm.so new> <M> [NMAX [KMAX]]\n", argv[0]);
+  if (6 < argc || 4 > argc || (!list && 0 >= mfix) || 0 >= nmax || 0 >= kmax || 0 >= rounds) {
+    fprintf(stderr, "Usage: %s <libxsmm.so base> <libxsmm.so new> <M | - (\"M N K\" lines on stdin)> [NMAX [KMAX]]\n", argv[0]);
     return EXIT_FAILURE;
   }
+  if (list) {
+    int cap = 0, x[3];
+    mmax = 0;
+    while (3 == scanf("%d %d %d", x, x + 1, x + 2)) {
+      if (0 >= x[0] || 0 >= x[1] || 0 >= x[2] || x[1] > nmax || x[2] > kmax) continue;
+      if (nshapes == cap) {
+        cap = 2 * cap + 64;
+        shapes = (int*)realloc(shapes, sizeof(int) * 3 * cap);
+        if (NULL == shapes) return EXIT_FAILURE;
+      }
+      memcpy(shapes + 3 * nshapes++, x, sizeof(x));
+      if (mmax < x[0]) mmax = x[0];
+    }
+  }
+  else nshapes = nmax * kmax;
+  sa = (size_t)mmax * kmax * cmax; sb = (size_t)kmax * nmax * cmax; sc = (size_t)mmax * nmax;
   if (!load(argv[1], lib + 0) || !load(argv[2], lib + 1)) return EXIT_FAILURE;
   a = (REAL*)malloc(sizeof(REAL) * sa); b = (REAL*)malloc(sizeof(REAL) * sb);
   c0 = (REAL*)malloc(sizeof(REAL) * sc); cref = (REAL*)malloc(sizeof(REAL) * sc);
@@ -87,8 +105,17 @@ int main(int argc, char* argv[]) {
   for (i = 0; i < sb; ++i) b[i] = (REAL)(rand() % 5 - 2);
   for (i = 0; i < sc; ++i) c0[i] = (REAL)(rand() % 5 - 2);
 
-  for (n = 1; n <= nmax; ++n) {
-    for (k = 1; k <= kmax; ++k) {
+  for (s = 0; s < nshapes; ++s) {
+    if (list) { m = shapes[3 * s]; n = shapes[3 * s + 1]; k = shapes[3 * s + 2]; }
+    else { m = mfix; n = 1 + s / kmax; k = 1 + s % kmax; }
+    if (jit_only) { /* code generation only (plans: LIBXSMM_X86_GEMM_RB_VERBOSE=1, any LIBXSMM_TARGET) */
+      const libxsmm_gemm_shape shape = lib[1].shape(m, n, k, m, k, m, dt, dt, dt, dt);
+      const libxsmm_gemm_batch_reduce_config brcfg = lib[1].brcfg(LIBXSMM_GEMM_BATCH_REDUCE_STRIDE,
+        (libxsmm_blasint)(sizeof(REAL) * m * k), (libxsmm_blasint)(sizeof(REAL) * k * n), 0);
+      if (NULL == lib[1].dispatch(shape, LIBXSMM_GEMM_FLAG_NONE, LIBXSMM_GEMM_PREFETCH_NONE, brcfg)) printf("%d %d %d JIT-ERROR\n", m, n, k);
+      continue;
+    }
+    {
       const int count = (0 < fixed) ? fixed : (((long)m * n * k <= small) ? 16 : 8);
       unsigned long long cnt = (unsigned long long)count;
       libxsmm_gemmfunction kernel[2];
@@ -142,6 +169,6 @@ int main(int argc, char* argv[]) {
     }
   }
   printf("DONE\n");
-  free(a); free(b); free(c0); free(cref); free(cw);
+  free(a); free(b); free(c0); free(cref); free(cw); free(shapes);
   return EXIT_SUCCESS;
 }
