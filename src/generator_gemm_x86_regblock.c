@@ -547,8 +547,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
     return 0;
   }
 
-  /* SSE/AVX only on request (LIBXSMM_X86_GEMM_REGBLOCK=1) until their models are fitted; K=0 has no K loop to optimize */
-  if ( ((NULL != l_env) && (0 == atoi(l_env))) || ((NULL == l_env) && (i_arch < LIBXSMM_X86_AVX2)) || (l_vlen == 0) || (0 == i_xgemm_desc->k) ||
+  /* LIBXSMM_X86_GEMM_REGBLOCK=0 keeps the historic blocking; K=0 has no K loop to optimize */
+  if ( ((NULL != l_env) && (0 == atoi(l_env))) || (l_vlen == 0) || (0 == i_xgemm_desc->k) ||
        (libxsmm_generator_gemm_x86_rb_is_applicable( i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, i_arch ) == 0) ) {
     return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
   }

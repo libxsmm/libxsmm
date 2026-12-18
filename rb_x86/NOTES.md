@@ -48,7 +48,7 @@ This folder is to be removed (or moved) before merging.
 - Env: LIBXSMM_X86_GEMM_REGBLOCK planner (default on, =0 legacy plans; codegen_check vs baseline needs =0),
   LIBXSMM_X86_GEMM_RB_PLAN="<rows>x<n>[,<n2>]" force (layout AREG if
   n > legacy limit), LIBXSMM_X86_GEMM_RB_VERBOSE=1 print plans ("m" masked, "a" AREG).
-- SSE3/SSE42/AVX (opt-in: only with LIBXSMM_X86_GEMM_REGBLOCK=1 until fitted): microkernel N limits from registers
+- SSE3/SSE42/AVX (default on since 2026-12-18, was opt-in with LIBXSMM_X86_GEMM_REGBLOCK=1): microkernel N limits from registers
   (SSE n_max 7 / 15/(m+1); AVX 7 / 4 / 14/(m+1), AVX >= 3 vectors stream A, product temps rotate), up to 7 vectors.
   Model unfitted (mul+add: fp_uops 2, SSE A reloads, SSE F32 B shuffle 1/cycle), no CLATE on SSE (add_C is VEX).
   Default/=0 codegen IDENTICAL; native forced-plan sweep (105 plans x sse3/wsm/snb x F32/F64 x NN/NT x beta) 0 errors.
