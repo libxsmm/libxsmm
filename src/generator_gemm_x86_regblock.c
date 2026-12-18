@@ -261,9 +261,9 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm
   const double l_acc_sets = ( (0 != l_avx512) && (i_m_vecs == 1) &&
                               ((i_k <= 23) || (0 != i_uarch->acck) || (LIBXSMM_X86_RB_LAYOUT_ACCK == i_layout)) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
   double l_t_k = l_fma / i_uarch->fma_ipc;
-  /* single-vector AVX-512 tiles take B as broadcast memory operand: Zen5 sustains ~1.6 per cycle (15x28x1 BR16 split
-     into two such strips: Zen5 0.74x, EMR 0.96x) */
-  l_t_k = LIBXSMM_MAX( l_t_k, l_ld / ( (0 != l_avx512 && i_m_vecs == 1) ? 1.6 : i_uarch->ld_ipc ) );
+  /* K=1 single-vector AVX-512 tiles: B as broadcast memory operand of one FMA each, Zen5 sustains ~1.6 per cycle
+     (15x28x1 BR16 split into two such strips: Zen5 0.74x, EMR 0.96x; with K > 1 such strips win on EMR) */
+  l_t_k = LIBXSMM_MAX( l_t_k, l_ld / ( (0 != l_avx512 && i_m_vecs == 1 && i_k == 1) ? 1.6 : i_uarch->ld_ipc ) );
   l_t_k = LIBXSMM_MAX( l_t_k, (double)i_n * i_uarch->b_shuf );
   l_t_k = LIBXSMM_MAX( l_t_k, i_uarch->fma_lat / LIBXSMM_MIN( l_acc_sets, (double)LIBXSMM_MAX( i_k, 1 ) ) );
   l_t_k = LIBXSMM_MAX( l_t_k, l_uops / i_uarch->width );
