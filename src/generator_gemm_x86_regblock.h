@@ -29,7 +29,6 @@ typedef struct libxsmm_x86_rb_mseg {
   unsigned int m_block;
   unsigned int use_mask;
   unsigned int layout;
-  unsigned int clate; /* beta=1 as beta=0 plus C added after the K loop (libxsmm_generator_gemm_x86_rb_add_C) */
   unsigned int c_prefetch; /* C prefetch at tile start: 1 = this tile, 2 = next M tile */
 } libxsmm_x86_rb_mseg;
 
@@ -123,14 +122,6 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_move_ptrs( libxsmm_generat
                                                                  const libxsmm_gemm_descriptor*     i_xgemm_desc,
                                                                  int                                i_rows,
                                                                  int                                i_cols );
-
-/* accumulators += C (F32/F64, M-masking as load_C); uses vreg 0 (and ymm1 as AVX2 mask), free after the K loop */
-LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_add_C( libxsmm_generated_code*            io_generated_code,
-                                                             const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
-                                                             const libxsmm_micro_kernel_config* i_micro_kernel_config,
-                                                             const libxsmm_gemm_descriptor*     i_xgemm_desc,
-                                                             unsigned int                       i_m_blocking,
-                                                             unsigned int                       i_n_blocking );
 
 /* prefetcht0 of every cache line of the C tile at C + i_offset bytes */
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_prefetch_C( libxsmm_generated_code*            io_generated_code,
