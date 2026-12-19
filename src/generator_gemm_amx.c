@@ -5343,8 +5343,8 @@ void libxsmm_generator_gemm_amx_adjust_n_advancement( libxsmm_generated_code* io
 }
 
 
-LIBXSMM_API_INTERN
-void libxsmm_generator_gemm_amx_kernel_wrapper( libxsmm_generated_code* io_generated_code, const libxsmm_gemm_descriptor* i_xgemm_desc_const ) {
+LIBXSMM_API_INLINE
+void internal_generator_gemm_amx_kernel_wrapper( libxsmm_generated_code* io_generated_code, const libxsmm_gemm_descriptor* i_xgemm_desc_const ) {
   libxsmm_loop_label_tracker l_loop_label_tracker;
   libxsmm_gp_reg_mapping l_gp_reg_mapping;
   unsigned int l_is_Amxfp4_Bbf16_gemm = libxsmm_x86_is_Amxfp4_Bbf16_gemm(i_xgemm_desc_const);
@@ -5489,6 +5489,36 @@ void libxsmm_generator_gemm_amx_kernel_wrapper( libxsmm_generated_code* io_gener
 
   /* close asm */
   libxsmm_x86_instruction_close_stream_alt( io_generated_code, 0 );
+}
+
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_amx_kernel_wrapper( libxsmm_generated_code* io_generated_code, const libxsmm_gemm_descriptor* i_xgemm_desc_const ) {
+  const unsigned int l_c_hints = LIBXSMM_GEMM_FLAG_UPFRONTLOAD_C_HINT_BETANONZERO | LIBXSMM_GEMM_FLAG_LATELOAD_C_HINT_BETANONZERO;
+  /* generators may write past a full buffer: C late (or both variants of the BR-count dispatch) is generated into a
+   * larger scratch buffer, and if it does not fit the kernel is regenerated with C loaded upfront */
+  const unsigned int l_scratch_size = LIBXSMM_MAX(4 * io_generated_code->buffer_size, 1U << 20);
+  char *const l_scratch = (0 == (l_c_hints & i_xgemm_desc_const->flags) && NULL != io_generated_code->generated_code)
+    ? (char*)malloc(l_scratch_size) : NULL;
+  if ( NULL == l_scratch ) {
+    internal_generator_gemm_amx_kernel_wrapper( io_generated_code, i_xgemm_desc_const );
+  } else {
+    libxsmm_generated_code l_generated_code = *io_generated_code;
+    l_generated_code.generated_code = l_scratch;
+    l_generated_code.buffer_size = l_scratch_size;
+    memcpy( l_scratch, io_generated_code->generated_code, io_generated_code->code_size );
+    internal_generator_gemm_amx_kernel_wrapper( &l_generated_code, i_xgemm_desc_const );
+    if ( l_generated_code.code_size + l_generated_code.data_size <= io_generated_code->buffer_size ) {
+      memcpy( io_generated_code->generated_code, l_scratch, l_generated_code.code_size + l_generated_code.data_size );
+      io_generated_code->code_size = l_generated_code.code_size;
+      io_generated_code->data_size = l_generated_code.data_size;
+      io_generated_code->last_error = l_generated_code.last_error;
+    } else {
+      libxsmm_gemm_descriptor l_xgemm_desc_upfront = *i_xgemm_desc_const;
+      l_xgemm_desc_upfront.flags |= LIBXSMM_GEMM_FLAG_UPFRONTLOAD_C_HINT_BETANONZERO;
+      internal_generator_gemm_amx_kernel_wrapper( io_generated_code, &l_xgemm_desc_upfront );
+    }
+    free( l_scratch );
+  }
 }
 
 /* Setup A (in vnni4 or flat) and B bf8 tensors as bf16 tensors in stack for execution on amx (A in vnni2)*/
