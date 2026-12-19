@@ -1485,13 +1485,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
             libxsmm_generator_gemm_x86_rb_prefetch_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_next_h, l_n_blocking, l_pf_off );
           }
         }
-        if ( l_pass->mseg[l_rb_mseg].clate != 0 ) {
-          libxsmm_gemm_descriptor l_rb_desc_beta0 = *l_xgemm_desc;
-          l_rb_desc_beta0.flags |= LIBXSMM_GEMM_FLAG_BETA_0;
-          libxsmm_generator_gemm_load_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, &l_rb_desc_beta0, l_m_blocking, l_n_blocking );
-        } else {
-          libxsmm_generator_gemm_load_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_n_blocking );
-        }
+        libxsmm_generator_gemm_load_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_n_blocking );
         if ( l_f16_vnni_f16c_avx512 != 0 ) {
           libxsmm_generator_gemm_avx512_f16_vnni_f16c_acc_split( io_generated_code, &l_micro_kernel_config, l_m_blocking, l_n_blocking );
         }
@@ -1850,9 +1844,6 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
 
         if ( l_f16_vnni_f16c_avx512 != 0 ) {
           libxsmm_generator_gemm_avx512_f16_vnni_f16c_acc_merge( io_generated_code, &l_micro_kernel_config, l_m_blocking, l_n_blocking );
-        }
-        if ( l_pass->mseg[l_rb_mseg].clate != 0 ) {
-          libxsmm_generator_gemm_x86_rb_add_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_n_blocking );
         }
         libxsmm_generator_gemm_store_C( io_generated_code, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_n_blocking );
         libxsmm_generator_gemm_footer_mloop( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc, l_m_blocking, l_m_done );

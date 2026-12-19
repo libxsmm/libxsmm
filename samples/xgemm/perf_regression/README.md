@@ -73,7 +73,7 @@ Notes: Slurm runs a copy of the script; the scripts locate their folder via `sco
 * `new/base > 1` means this tree is faster. Report geomean, counts below 0.95/0.9/0.8, and look at clusters (`report.py summary` prints them by K, N, M): isolated shapes are usually noise, groups of neighboring M/N/K are real.
 * Noise: interleaving and best-of reduce it, but some sources remain. Desktop/laptop parts (Zen5 desktop, LNL, TWL) show occasional bursts that hit consecutive shapes of several workers; EMR K=1 tiny kernels run at two speeds depending on code placement (identical code differs up to 1.5x). Re-measure suspects in list mode (`BRS_SHAPES_*`) with two processes before acting; check that the plan actually changed (`LIBXSMM_X86_GEMM_RB_VERBOSE=1`, or `LIBXSMM_X86_GEMM_REGBLOCK=0` for the old plan).
 * WSL2 hides CPUID leaf 0x1A and migrates threads between P and E cores: use native machines for decisions.
-* A regression of a single shape family is easier to understand with `BRS_COUNT=1..16` (L1 vs. L2 resident A), `LIBXSMM_X86_GEMM_RB_PLAN=<rows>x<n>[,<n2>]` (forced plans), and the `LIBXSMM_X86_GEMM_RB_{ACCK,CLATE,CPF}=0` switches.
+* A regression of a single shape family is easier to understand with `BRS_COUNT=1..16` (L1 vs. L2 resident A), `LIBXSMM_X86_GEMM_RB_PLAN=<rows>x<n>[,<n2>]` (forced plans), and the `LIBXSMM_X86_GEMM_RB_{ACCK,CPF}=0` switches.
 
 ## Checklist for an agent session
 

@@ -78,6 +78,24 @@ void libxsmm_generator_gemm_amx_prefetch_output( libxsmm_generated_code*        
     unsigned int                       offset,
     int                                n_cols );
 
+/* C late: 1 if the stores have to add C (beta=1) and/or a column bias to the accumulator tiles */
+LIBXSMM_API_INTERN
+unsigned int libxsmm_generator_gemm_amx_late_C_needed( const libxsmm_micro_kernel_config* i_micro_kernel_config,
+    const libxsmm_gemm_descriptor*     i_xgemm_desc );
+
+/* adds C (beta=1) and the column bias to an accumulator tile; i_store_to_C=1 writes the result to C (F32/I32 C only),
+   otherwise back into the tile */
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_amx_tile_add_C_late( libxsmm_generated_code*            io_generated_code,
+    const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+    const libxsmm_micro_kernel_config* i_micro_kernel_config,
+    const libxsmm_gemm_descriptor*     i_xgemm_desc,
+    int                                tile,
+    int                                im_offset,
+    int                                in_offset,
+    int                                n_cols,
+    unsigned int                       i_store_to_C );
+
 LIBXSMM_API_INTERN
 void libxsmm_generator_gemm_amx_paired_tilestore( libxsmm_generated_code*            io_generated_code,
     const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,

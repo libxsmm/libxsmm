@@ -13,6 +13,12 @@
 
 #include "generator_common.h"
 
+/* vector name and load instruction matching the width of the fused colbias operand */
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_amx_colbias_load_props( const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                    char*                              o_vname,
+                                                    unsigned int*                      o_ld_instr );
+
 LIBXSMM_API_INTERN
 void libxsmm_generator_brgemm_amx_set_gp_reg_a( libxsmm_generated_code*             io_generated_code,
     const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
