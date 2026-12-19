@@ -131,7 +131,7 @@ void libxsmm_generator_gemm_footer_mloop_amx( libxsmm_generated_code*           
 LIBXSMM_API_INTERN
 void libxsmm_generator_gemm_load_C_amx( libxsmm_generated_code*            io_generated_code,
     libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
-    const libxsmm_micro_kernel_config* i_micro_kernel_config,
+    libxsmm_micro_kernel_config* i_micro_kernel_config,
     const libxsmm_gemm_descriptor*     i_xgemm_desc,
     libxsmm_blocking_info_t*           n_blocking_info,
     libxsmm_blocking_info_t*           m_blocking_info );

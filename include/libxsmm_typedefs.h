@@ -538,6 +538,10 @@ typedef enum libxsmm_gemm_flags {
   LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK = 524288,
   LIBXSMM_GEMM_FLAG_USE_MxK_ZPT = 1048576,
   LIBXSMM_GEMM_FLAG_USE_MxK_SCF = 2097152,
+  /** AMX hint: load C (beta=1) and the column bias into the accumulator tiles before the K loop, overriding the heuristic that adds them at the store */
+  LIBXSMM_GEMM_FLAG_UPFRONTLOAD_C_HINT_BETANONZERO = 4194304,
+  /** AMX hint: add C (beta=1) and the column bias at the store, overriding the heuristic; UPFRONTLOAD wins if both are set */
+  LIBXSMM_GEMM_FLAG_LATELOAD_C_HINT_BETANONZERO = 8388608,
   /* combined types */
   LIBXSMM_GEMM_FLAG_ALIGN_C_NTS_HINT_BETA_0 = LIBXSMM_GEMM_FLAG_BETA_0 | LIBXSMM_GEMM_FLAG_ALIGN_C_NTS_HINT,
   LIBXSMM_GEMM_FLAG_ALIGN_C_NTS_HINT_BATCH_REDUCE_ADDRESS = LIBXSMM_GEMM_FLAG_BATCH_REDUCE_ADDRESS |
@@ -553,7 +557,7 @@ typedef enum libxsmm_gemm_flags {
   LIBXSMM_GEMM_FLAG_ALIGN_C_NTS_HINT_BETA_0_BATCH_REDUCE_STRIDE = LIBXSMM_GEMM_FLAG_BETA_0 | LIBXSMM_GEMM_FLAG_ALIGN_C_NTS_HINT |
                                                                   LIBXSMM_GEMM_FLAG_BATCH_REDUCE_STRIDE,
   /** Marker flag; do not use. */
-  LIBXSMM_GEMM_FLAG_INVALID = 4194304
+  LIBXSMM_GEMM_FLAG_INVALID = 16777216
 } libxsmm_gemm_flags;
 
 /** Enumeration of the available prefetch strategies. */

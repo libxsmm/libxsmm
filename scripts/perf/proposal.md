@@ -1,11 +1,11 @@
-# Proposal: LIBXSMM performance-regression CI (single core, 820 cases, 7 partitions)
+# Proposal: LIBXSMM performance-regression CI (single core, 1054 cases, 7 partitions)
 
 Status: **reviewed** (decisions in section 9). Phase 0 is implemented: [scripts/tool_perf.txt](../tool_perf.txt) (cases), [scripts/tool_perf.sh](../tool_perf.sh) / [scripts/tool_perf.py](../tool_perf.py) (runner), [.github/workflows/libxsmm-perf.yml](../../.github/workflows/libxsmm-perf.yml) with [.github/scripts/perf.sh](../../.github/scripts/perf.sh) (GitHub Actions on the self-hosted `pcl-tiergarten` runner, Slurm). Phase 1 is implemented in [scripts/perf](.) (aggregation, publishing, dashboard).
 
 ## 1. Goals
 
 * Detect performance regressions on every commit (main and branches) before they reach a release.
-* Run the same 820 test IDs on `arl adl cwf emr gnrap zen5 gb300` (single core, exclusive node), so that a test ID can be followed over time, across branches, and across hardware.
+* Run the same 1054 test IDs on `arl adl cwf emr gnrap zen5 gb300` (single core, exclusive node), so that a test ID can be followed over time, across branches, and across hardware.
 * Publish every result keyed by git SHA and show it on a static GitHub Pages dashboard (trend, heat map, branch-vs-branch comparison).
 
 `cwf` is Clearwater Forest (as in the existing pipelines, `LIBXSMM_TARGET=srf`). Partition names and node features were not verified from this workstation because it has no Slurm client.
@@ -223,7 +223,17 @@ The selection of 3.9 favors extreme shapes (38 % of the FP64 and 25 % of the FP3
 | FP64 transposed B, beta=0, strided BR (8) | 30 | from the remainder group |
 | FP64 K threshold | 16 | M 12–40, N 4–13, K 16/23/24/64 |
 
-Total: 28 + 14 + 19 + 6 + 10 + 8 + 4 + 11 + 400 + 320 = **820**.
+### 3.11 AMX layouts and batch-reduce counts (234)
+
+AMX kernels of BF16 (F32 and BF16 C), U8·I8→I32, I8·I8→F32 (dequantizing), BF8 and HF8 (F32 C), M=N 32 and 64, K=32 (BF16) and K=64 (8-bit). Whether C is loaded into the tiles or added by the tile stores depends on the BR count (see the AMX entry in `samples/xgemm/perf_regression/NOTES.md`), hence the BR sweep. IDs: `B16-20`..`B16-110`, `I8-11`..`I8-61`, `LP-09`..`LP-100`.
+
+| Kind | BR counts | Note |
+|---|---|---|
+| A VNNI, B normal, beta=1 | 1, 2, 4, 8, 16, 24, 32, 64 | native AMX layout |
+| A VNNI, B normal, beta=0 | 1, 4, 32 | reference without C |
+| A flat; A transposed; A flat, B transposed (beta=1) | 1, 4, 16, 64 | A/B conversion pipelines; INT8 only A flat (other INT8 layouts have no JIT path) |
+
+Total: 28 + 14 + 19 + 6 + 10 + 8 + 4 + 11 + 400 + 320 + 234 = **1054**.
 
 The JIT time of every GEMM case is recorded as a secondary metric at no extra cost, because `gemm_kernel` already prints "…s for creating jit".
 
@@ -245,7 +255,7 @@ All partitions, including gb300, run the identical case list. On some partitions
   * 64: emr, gnrap, zen5
   * AMX BF16: 1024
   * AMX INT8: 2048 ops/cycle
-* **Runtime:** about 820 cases × 5 rounds × (0.2 s + JIT and validation), on the order of 30–45 minutes per partition (one round of the 400 RB cases including calibration: about 2 minutes on LNL).
+* **Runtime:** about 1054 cases × 5 rounds × (0.2 s + JIT and validation), on the order of 40–60 minutes per partition (one round of the 400 RB cases including calibration: about 2 minutes on LNL).
 
 ## 5. Regression detection
 
@@ -295,7 +305,7 @@ The aggregate files hold `tests[]`, `heads{branch: sha}` (latest run per branch)
 The dashboard is a static single page with no backend: HTML plus Apache ECharts (vendored), with data fetched from `data/agg`. All views are shareable through URL parameters.
 
 1. **Overview (landing page)**
-   * Heat map: 820 test rows (grouped by category, collapsible) × 7 partition columns, for one ref (default: latest main).
+   * Heat map: 1054 test rows (grouped by category, collapsible) × 7 partition columns, for one ref (default: latest main).
    * Cell color = Δ % vs. baseline; `n/a` and `FAIL` are shown distinctly.
    * Header: perf index per partition, i.e. the geomean of normalized performance.
    * List of the latest confirmed regressions.
@@ -305,7 +315,7 @@ The dashboard is a static single page with no backend: HTML plus Apache ECharts 
    * Multi-select test, category, and partition.
    * Branch overlay: a branch's commits are drawn as a side series that starts at its merge-base point, like a git graph.
 3. **Compare** (`?base=<ref|sha>&head=<ref|sha>`)
-   * A 820 × 7 ratio table, sortable, with a geomean per partition and per category, plus a histogram of the ratios.
+   * A 1054 × 7 ratio table, sortable, with a geomean per partition and per category, plus a histogram of the ratios.
    * If the base SHA was not measured on a partition, the nearest measured first-parent ancestor is used and shown.
    * This is the link the job summary of every run points to.
 4. **Branches** (implemented): every branch with a run in the last `PERF_BRANCH_DAYS` (default 90) days, judged by the branch's own runs. Its latest run (the branch head, even after a force-push to an older SHA) is compared with the nearest measured main ancestor of its merge base per partition (geomean and number of tests slower/faster than the noise threshold); the trend view overlays any number of branches as dashed lines starting at that base. Inactive branches only drop out of the dashboard; `data/raw` keeps them. Partitions listed in `PERF_HIDE` (`aggregate.py --hide`, default `arlh`) are not shown; their records stay in `data/raw`.
@@ -328,7 +338,7 @@ Off-the-shelf alternatives I considered:
 * **Bencher.dev:** good branch compare and thresholds, but it is SaaS or must be self-hosted.
 * **Conbench:** needs a server.
 
-Recommendation: the custom static site, because the 820 × 7 heat map and the SHA compare view are the main use cases.
+Recommendation: the custom static site, because the 1054 × 7 heat map and the SHA compare view are the main use cases.
 
 ## 8. Implementation phases
 

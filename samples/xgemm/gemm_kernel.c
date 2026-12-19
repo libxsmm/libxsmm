@@ -3006,6 +3006,11 @@ double jit_matmul( const gemm_def*    i_gemm_def,
   l_flags |= (0 != i_gemm_def->aligned_a ? LIBXSMM_GEMM_FLAG_ALIGN_A : 0);
   l_flags |= (0 != i_gemm_def->aligned_c ? LIBXSMM_GEMM_FLAG_ALIGN_C : 0);
   l_flags |= ( l_beta == 0 ) ? LIBXSMM_GEMM_FLAG_BETA_0 : 0;
+  { /* 1: load C upfront, 2: add C at the store, otherwise heuristic */
+    const char *const l_env_c_hint = getenv("GEMM_KERNEL_C_LOAD_HINT");
+    const int l_c_hint = (NULL != l_env_c_hint) ? atoi(l_env_c_hint) : 0;
+    l_flags |= (1 == l_c_hint) ? LIBXSMM_GEMM_FLAG_UPFRONTLOAD_C_HINT_BETANONZERO : ((2 == l_c_hint) ? LIBXSMM_GEMM_FLAG_LATELOAD_C_HINT_BETANONZERO : 0);
+  }
 
   /* setting update GEMM struct */
   {
