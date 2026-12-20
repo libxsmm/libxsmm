@@ -116,9 +116,11 @@ void libxsmm_generator_gemm_amx_tile_add_C_late( libxsmm_generated_code*        
     int                                n_cols,
     unsigned int                       i_store_to_C );
 
-/* highest vreg above the reserved ones that is neither in [i_live_lo, i_live_hi) nor in i_busy; 32 if none */
+/* highest vreg above the reserved ones that is neither in [i_live_lo, i_live_hi) nor in i_busy; raises LIBXSMM_ERR_REG_BLOCK
+   and returns LIBXSMM_X86_VEC_REG_UNDEF if none */
 LIBXSMM_API_INTERN
-unsigned int libxsmm_generator_gemm_amx_late_C_tmp_vreg( const libxsmm_micro_kernel_config* i_micro_kernel_config,
+unsigned int libxsmm_generator_gemm_amx_late_C_tmp_vreg( libxsmm_generated_code*            io_generated_code,
+    const libxsmm_micro_kernel_config* i_micro_kernel_config,
     unsigned int                       i_live_lo,
     unsigned int                       i_live_hi,
     const unsigned int*                i_busy,
