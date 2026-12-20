@@ -78,6 +78,67 @@ void libxsmm_generator_gemm_amx_prefetch_output( libxsmm_generated_code*        
     unsigned int                       offset,
     int                                n_cols );
 
+/* C late: 1 if the stores have to add C (beta=1) and/or a column bias to the accumulator tiles */
+LIBXSMM_API_INTERN
+unsigned int libxsmm_generator_gemm_amx_late_C_needed( const libxsmm_micro_kernel_config* i_micro_kernel_config,
+    const libxsmm_gemm_descriptor*     i_xgemm_desc );
+
+/* chooses between loading C into the tiles (small K x BR, small M x N) and adding C at the store */
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_amx_setup_late_C( libxsmm_generated_code*        io_generated_code,
+    const libxsmm_gemm_descriptor* i_xgemm_desc,
+    libxsmm_micro_kernel_config*   io_micro_kernel_config );
+
+/* runtime choice by BR count: returns 1 if the C-late variant follows and _else/_end have to be called */
+LIBXSMM_API_INTERN
+unsigned int libxsmm_generator_gemm_amx_late_C_dispatch_begin( libxsmm_generated_code* io_generated_code,
+    const libxsmm_gp_reg_mapping* i_gp_reg_mapping,
+    libxsmm_micro_kernel_config*  io_micro_kernel_config );
+
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_amx_late_C_dispatch_else( libxsmm_generated_code* io_generated_code,
+    libxsmm_micro_kernel_config*  io_micro_kernel_config );
+
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_amx_late_C_dispatch_end( libxsmm_generated_code* io_generated_code,
+    libxsmm_micro_kernel_config*  io_micro_kernel_config );
+
+/* adds C (beta=1) and the column bias to an accumulator tile; i_store_to_C=1 writes the result to C (F32/I32 C only),
+   otherwise back into the tile */
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_amx_tile_add_C_late( libxsmm_generated_code*            io_generated_code,
+    const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+    const libxsmm_micro_kernel_config* i_micro_kernel_config,
+    const libxsmm_gemm_descriptor*     i_xgemm_desc,
+    int                                tile,
+    int                                im_offset,
+    int                                in_offset,
+    int                                n_cols,
+    unsigned int                       i_store_to_C );
+
+/* highest vreg above the reserved ones that is neither in [i_live_lo, i_live_hi) nor in i_busy; raises LIBXSMM_ERR_REG_BLOCK
+   and returns LIBXSMM_X86_VEC_REG_UNDEF if none */
+LIBXSMM_API_INTERN
+unsigned int libxsmm_generator_gemm_amx_late_C_tmp_vreg( libxsmm_generated_code*            io_generated_code,
+    const libxsmm_micro_kernel_config* i_micro_kernel_config,
+    unsigned int                       i_live_lo,
+    unsigned int                       i_live_hi,
+    const unsigned int*                i_busy,
+    unsigned int                       i_n_busy );
+
+/* adds C (beta=1) and the column bias (i_gp_reg_bias holds its pointer, or UNDEF) to one tile row extracted into i_vreg */
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_amx_vreg_add_C_late( libxsmm_generated_code*            io_generated_code,
+    const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+    const libxsmm_micro_kernel_config* i_micro_kernel_config,
+    const libxsmm_gemm_descriptor*     i_xgemm_desc,
+    int                                tile,
+    int                                im_offset,
+    int                                in_index,
+    unsigned int                       i_vreg,
+    unsigned int                       i_tmp_vreg,
+    unsigned int                       i_gp_reg_bias );
+
 LIBXSMM_API_INTERN
 void libxsmm_generator_gemm_amx_paired_tilestore( libxsmm_generated_code*            io_generated_code,
     const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,

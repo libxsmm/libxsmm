@@ -4,18 +4,20 @@ Design, parameters, measurements, and lessons of the register blocking planner f
 
 ## Code map
 
-* `src/generator_gemm_x86_regblock.{c,h}`: plan types, legacy plan (reproduces the historic blocking byte-identically), cost model, planner (`libxsmm_generator_gemm_x86_rb_plan_create`), K-loop options (`_plan_kopts`), helpers (`_move_ptrs`, `_add_C`, `_prefetch_C`), plan printing.
-* `src/generator_gemm_sse_avx_avx2_avx512.c`: kernel driver; N passes and M segments come from the plan (`l_rb_plan`), per segment masking/layout/CLATE/C prefetch; ACCK accumulator sets around the K loop.
+* `src/generator_gemm_x86_regblock.{c,h}`: plan types, legacy plan (reproduces the historic blocking byte-identically), cost model, planner (`libxsmm_generator_gemm_x86_rb_plan_create`), K-loop options (`_plan_kopts`), helpers (`_move_ptrs`, `_prefetch_C`), plan printing.
+* `src/generator_gemm_sse_avx_avx2_avx512.c`: kernel driver; N passes and M segments come from the plan (`l_rb_plan`), per segment masking/layout/C prefetch; ACCK accumulator sets around the K loop.
+* `src/generator_gemm_common.c`: `libxsmm_generator_gemm_load_C` zeroes the accumulators, `libxsmm_generator_gemm_store_C` adds C (beta=1, `_add_C_late`) and the column bias (C late, all x86 kernels).
+* AMX (`src/generator_gemm_amx*.c`): C is either loaded into the tiles (`libxsmm_generator_gemm_load_C_amx_early`) or added by the tile stores (`_tile_add_C_late`, on DMR per extracted row). `libxsmm_generator_gemm_amx_setup_late_C` picks C late if M*N >= 4096 and K-steps (K/32 for BF16/F16 and FP8 without AMX-FP8, K/64 for 8-bit) times BR count >= 8 on SPR/DMR (not for 16/8-bit C with A/B conversion pipelines) or >= 24 on GNR (32-bit C, native layouts only). For batch-reduce kernels below that K, the choice is made at runtime by the BR count (both variants are generated). Measured with the AMX cases of `scripts/tool_perf.txt`: C late loses 15-27% at BR 1-4 and gains up to 5-17% (FP8 on SPR) at BR >= 8. Per kernel, `LIBXSMM_GEMM_FLAG_UPFRONTLOAD_C_HINT_BETANONZERO` forces C into the tiles and `LIBXSMM_GEMM_FLAG_LATELOAD_C_HINT_BETANONZERO` forces C at the store (UPFRONTLOAD wins if both are set; I8 -> F32 always loads upfront); non-AMX kernels ignore both (`gemm_kernel`: `GEMM_KERNEL_C_LOAD_HINT=1|2`).
 * Microkernels: `generator_gemm_avx2_microkernel.c` (legacy layout: B broadcasts in registers; AREG layout: A vectors in registers, one B broadcast), `generator_gemm_sse_microkernel.c`, `generator_gemm_avx_microkernel.c` (register-based N limits), `generator_gemm_avx512_microkernel.c` (fsdbcst = single vector with B as broadcast memory operand and 1/2/4 accumulator sets; nofsdbcst = A in registers).
 * Test: `samples/xgemm/kernel_test/regblock_splitm_nt.sh` (forced two-strip plans, strided BR NT, padded ldc; run by `kernel_test.sh`).
 
 ## Plans
 
-A plan is up to `LIBXSMM_X86_RB_MAX_PASSES` N passes (column range, N block); each pass has M segments (row range, M block, mask, layout, CLATE, C prefetch). The planner builds at most two M strips: main blocks of `mv` vectors plus one leftover block, each strip with its own N block (equalized by `libxsmm_compute_equalized_blocking`). Pointer bookkeeping between passes: `_move_ptrs`; the N-loop footer rewinds by the pass's M range.
+A plan is up to `LIBXSMM_X86_RB_MAX_PASSES` N passes (column range, N block); each pass has M segments (row range, M block, mask, layout, C prefetch). The planner builds at most two M strips: main blocks of `mv` vectors plus one leftover block, each strip with its own N block (equalized by `libxsmm_compute_equalized_blocking`). Pointer bookkeeping between passes: `_move_ptrs`; the N-loop footer rewinds by the pass's M range.
 
-Verbose (`LIBXSMM_X86_GEMM_RB_VERBOSE=1`): `LIBXSMM_X86_GEMM_RB: arch=1105 M=99 N=27 K=54: [n 0+14/14: m 0+96/32cp] ...`, i.e., `[n <off>+<range>/<block>: m <off>+<range>/<block><flags>]` with flags `m` masked, `a` AREG, `k` ACCK, `c` CLATE, `p` prefetch C (this tile), `q` prefetch C (next M tile).
+Verbose (`LIBXSMM_X86_GEMM_RB_VERBOSE=1`): `LIBXSMM_X86_GEMM_RB: arch=1105 M=99 N=27 K=54: [n 0+14/14: m 0+96/32p] ...`, i.e., `[n <off>+<range>/<block>: m <off>+<range>/<block><flags>]` with flags `m` masked, `a` AREG, `k` ACCK, `p` prefetch C (this tile), `q` prefetch C (next M tile).
 
-Environment: `LIBXSMM_X86_GEMM_REGBLOCK=0` (historic blocking, all ISAs; planner on by default for SSE3..AVX2_SRF and AVX-512 VL256/VL512 up to ACE2, NVL included), `LIBXSMM_X86_GEMM_RB_PLAN=<rows>x<n>[,<n2>]` (forced plan, AREG if n exceeds the legacy limit), `LIBXSMM_X86_GEMM_RB_ACCK=0`, `_CLATE=0`, `_CPF=0|1|2` (default 3 = by K), `_VERBOSE=1`. Not planned: fusion, VNNI, transposed A, address/offset batch-reduce, runtime LDs, ACE2_HPC (TOP1PS/PD kernels), AMX.
+Environment: `LIBXSMM_X86_GEMM_REGBLOCK=0` (historic blocking, all ISAs; planner on by default for SSE3..AVX2_SRF and AVX-512 VL256/VL512 up to ACE2, NVL included), `LIBXSMM_X86_GEMM_RB_PLAN=<rows>x<n>[,<n2>]` (forced plan, AREG if n exceeds the legacy limit), `LIBXSMM_X86_GEMM_RB_ACCK=0`, `_CPF=0|1|2` (default 3 = by K), `_VERBOSE=1`. Not planned: fusion, VNNI, transposed A, address/offset batch-reduce, runtime LDs, ACE2_HPC (TOP1PS/PD kernels), AMX.
 
 ## Cost model (`libxsmm_generator_gemm_x86_rb_tile_cost`)
 
@@ -26,7 +28,7 @@ Per K step of a tile with `m` vectors and `n` columns: `t_k = max(m*n/fma_ipc, l
 * Batch-reduce (strided): count is a runtime value, assumed 16. AVX2/SSE/AVX models scale the K loop by 16 and add `br_const` per batch and tile; the AVX-512 model ranks plans per batch (scaling it lost 9% on EMR).
 * Candidates: per core model and `mv` = 1..max_vecs, strips via `_make_strips`, per strip the cheapest layout and N cap (`_strip_best_n`; AREG only if the N block exceeds the legacy limit). Score = max over core models of cost/legacy cost (hybrid ADL/SRF code runs on P and E cores); accepted if < 0.95, else the legacy plan.
 * Rules: K=1 on AVX-512 never splits M > VL into single-vector strips (B loaded per FMA; Zen5 0.74x).
-* K-loop options (`_plan_kopts`): ACCK for single-vector AVX-512 segments if K > 23; CLATE (accumulate from zero, add C after the K loop) if beta=1, no SSE, K > 0, and (accs < 8 or K >= 16); C prefetch: K > 23 this tile, 16 <= K <= 23 next M tile, else none.
+* K-loop options (`_plan_kopts`): ACCK for single-vector AVX-512 segments if K > 23; C prefetch: K > 23 this tile, 16 <= K <= 23 next M tile, else none. C is always added after the K loop (C late, not a planner option anymore).
 
 Parameters (`_get_uarch`; AVX2 values fitted with `fit_model.py`, others hand-set):
 
@@ -74,7 +76,7 @@ SSE/AVX (planner vs historic, before they became default): SSE +1-4% on P cores 
 * Historic blocking: greedy max M block (AVX2 F32 32, AVX-512 F32 64) plus one remainder; N blocking from the first M block only; SSE/AVX/AVX2 N <= 3, so M <= VL had only 3 FMA chains. Main wins come from more independent accumulators for small M (up to 4x for M < VL) and from per-strip N blocks for M remainders.
 * Calibrate on native machines: WSL2 noise is +-6% per shape. Tile model fits: rms log error 0.29-0.33 -> 0.06-0.09. Gracemont: ~1 ymm FMA + 1.4 loads per cycle, AREG with m >= 2 ~13% slower (areg_f instead of forbidding AREG on ADL, which had cost RPL-P 4-8%). Skymont/Darkmont behave like small P cores.
 * AVX-512: single-vector tiles need n >= 12 for peak when K > 23; ACCK (sets live across the K loop) gained EMR small_mnk SP 1.011 -> 1.052 (up to 3x), but K = 1..3 lost (0.77x) -> K > 23 only.
-* CLATE wins by taking the C load off the FMA chains (small K: 1.3-2.2x), costs throughput-bound tiles at K = 4 (LNL-P up to 0.83x) -> accs < 8 or K >= 16. Numerics documented in `documentation/libxsmm_mm.md`.
+* CLATE wins by taking the C load off the FMA chains (small K: 1.3-2.2x), costs throughput-bound tiles at K = 4 (LNL-P up to 0.83x) -> accs < 8 or K >= 16. Numerics documented in `documentation/libxsmm_mm.md`. Later made unconditional for all x86 kernels (all precisions, AMX): `load_C` only zeroes, `store_C` adds C and the column bias; the K = 4 cost and SSE are not re-measured.
 * KDISP (displacement addressing of A/B in the K loop): neutral on all parts, removed.
 * Batch-reduce cube, round 1: CWF F32 46k / F64 70k shapes < 0.9, EMR/Zen5 1-4k (N <= 2). Cause: A of all batches exceeds L1 and is re-streamed per M tile and N block; M splits and smaller N blocks multiply that traffic (EMR 33x1x61: 0.53x, CWF 99x60x50: N block 2 vs 3, 0.75x). Fix: A streaming term.
 * Round 2 leftovers: CWF K=1 large M (N block 2 vs 3 tie: compute model cannot break it), EMR F64 8x2xK (two 4-row tiles each read whole lines), Zen5 K=1 single-vector splits.

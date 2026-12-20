@@ -50,7 +50,7 @@ for L in ${LAYOUTS}; do for MV in ${MVS}; do
       for R in $(seq 1 "${ROUNDS}"); do
         # calibration measures the plain tile schedule: K-loop options off
         OUT=$(set -o pipefail; LIBXSMM_X86_GEMM_RB_PLAN="${M}x${N}" \
-              LIBXSMM_X86_GEMM_RB_ACCK=0 LIBXSMM_X86_GEMM_RB_CLATE=0 LIBXSMM_X86_GEMM_RB_CPF=0 taskset -c "${CPU}" "${PRF_ROOT}/samples/xgemm/gemm_kernel" \
+              LIBXSMM_X86_GEMM_RB_ACCK=0 LIBXSMM_X86_GEMM_RB_CPF=0 taskset -c "${CPU}" "${PRF_ROOT}/samples/xgemm/gemm_kernel" \
             ${DT} ${DT} ${DT} ${DT} "${TMP}/s.txt" 1 1 0 0 0 0 0 0 0 nobr 1 0 "${REPS}" 0 2>&1 | awk -v dt=${DT} '$1==dt && NF>=15 { print $14 }') || {
           echo "tile ${L} ${MV}x${N} K=${K}: gemm_kernel failed" >&2; exit 1; }
         if [ "$(echo "${OUT}" | grep -c .)" != "1" ] || ! echo "${OUT}" | awk '($1+0) > 0 && $1 !~ /inf|nan/ { ok = 1 } END { exit !ok }'; then

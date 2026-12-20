@@ -1715,6 +1715,13 @@ LIBXSMM_EXTERN_C typedef struct libxsmm_micro_kernel_config {
   unsigned int B_offs_trans;
   unsigned int stride_b_trans;
   unsigned int enforce_Mx1_amx_tile_blocking;
+  /* AMX C handling: 0 = C loaded into the tiles, 1 = C added at the store, 2 = by BR count at runtime */
+  unsigned int amx_late_C_mode;
+  unsigned int amx_late_C_min_br;
+  unsigned int amx_late_C_cur;
+  unsigned int amx_late_C_label_id;
+  unsigned int amx_late_C_label_early;
+  unsigned int amx_late_C_label_end;
 
   /* Auxiliary fields for LP emulations and stack-based data prepartion */
   unsigned int use_custom_bf8_preproc;
