@@ -5497,8 +5497,9 @@ void libxsmm_generator_gemm_amx_kernel_wrapper( libxsmm_generated_code* io_gener
   /* generators may write past a full buffer: C late (or both variants of the BR-count dispatch) is generated into a
    * larger scratch buffer, and if it does not fit the kernel is regenerated with C loaded upfront */
   const unsigned int l_scratch_size = LIBXSMM_MAX(4 * io_generated_code->buffer_size, 1U << 20);
+  /* zeroed: the x86 encoders OR bits into the buffer */
   char *const l_scratch = (0 == (l_c_hints & i_xgemm_desc_const->flags) && NULL != io_generated_code->generated_code)
-    ? (char*)malloc(l_scratch_size) : NULL;
+    ? (char*)calloc(l_scratch_size, 1) : NULL;
   if ( NULL == l_scratch ) {
     internal_generator_gemm_amx_kernel_wrapper( io_generated_code, i_xgemm_desc_const );
   } else {
