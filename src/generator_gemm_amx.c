@@ -2996,26 +2996,28 @@ void libxsmm_generator_gemm_footer_nloop_amx( libxsmm_generated_code*           
         libxsmm_x86_instruction_pop_reg( io_generated_code, i_gp_reg_mapping->gp_reg_help_0 );
       }
       if (l_is_Ai4_Bi8_gemm > 0 && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_USE_MxK_ZPT) > 0)) {
+        /* gp_reg_zpt is not assigned in the AMX register mapping */
+        const unsigned int l_gp_reg_zpt = i_gp_reg_mapping->gp_reg_help_1;
         libxsmm_x86_instruction_push_reg( io_generated_code, i_gp_reg_mapping->gp_reg_help_0 );
-        libxsmm_x86_instruction_push_reg( io_generated_code, i_gp_reg_mapping->gp_reg_zpt );
+        libxsmm_x86_instruction_push_reg( io_generated_code, l_gp_reg_zpt );
         libxsmm_generator_gemm_getval_stack_var( io_generated_code, i_micro_kernel_config, LIBXSMM_GEMM_STACK_VAR_ZPT_PTR, i_gp_reg_mapping->gp_reg_help_0 );
         libxsmm_x86_instruction_alu_mem( io_generated_code,
             i_micro_kernel_config->alu_mov_instruction,
             i_gp_reg_mapping->gp_reg_help_0,
             i_gp_reg_mapping->gp_reg_reduce_loop, 8,
             0,
-            i_gp_reg_mapping->gp_reg_zpt,
+            l_gp_reg_zpt,
             0 );
         libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_sub_instruction,
-            i_gp_reg_mapping->gp_reg_zpt, ((long long)i_xgemm_desc->m) );
+            l_gp_reg_zpt, ((long long)i_xgemm_desc->m) );
         libxsmm_x86_instruction_alu_mem( io_generated_code,
             i_micro_kernel_config->alu_mov_instruction,
             i_gp_reg_mapping->gp_reg_help_0,
             i_gp_reg_mapping->gp_reg_reduce_loop, 8,
             0,
-            i_gp_reg_mapping->gp_reg_zpt,
+            l_gp_reg_zpt,
             1 );
-        libxsmm_x86_instruction_pop_reg( io_generated_code, i_gp_reg_mapping->gp_reg_zpt );
+        libxsmm_x86_instruction_pop_reg( io_generated_code, l_gp_reg_zpt );
         libxsmm_x86_instruction_pop_reg( io_generated_code, i_gp_reg_mapping->gp_reg_help_0 );
       }
     }
