@@ -108,7 +108,7 @@ Low precision (`bench.sh lp <A,B,COMP,C[,VNNI_A]>`, 132 shapes, base = main with
 
 AVX-512 kernels change little: the greedy blocking already fills the register file (fsdbcst N up to 28, VL512 (31-m)/m), and most gains come from ACCK (single-vector tiles, K > 23) and emulation kernels with per-vector conversions (I8xBF16 dequantization: M splits). AVX2 gains come from N > 3 (formerly hard-coded) for the emulation kernels: HSW BF16 VNNI 8xN 1.3-1.5x on changed shapes, ADL U8xI8 1.17x.
 
-Address/offset batch-reduce (F32/F64 `lp` set, 16 batches, `PRF_BR`): EMR addrbr SP/DP 1.053/1.017, offsbr 1.060/1.020; Zen5 addrbr 1.037/1.022, offsbr 1.040/1.023; CWF addrbr 1.104/1.062, offsbr 1.103/1.062.
+Address/offset batch-reduce (F32/F64 `lp` set, 16 batches, `PRF_BR`): EMR addrbr SP/DP 1.053/1.017, offsbr 1.060/1.020; Zen5 addrbr 1.037/1.022, offsbr 1.040/1.023; CWF addrbr 1.104/1.062, offsbr 1.103/1.062; RPL P/E addrbr SP 1.161/1.089, DP 1.085/1.065, offsbr SP 1.172/1.093, DP P 1.092.
 
 Correctness: `check_sde.sh` with `PRF_VSREF=1` (100 shapes, beta 0/1) natively for hsw/adl/srf (all LP types and F32/F64, nobr/addrbr/offsbr/strdbr) and under SDE for skx/clx/cpx/spr/avx512_vl256(_clx/_cpx)/nvl/avx512_vl256_nvl (16 type tuples) plus addr/offs BR on skx/cpx/avx512_vl256_cpx/nvl: 0 errors; `kernel_test.sh -n 10` (490 tasks) passes; `codegen_check.sh` with the planner off is IDENTICAL to main.
 
