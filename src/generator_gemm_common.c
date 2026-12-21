@@ -4124,13 +4124,17 @@ void libxsmm_generator_gemm_header_nloop( libxsmm_generated_code*             io
 }
 
 LIBXSMM_API_INTERN
-void libxsmm_generator_gemm_footer_nloop( libxsmm_generated_code*             io_generated_code,
-    libxsmm_loop_label_tracker*        io_loop_label_tracker,
-    const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
-    const libxsmm_micro_kernel_config* i_micro_kernel_config,
-    const libxsmm_gemm_descriptor*     i_xgemm_desc,
-    const unsigned int                 i_n_blocking,
-    const unsigned int                 i_n_done ) {
+void libxsmm_generator_gemm_x86_advance_n( libxsmm_generated_code*            io_generated_code,
+                                           libxsmm_loop_label_tracker*        io_loop_label_tracker,
+                                           const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                           const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                           const libxsmm_gemm_descriptor*     i_desc,
+                                           const int                          i_cols,
+                                           const unsigned int                 i_m_rewind ) {
+  const long long i_n_blocking = i_cols;
+  /* all M-proportional terms rewind i_m_rewind rows (the M range of the N loop at its end) */
+  libxsmm_gemm_descriptor l_desc_m = *i_desc;
+  const libxsmm_gemm_descriptor* i_xgemm_desc = &l_desc_m;
   unsigned int l_is_Ai4_Bi8_gemm = libxsmm_x86_is_Ai4_Bi8_gemm(i_xgemm_desc);
   unsigned int l_is_Ai2_Bi8_gemm = libxsmm_x86_is_Ai2_Bi8_gemm(i_xgemm_desc);
   unsigned int l_is_Ai1_Bi8_gemm = libxsmm_x86_is_Ai1_Bi8_gemm(i_xgemm_desc);
@@ -4144,6 +4148,7 @@ void libxsmm_generator_gemm_footer_nloop( libxsmm_generated_code*             io
   /* Adjustment in case C is MXPF4 */
   unsigned int l_c_adjust = ((LIBXSMM_DATATYPE_MXFP4X2 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype)) ? 2 : 1);
 
+  l_desc_m.m = i_m_rewind;
   if ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) {
 #if 0
     if (i_micro_kernel_config->vnni_format_C == 0) {
@@ -4513,6 +4518,18 @@ void libxsmm_generator_gemm_footer_nloop( libxsmm_generated_code*             io
           i_gp_reg_mapping->gp_reg_a_prefetch, l_a_offset );
     }
   }
+}
+
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_footer_nloop( libxsmm_generated_code*             io_generated_code,
+    libxsmm_loop_label_tracker*        io_loop_label_tracker,
+    const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+    const libxsmm_micro_kernel_config* i_micro_kernel_config,
+    const libxsmm_gemm_descriptor*     i_xgemm_desc,
+    const unsigned int                 i_n_blocking,
+    const unsigned int                 i_n_done ) {
+  libxsmm_generator_gemm_x86_advance_n( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, i_micro_kernel_config, i_xgemm_desc,
+                                        (int)i_n_blocking, i_xgemm_desc->m );
   libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_cmp_instruction, i_gp_reg_mapping->gp_reg_nloop, i_n_done );
   libxsmm_x86_instruction_jump_back_to_label( io_generated_code, i_micro_kernel_config->alu_jmp_instruction, io_loop_label_tracker );
 }
@@ -4530,13 +4547,14 @@ void libxsmm_generator_gemm_header_mloop( libxsmm_generated_code*             io
 }
 
 LIBXSMM_API_INTERN
-void libxsmm_generator_gemm_footer_mloop( libxsmm_generated_code*            io_generated_code,
-                                          libxsmm_loop_label_tracker*        io_loop_label_tracker,
-                                          const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
-                                          const libxsmm_micro_kernel_config* i_micro_kernel_config,
-                                          const libxsmm_gemm_descriptor*     i_xgemm_desc,
-                                          const unsigned int                 i_m_blocking,
-                                          const unsigned int                 i_m_done ) {
+void libxsmm_generator_gemm_x86_advance_m( libxsmm_generated_code*            io_generated_code,
+                                           libxsmm_loop_label_tracker*        io_loop_label_tracker,
+                                           const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                           const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                           const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                           const int                          i_rows,
+                                           const unsigned int                 i_k_rewind ) {
+  const long long i_m_blocking = i_rows;
   /* k packing factor for VNNI */
   unsigned int l_k_pack_factor = 1;
   unsigned int l_is_Ai4_Bf16_gemm = (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) > 0) &&
@@ -4666,10 +4684,10 @@ void libxsmm_generator_gemm_footer_mloop( libxsmm_generated_code*            io_
   }
 
   if ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) > 0 ) {
-    l_a_offset = ((long long)(i_xgemm_desc->k/l_k_scale) * (i_micro_kernel_config->datatype_size_in)) -
+    l_a_offset = ((0 != i_k_rewind) ? ((long long)(i_xgemm_desc->k/l_k_scale) * (i_micro_kernel_config->datatype_size_in)) : 0) -
                  ((long long)(i_m_blocking * i_micro_kernel_config->datatype_size_in* i_xgemm_desc->lda));
   } else {
-    l_a_offset = (((long long)i_xgemm_desc->k * i_micro_kernel_config->datatype_size_in * i_xgemm_desc->lda)/l_k_scale) -
+    l_a_offset = ((0 != i_k_rewind) ? (((long long)i_xgemm_desc->k * i_micro_kernel_config->datatype_size_in * i_xgemm_desc->lda)/l_k_scale) : 0) -
                  ((long long)i_m_blocking * (i_micro_kernel_config->datatype_size_in*l_k_pack_factor)/l_a_adjust);
   }
 
@@ -4678,7 +4696,7 @@ void libxsmm_generator_gemm_footer_mloop( libxsmm_generated_code*            io_
   }
 
   /* runtime lda (non-trans A only): A -= lda*k*dt - m_blocking*dt*pack, i.e. lda-scale and constant part of -l_a_offset */
-  l_a_ld_scale = -((long long)(i_xgemm_desc->k/l_k_scale) * i_micro_kernel_config->datatype_size_in);
+  l_a_ld_scale = (0 != i_k_rewind) ? -((long long)(i_xgemm_desc->k/l_k_scale) * i_micro_kernel_config->datatype_size_in) : 0;
   l_a_const_offset = (long long)i_m_blocking * (i_micro_kernel_config->datatype_size_in*l_k_pack_factor)/l_a_adjust;
 
   /* A prefetch */
@@ -4800,13 +4818,25 @@ void libxsmm_generator_gemm_footer_mloop( libxsmm_generated_code*            io_
 
     if (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK) {
       libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_sub_instruction, i_gp_reg_mapping->gp_reg_bitmap_a,
-          ((long long)((i_xgemm_desc->k/8)/l_k_scale) * (i_xgemm_desc->lda) ) - ((long long)(i_m_blocking/8) * l_k_pack_factor) );
+          ((0 != i_k_rewind) ? ((long long)((i_xgemm_desc->k/8)/l_k_scale) * (i_xgemm_desc->lda) ) : 0) - ((long long)(i_m_blocking/8) * l_k_pack_factor) );
     } else {
       libxsmm_generator_gemm_x86_advance_ptr_by_ld( io_generated_code, i_micro_kernel_config, i_xgemm_desc,
                                                     i_gp_reg_mapping->gp_reg_a, LIBXSMM_GEMM_STACK_VAR_LDA_VAL, i_gp_reg_mapping->gp_reg_help_2,
                                                     l_a_ld_scale, l_a_const_offset, -l_a_offset );
     }
   }
+}
+
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_footer_mloop( libxsmm_generated_code*            io_generated_code,
+                                          libxsmm_loop_label_tracker*        io_loop_label_tracker,
+                                          const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                          const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                          const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                          const unsigned int                 i_m_blocking,
+                                          const unsigned int                 i_m_done ) {
+  libxsmm_generator_gemm_x86_advance_m( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, i_micro_kernel_config, i_xgemm_desc,
+                                        (int)i_m_blocking, 1 );
 
   /* loop handling */
   libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_cmp_instruction, i_gp_reg_mapping->gp_reg_mloop, i_m_done );

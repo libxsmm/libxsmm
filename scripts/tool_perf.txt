@@ -1104,6 +1104,52 @@ LP-98 gemm HF8 HF8 F32 F32 64 64 64 64 64 64 1 1 0 0 0 1 0 0 0 nopf strdbr 4 0 R
 LP-99 gemm HF8 HF8 F32 F32 64 64 64 64 64 64 1 1 0 0 0 1 0 0 0 nopf strdbr 16 0 REPS 0
 LP-100 gemm HF8 HF8 F32 F32 64 64 64 64 64 64 1 1 0 0 0 1 0 0 0 nopf strdbr 64 0 REPS 0
 
+# Register blocking of the SIMD low-precision kernels and address/offset batch-reduce (PR #1142)
+# BF16 BF16 F32 F32/BF16, A VNNI: N blocks beyond 3 of the AVX2 emulation kernels (HSW/ADL 1.3-1.5x on these shapes), RPL-E losses at 8x6 and 32/64x4
+RBL-01 gemm BF16 BF16 F32 F32 8 4 64 8 64 8 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-02 gemm BF16 BF16 F32 F32 8 6 64 8 64 8 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-03 gemm BF16 BF16 F32 F32 8 16 64 8 64 8 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-04 gemm BF16 BF16 F32 F32 16 4 64 16 64 16 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-05 gemm BF16 BF16 F32 F32 32 4 64 32 64 32 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-06 gemm BF16 BF16 F32 F32 64 4 64 64 64 64 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-07 gemm BF16 BF16 F32 BF16 8 16 64 8 64 8 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-08 gemm BF16 BF16 F32 BF16 16 4 64 16 64 16 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+# BF16 flat (A not VNNI)
+RBL-09 gemm BF16 BF16 F32 F32 8 8 16 8 16 8 1 1 0 0 0 0 0 0 0 nopf nobr 1 0 REPS 0
+RBL-10 gemm BF16 BF16 F32 F32 16 32 64 16 64 16 1 1 0 0 0 0 0 0 0 nopf nobr 1 0 REPS 0
+# F16 F16 F32 F32, A VNNI: F16C (ADL, AVX-512 1x8 vs 2x6) and AVX-NE-CONVERT (SRF)
+RBL-11 gemm F16 F16 F32 F32 8 8 64 8 64 8 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-12 gemm F16 F16 F32 F32 24 16 64 24 64 24 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-13 gemm F16 F16 F32 F32 64 16 64 64 64 64 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+# INT8, A VNNI: AVX-VNNI/VPDPB* (U8xI8 ADL 1.12x, Zen5 32x1 single-vector split 0.86x) and the u/u, s/s emulation
+RBL-14 gemm U8 I8 I32 I32 16 4 64 16 64 16 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-15 gemm U8 I8 I32 I32 32 1 64 32 64 32 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-16 gemm U8 I8 I32 I32 48 8 64 48 64 48 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-17 gemm I8 I8 I32 I32 8 8 16 8 16 8 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-18 gemm I8 I8 I32 I32 24 32 64 24 64 24 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-19 gemm U8 U8 I32 I32 16 16 64 16 64 16 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+# I16 I16 I32 I32, A VNNI (CPX/Zen5: accumulator sets across the K loop)
+RBL-20 gemm I16 I16 I32 I32 16 8 64 16 64 16 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+RBL-21 gemm I16 I16 I32 I32 64 16 64 64 64 64 1 1 0 0 0 0 1 0 0 nopf nobr 1 0 REPS 0
+# Quantized A: I8xBF16 (VDPBF16PS on CPX/Zen5, M splits for the per-vector dequantization) and I8xF16
+RBL-22 gemm I8 BF16 F32 F32 16 16 64 16 64 16 1 1 0 0 0 0 0 0 0 nopf nobr 1 0 REPS 0
+RBL-23 gemm I8 BF16 F32 F32 64 8 1024 512 1024 64 1 1 0 0 0 0 0 0 0 nopf nobr 1 0 REPS 0
+RBL-24 gemm I8 F16 F32 F32 32 16 64 32 64 32 1 1 0 0 0 0 0 0 0 nopf nobr 1 0 REPS 0
+RBL-25 gemm I8 F16 F32 F16 32 16 64 32 64 32 1 1 0 0 0 0 0 0 0 nopf nobr 1 0 REPS 0
+# F32/F64 address and offset batch-reduce (16): planned since this PR (CWF 1.06-1.10x, RPL 1.07-1.17x on the lp set)
+RBL-26 gemm F32 F32 F32 F32 24 6 16 24 16 24 1 1 0 0 0 0 0 0 0 nopf addrbr 16 0 REPS 0
+RBL-27 gemm F32 F32 F32 F32 8 8 64 8 64 8 1 1 0 0 0 0 0 0 0 nopf addrbr 16 0 REPS 0
+RBL-28 gemm F32 F32 F32 F32 40 4 32 40 32 40 1 1 0 0 0 0 0 0 0 nopf addrbr 16 0 REPS 0
+RBL-29 gemm F32 F32 F32 F32 24 6 16 24 16 24 1 1 0 0 0 0 0 0 0 nopf offsbr 16 0 REPS 0
+RBL-30 gemm F32 F32 F32 F32 8 8 64 8 64 8 1 1 0 0 0 0 0 0 0 nopf offsbr 16 0 REPS 0
+RBL-31 gemm F32 F32 F32 F32 40 4 32 40 32 40 1 1 0 0 0 0 0 0 0 nopf offsbr 16 0 REPS 0
+RBL-32 gemm F64 F64 F64 F64 24 6 16 24 16 24 1 1 0 0 0 0 0 0 0 nopf addrbr 16 0 REPS 0
+RBL-33 gemm F64 F64 F64 F64 8 8 64 8 64 8 1 1 0 0 0 0 0 0 0 nopf addrbr 16 0 REPS 0
+RBL-34 gemm F64 F64 F64 F64 40 4 32 40 32 40 1 1 0 0 0 0 0 0 0 nopf addrbr 16 0 REPS 0
+RBL-35 gemm F64 F64 F64 F64 24 6 16 24 16 24 1 1 0 0 0 0 0 0 0 nopf offsbr 16 0 REPS 0
+RBL-36 gemm F64 F64 F64 F64 8 8 64 8 64 8 1 1 0 0 0 0 0 0 0 nopf offsbr 16 0 REPS 0
+RBL-37 gemm F64 F64 F64 F64 40 4 32 40 32 40 1 1 0 0 0 0 0 0 0 nopf offsbr 16 0 REPS 0
+
 # Sparse
 SP-01 gemm F32 F32 F32 F32 64 16 256 64 256 64 1 1 0 0 0 0 0 0 0 nopf spmm 0.5 0 REPS 0
 SP-02 gemm BF16 BF16 F32 BF16 64 16 256 64 256 64 1 1 0 0 0 0 1 0 0 nopf spmm 0.8 0 REPS 0
