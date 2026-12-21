@@ -115,6 +115,7 @@ typedef struct libxsmm_x86_rb_kcaps {
   unsigned int n_avx2;      /* N limit of the AVX2 FMA/dot kernel: 7 for one vector, 3 for four (streamed A), else (16-m)/(m+1) */
   unsigned int fsdbcst;     /* AVX-512: single-vector blocks use the broadcast-operand kernel (N up to 28) */
   unsigned int k_pack;      /* K elements per microkernel step */
+  unsigned int a_den;       /* packed A elements per byte of the type size (INT4 2, INT2 4, INT1 8; as the K rewind of advance_m) */
   double u_mn, u_m, u_n;    /* vector ops per accumulator, per A vector, per B column */
   double l_mn, l_m, l_n;    /* loads per accumulator, per A vector, per B column */
   double p_m, p_n;          /* cycles per A vector and per B column of conversions bound to a single port */

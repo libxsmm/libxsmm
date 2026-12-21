@@ -357,6 +357,8 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_lp_caps( libxsmm_generated
                                                                       (libxsmm_x86_is_Ai1_Bi8_gemm( i_xgemm_desc ) > 0) ) ? LIBXSMM_DATATYPE_I8 : l_ab );
     if ( 0 == io_kcaps->k_pack ) io_kcaps->k_pack = 1;
   }
+  io_kcaps->a_den = ( (0 != l_is_Ai4_Bf16) || (libxsmm_x86_is_Ai4_Bi8_gemm( i_xgemm_desc ) > 0) ) ? 2 :
+                    ( (libxsmm_x86_is_Ai2_Bi8_gemm( i_xgemm_desc ) > 0) ? 4 : ( (libxsmm_x86_is_Ai1_Bi8_gemm( i_xgemm_desc ) > 0) ? 8 : 1 ) );
   /* AVX-512 quantized kernels step K as libxsmm_generator_gemm_avx512_kloop_kernel does (flat I8xBF16 via VDPBF16PS: 2) */
   if ( (l_arch >= LIBXSMM_X86_AVX512_VL256_SKX) && (0 != l_is_quant) ) {
     if ( ((0 != l_is_Ai8_Bbf16) && (LIBXSMM_X86_INSTR_VDPBF16PS == i_micro_kernel_config->vmul_instruction)) || (0 != l_is_Ai4_Bf16) ) {
@@ -636,14 +638,15 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_a_lines( const libxsmm_x
                                                                  unsigned int                   i_n ) {
   const unsigned int l_size = LIBXSMM_TYPESIZE( (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ) );
   const unsigned int l_col = (unsigned int)i_xgemm_desc->lda * l_size;
-  /* LP kinds step over one VNNI pack of K: rows hold k_pack elements, consecutive steps are k_pack columns apart */
-  const unsigned int l_kp = ( (NULL != i_uarch->kcaps) && (LIBXSMM_X86_RB_KIND_LP == i_uarch->kcaps->kind) && (1 < i_uarch->kcaps->k_pack) )
-                          ? i_uarch->kcaps->k_pack : 1;
-  const unsigned int l_step = l_col * l_kp;
-  const unsigned int l_bytes = i_m_block * l_size * l_kp;
+  /* LP kinds step over one VNNI pack of K (rows hold k_pack elements, steps are k_pack columns apart); packed sub-byte A: a_den per byte */
+  const unsigned int l_lp = ( (NULL != i_uarch->kcaps) && (LIBXSMM_X86_RB_KIND_LP == i_uarch->kcaps->kind) ) ? 1 : 0;
+  const unsigned int l_kp = ( (0 != l_lp) && (1 < i_uarch->kcaps->k_pack) ) ? i_uarch->kcaps->k_pack : 1;
+  const unsigned int l_den = ( (0 != l_lp) && (1 < i_uarch->kcaps->a_den) ) ? i_uarch->kcaps->a_den : 1;
+  const unsigned int l_step = LIBXSMM_MAX( 1, (l_col * l_kp) / l_den );
+  const unsigned int l_bytes = LIBXSMM_MAX( 1, (i_m_block * l_size * l_kp) / l_den );
   const double l_l1 = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256) ) ? 40960.0 : 32768.0;
   unsigned int l_align = 64;
-  if ( (double)l_col * (double)i_xgemm_desc->k * libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc ) <= l_l1 ) return 0.0;
+  if ( (double)l_col * (double)i_xgemm_desc->k * libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc ) / (double)l_den <= l_l1 ) return 0.0;
   while ( 0 != (l_step % l_align) ) l_align >>= 1;
   /* bytes plus the misalignment of the column starts; a tile of several columns reads at least one line per column
      (EMR F64 8x2x54 BR16: two 4-row tiles 0.66x, single-column tiles win: F32 16x1x41..100 Zen5 1.3-1.45x), lines
