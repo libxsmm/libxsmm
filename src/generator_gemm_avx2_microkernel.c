@@ -892,8 +892,8 @@ void libxsmm_generator_gemm_avx2_microkernel_int8_int16_vnni_emu( libxsmm_genera
   /* k packing factor for VNNI */
   unsigned int l_k_pack_factor = 1;
 
-  /* check that m_blocking is a multiple of vlen and that n_blocking is valid */
-  if ( (i_n_blocking > 3) || (i_n_blocking < 1) ) {
+  /* n B broadcasts, one A/product temporary, m*n accumulators */
+  if ( (i_n_blocking < 1) || (((i_n_blocking * l_m_blocking) + i_n_blocking + 1) > 16) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_N_BLOCK );
     return;
   }
@@ -1031,8 +1031,8 @@ void libxsmm_generator_gemm_avx2_microkernel_int8_uu_ss_vnni_emu( libxsmm_genera
   /* k packing factor for VNNI */
   unsigned int l_k_pack_factor = 1;
 
-  /* check that m_blocking is a multiple of vlen and that n_blocking is valid */
-  if ( (i_n_blocking > 3) || (i_n_blocking < 1) ) {
+  /* n B broadcasts, one A/product temporary, m*n accumulators */
+  if ( (i_n_blocking < 1) || (((i_n_blocking * l_m_blocking) + i_n_blocking + 1) > 16) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_N_BLOCK );
     return;
   }
@@ -1300,8 +1300,8 @@ void libxsmm_generator_gemm_avx2_microkernel_bf16_vnni_emu( libxsmm_generated_co
   /* k packing factor for VNNI */
   unsigned int l_k_pack_factor = 1;
 
-  /* check that m_blocking is a multiple of vlen and that n_blocking is valid */
-  if ( (i_n_blocking > 3) || (i_n_blocking < 1) ) {
+  /* n B broadcasts, one A/product temporary, m*n accumulators */
+  if ( (i_n_blocking < 1) || (((i_n_blocking * l_m_blocking) + i_n_blocking + 1) > 16) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_N_BLOCK );
     return;
   }
@@ -1466,8 +1466,8 @@ void libxsmm_generator_gemm_avx2_microkernel_bf16_flat_emu( libxsmm_generated_co
   /* temp variable for b-offset to handle no-trans/trans B */
   int l_b_offset = 0;
 
-  /* check that m_blocking is a multiple of vlen and that n_blocking is valid */
-  if ( (i_n_blocking > 3) || (i_n_blocking < 1) ) {
+  /* n B broadcasts, one A/product temporary, m*n accumulators */
+  if ( (i_n_blocking < 1) || (((i_n_blocking * l_m_blocking) + i_n_blocking + 1) > 16) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_N_BLOCK );
     return;
   }
@@ -1608,8 +1608,8 @@ void libxsmm_generator_gemm_avx2_microkernel_bf16_vnni_srf( libxsmm_generated_co
   const unsigned int l_is_f16 = (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ? 1 : 0;
   const unsigned int l_bcst_instruction = (l_is_f16 != 0) ? LIBXSMM_X86_INSTR_VBCSTNESH2PS : LIBXSMM_X86_INSTR_VBCSTNEBF162PS;
 
-  /* check that m_blocking is a multiple of vlen and that n_blocking is valid */
-  if ( (i_n_blocking > libxsmm_cpuid_x86_srf_gemm_set_n_max_blocking()) || (i_n_blocking < 1) ) {
+  /* n B broadcasts, one A temporary, m*n accumulators */
+  if ( (i_n_blocking < 1) || (((i_n_blocking * l_m_blocking) + i_n_blocking + 1) > 16) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_N_BLOCK );
     return;
   }

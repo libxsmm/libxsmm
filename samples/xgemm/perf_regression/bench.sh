@@ -7,7 +7,7 @@
 # Further information: https://github.com/libxsmm/libxsmm/                    #
 # SPDX-License-Identifier: BSD-3-Clause                                       #
 ###############################################################################
-# Usage: bench.sh <shape-file|shape-set> <SP|DP|A,B,COMP,C> [transA transB beta]
+# Usage: bench.sh <shape-file|shape-set> <SP|DP|A,B,COMP,C[,VNNI_A]> [transA transB beta]
 # gemm_kernel (file mode, hot caches) of the baseline (PRF_BASE) and this tree, alternating per shape, best of
 # PRF_ROUNDS each; every run is validated (exit status, one finite result, max. error <= PRF_TOL).
 # Prints "m n k lda ldb ldc gflops_base gflops_new new/base" and the geometric mean; nonzero exit on any failure.
@@ -21,8 +21,10 @@ prf_need_base
 SHAPES=$1; PREC=${2:-SP}; TA=${3:-0}; TB=${4:-0}; BETA=${5:-1}
 REPS=${PRF_REPS:-20000}; CPU=${PRF_CPU:-0}; TOL=${PRF_TOL:-1e-3}
 if [ ! -f "${SHAPES}" ]; then SHAPES="${HERE}/shapes/${SHAPES}.txt"; fi
-case ${PREC} in SP) TYPES="F32 F32 F32 F32";; DP) TYPES="F64 F64 F64 F64";; *,*,*,*) TYPES=${PREC//,/ };;
+case ${PREC} in SP) TYPES="F32 F32 F32 F32";; DP) TYPES="F64 F64 F64 F64";; *,*,*,*) TYPES=$(echo "${PREC}" | cut -d, -f1-4 | tr , ' ');;
   *) echo "unknown precision ${PREC}"; exit 1;; esac
+# optional fifth field: A in VNNI format
+VNNIA=$(echo "${PREC}," | cut -d, -f5); VNNIA=${VNNIA:-0}
 DT=${TYPES%% *}
 
 if [ -z "${PRF_NOMAKE}" ]; then
@@ -36,7 +38,7 @@ ROUNDS=${PRF_ROUNDS:-3}
 FAIL=0
 run() { # $1: tree, $2: env, $3: shape file, $4: result file; fails unless the run gives one finite, correct result
   local OUT RC=0
-  OUT=$(set -o pipefail; env $2 taskset -c "${CPU}" "$1/samples/xgemm/gemm_kernel" ${TYPES} "$3" 1 "${BETA}" 0 0 "${TA}" "${TB}" 0 0 0 \
+  OUT=$(set -o pipefail; env $2 taskset -c "${CPU}" "$1/samples/xgemm/gemm_kernel" ${TYPES} "$3" 1 "${BETA}" 0 0 "${TA}" "${TB}" "${VNNIA}" 0 0 \
     nobr 1 0 "${REPS}" 1 2>&1 | tee -a "${TMP}/raw.txt") || RC=$?
   echo "${OUT}" | awk -v dt="${DT}" '$1==dt && NF>=16 { print $5,$6,$7,$8,$9,$10,$14,$16 }' > "${TMP}/run.txt"
   if [ "${RC}" != "0" ] || [ "$(wc -l < "${TMP}/run.txt")" != "1" ] || \

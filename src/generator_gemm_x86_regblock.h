@@ -78,6 +78,7 @@ typedef struct libxsmm_x86_rb_uarch {
   unsigned int acck;  /* single-vector tiles get the ACCK accumulator sets also in a K loop (K > 23) */
   double a_l2;        /* cycles per cache line of A streamed from L2 */
   double br_const;    /* cycles per batch and tile of a batch-reduce (pointer reloads, loop) */
+  const struct libxsmm_x86_rb_kcaps* kcaps; /* microkernel of the GEMM (LP kind: register formula and cost per step) */
 } libxsmm_x86_rb_uarch;
 
 /* one M strip of a planner candidate: rows [m_off, m_off+m_range) in blocks of m_block rows, N blocked with at most n_cap columns */
@@ -111,6 +112,7 @@ typedef struct libxsmm_x86_rb_kcaps {
   libxsmm_x86_rb_regs reg_plan;
   unsigned int max_vecs;    /* largest M block in vectors */
   unsigned int n_hard;      /* largest N block */
+  unsigned int n_avx2;      /* N limit of the AVX2 FMA/dot kernel: 7 for one vector, 3 for four (streamed A), else (16-m)/(m+1) */
   unsigned int fsdbcst;     /* AVX-512: single-vector blocks use the broadcast-operand kernel (N up to 28) */
   unsigned int k_pack;      /* K elements per microkernel step */
   double u_mn, u_m, u_n;    /* vector ops per accumulator, per A vector, per B column */
