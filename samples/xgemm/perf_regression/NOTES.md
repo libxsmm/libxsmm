@@ -23,7 +23,7 @@ Environment: `LIBXSMM_X86_GEMM_REGBLOCK=0` (historic greedy blocking, all ISAs a
 
 `_get_kcaps` classifies the microkernel the driver will call: GREEDY (historic blocking only), FP (F32/F64; fitted model below, AREG/ACCK layouts), LP (all other SIMD kernels: native low precision and emulation on SSE/AVX2/AVX-512). LP plans use the legacy layout only, N up to the microkernel's register formula `r_mn*m*n + r_m*m + r_n*n + r_c <= r_total` (`reg_plan`; the AVX2 emulation kernels check the same formula instead of the former N <= 3), M up to the greedy M block, and a cost per microkernel step (one VNNI pack of K):
 
-`t = max(ops/fma_ipc, loads/ld_ipc, p_m*m + p_n*n, passes*fma_lat/acc_sets, (ops+loads+2)/width, a_lines*a_l2)` with `ops = u_mn*m*n + u_m*m + u_n*n` and `loads = l_mn*m*n + l_m*m + l_n*n`; masked AVX2 kernels that reload/convert the last vector per column (`mask_col`) pay `u_m`, `l_m` and a mask load per extra column. The uarch parameters are the FP ones. Per kernel (from the generated code, then fitted to tile sweeps):
+`t = max(ops/fma_ipc, loads/ld_ipc, p_m*m + p_n*n, passes*fma_lat/acc_sets, (ops+loads+2)/width, a_lines*a_l2)` with `ops = u_mn*m*n + u_m*m + u_n*n` and `loads = l_mn*m*n + l_m*m + l_n*n`; masked AVX2 kernels that reload/convert the last vector per column (`mask_col`) pay `u_m`, `l_m` and a mask load per extra column. The uarch parameters are the FP ones; A streaming (`_rb_a_lines`) counts the bytes of one VNNI pack of K per step. Per kernel (from the generated code, then fitted to tile sweeps):
 
 | kernel | u_mn | u_m | u_n | l_mn | l_m | l_n | p_m, p_n | passes | notes |
 |---|---|---|---|---|---|---|---|---|---|

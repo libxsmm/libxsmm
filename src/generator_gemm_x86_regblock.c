@@ -624,16 +624,20 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_a_lines( const libxsmm_x
                                                                  unsigned int                   i_n ) {
   const unsigned int l_size = LIBXSMM_TYPESIZE( (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ) );
   const unsigned int l_col = (unsigned int)i_xgemm_desc->lda * l_size;
-  const unsigned int l_bytes = i_m_block * l_size;
+  /* LP kinds step over one VNNI pack of K: rows hold k_pack elements, consecutive steps are k_pack columns apart */
+  const unsigned int l_kp = ( (NULL != i_uarch->kcaps) && (LIBXSMM_X86_RB_KIND_LP == i_uarch->kcaps->kind) && (1 < i_uarch->kcaps->k_pack) )
+                          ? i_uarch->kcaps->k_pack : 1;
+  const unsigned int l_step = l_col * l_kp;
+  const unsigned int l_bytes = i_m_block * l_size * l_kp;
   const double l_l1 = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256) ) ? 40960.0 : 32768.0;
   unsigned int l_align = 64;
   if ( (double)l_col * (double)i_xgemm_desc->k * libxsmm_generator_gemm_x86_rb_batches( i_xgemm_desc ) <= l_l1 ) return 0.0;
-  while ( 0 != (l_col % l_align) ) l_align >>= 1;
+  while ( 0 != (l_step % l_align) ) l_align >>= 1;
   /* bytes plus the misalignment of the column starts; a tile of several columns reads at least one line per column
      (EMR F64 8x2x54 BR16: two 4-row tiles 0.66x, single-column tiles win: F32 16x1x41..100 Zen5 1.3-1.45x), lines
      across tile boundaries count once (CWF: touched lines lose 40-row AREG tiles, 0.89x); a full column shares lines
      with the next */
-  return LIBXSMM_MIN( LIBXSMM_MAX( (i_n > 1) ? 1.0 : 0.0, (double)(l_bytes + 64 - l_align) / 64.0 ), (double)l_col / 64.0 );
+  return LIBXSMM_MIN( LIBXSMM_MAX( (i_n > 1) ? 1.0 : 0.0, (double)(l_bytes + 64 - l_align) / 64.0 ), (double)l_step / 64.0 );
 }
 
 /* i_batches > 1: batch-reduce, the K loop runs per batch and each batch costs loop overhead (CWF K=1: N block 2 vs 3) */
