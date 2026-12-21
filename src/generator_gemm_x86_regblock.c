@@ -357,6 +357,18 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_lp_caps( libxsmm_generated
                                                                       (libxsmm_x86_is_Ai1_Bi8_gemm( i_xgemm_desc ) > 0) ) ? LIBXSMM_DATATYPE_I8 : l_ab );
     if ( 0 == io_kcaps->k_pack ) io_kcaps->k_pack = 1;
   }
+  /* AVX-512 quantized kernels step K as libxsmm_generator_gemm_avx512_kloop_kernel does (flat I8xBF16 via VDPBF16PS: 2) */
+  if ( (l_arch >= LIBXSMM_X86_AVX512_VL256_SKX) && (0 != l_is_quant) ) {
+    if ( ((0 != l_is_Ai8_Bbf16) && (LIBXSMM_X86_INSTR_VDPBF16PS == i_micro_kernel_config->vmul_instruction)) || (0 != l_is_Ai4_Bf16) ) {
+      io_kcaps->k_pack = 2;
+    } else if ( libxsmm_x86_is_Ai4_Bi8_gemm( i_xgemm_desc ) > 0 ) {
+      io_kcaps->k_pack = 2 * io_kcaps->k_pack;
+    } else if ( (libxsmm_x86_is_Ai2_Bi8_gemm( i_xgemm_desc ) > 0) || (libxsmm_x86_is_Ai1_Bi8_gemm( i_xgemm_desc ) > 0) ) {
+      io_kcaps->k_pack = 4;
+    } else {
+      io_kcaps->k_pack = 1;
+    }
+  }
   /* default: dot product/FMA per accumulator, A vectors and B broadcasts loaded once per step */
   *l_r = io_kcaps->reg_greedy;
   io_kcaps->n_hard = 28;

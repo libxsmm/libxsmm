@@ -42,8 +42,9 @@ for T in ${TARGETS}; do for DT in ${PRF_PRECS:-F32 F64}; do for BR in ${PRF_BRS:
   N=$(echo "${OUT}" | grep -c . || true)
   if [ "${PRF_VSREF}" ]; then
     # error of the greedy (historic) blocking as reference: low-precision results carry rounding errors of their own
-    REF=$(env ${PRF_ENV} LIBXSMM_X86_GEMM_REGBLOCK=0 LIBXSMM_TARGET=${T} ${RUN} "${PRF_ROOT}/samples/xgemm/gemm_kernel" \
-          ${TA} ${TBT} ${TCOMP} ${TC} "${S}" 1 ${BETA} 0 0 0 ${TB} ${TVA:-0} 0 0 ${BR} ${BRCOUNT} 0 1 1 2>&1 | awk -v dt=${TA} '$1==dt && NF>=16' || true)
+    REFRC=0
+    REF=$(set -o pipefail; env ${PRF_ENV} LIBXSMM_X86_GEMM_REGBLOCK=0 LIBXSMM_TARGET=${T} ${RUN} "${PRF_ROOT}/samples/xgemm/gemm_kernel" \
+          ${TA} ${TBT} ${TCOMP} ${TC} "${S}" 1 ${BETA} 0 0 0 ${TB} ${TVA:-0} 0 0 ${BR} ${BRCOUNT} 0 1 1 2>&1 | awk -v dt=${TA} '$1==dt && NF>=16') || REFRC=$?
     BADL=$(paste -d' ' <(echo "${OUT}" | awk '{print $5,$6,$7,$16}') <(echo "${REF}" | awk '{print $16}') | awk -v t=${PRF_TOL:-1e-3} '$4 > 2*$5 + t')
     NREF=$(echo "${REF}" | grep -c . || true)
     # gemm_kernel exits with 1 if its own (absolute) error threshold is exceeded; with all results present, the comparison decides
@@ -56,6 +57,8 @@ for T in ${TARGETS}; do for DT in ${PRF_PRECS:-F32 F64}; do for BR in ${PRF_BRS:
   if [ "${RC}" != "0" ]; then echo "  exit code ${RC}"; FAIL=1; fi
   if [ "${N}" != "${EXPECTED}" ]; then echo "  incomplete run"; FAIL=1; fi
   if [ "${PRF_VSREF}" ] && [ "${NREF}" != "${EXPECTED}" ]; then echo "  incomplete reference run (${NREF})"; FAIL=1; fi
+  # 254: gemm_kernel's reference fallback, not a JIT baseline
+  if [ "${PRF_VSREF}" ] && [ "${REFRC}" != "0" ] && [ "${REFRC}" != "1" ]; then echo "  reference exit code ${REFRC}"; FAIL=1; fi
   if [ "${BAD}" != "0" ]; then echo "${BADL}" | head -5; FAIL=1; fi
 done; done; done; done; done
 exit ${FAIL}
