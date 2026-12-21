@@ -648,8 +648,8 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm
     const double l_lds = l_kc->l_mn * l_mn + l_kc->l_m * (l_m + l_mcol) + l_kc->l_n * l_n + ( (0.0 < l_mcol) ? l_n : 0.0 );
     const unsigned int l_avx512 = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256) ) ? 1 : 0;
     const double l_batches = ( 0 != l_avx512 ) ? 1.0 : i_batches;
-    /* the broadcast-operand kernel rotates over 4/2/1 accumulator sets when fully unrolled */
-    const double l_acc_sets = ( (0 != l_kc->fsdbcst) && (i_m_vecs == 1) && (l_steps <= 23.0) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
+    /* the broadcast-operand kernel rotates over 4/2/1 accumulator sets when fully unrolled or with ACCK */
+    const double l_acc_sets = ( (0 != l_kc->fsdbcst) && (i_m_vecs == 1) && ((l_steps <= 23.0) || (0 != i_uarch->acck)) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
     double l_t = l_ops / i_uarch->fma_ipc;
     l_t = LIBXSMM_MAX( l_t, l_lds / i_uarch->ld_ipc );
     l_t = LIBXSMM_MAX( l_t, l_kc->p_m * l_m + l_kc->p_n * l_n );
@@ -847,10 +847,15 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_is_applicable( con
   return 1;
 }
 
-/* K <= 23 is fully unrolled and already uses the acc sets; for tiny K the extra zero/reduce costs (EMR: K=1 0.77x) */
-LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_acck_on( const libxsmm_x86_rb_uarch* i_uarch, unsigned int i_k ) {
+/* K <= 23 is fully unrolled and already uses the acc sets; for tiny K the extra zero/reduce costs (EMR: K=1 0.77x).
+   LP kernels: the broadcast-operand kernel only, its sets are reduced with the configuration's (typed) vector add */
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_acck_on( const libxsmm_x86_rb_uarch* i_uarch, const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                        unsigned int i_k ) {
   const char *const l_env_acck = getenv("LIBXSMM_X86_GEMM_RB_ACCK");
-  return ( ((NULL == l_env_acck) || (0 != atoi(l_env_acck))) && (i_k > 23) &&
+  const unsigned int l_kind_ok = ( (NULL == i_uarch->kcaps) || (LIBXSMM_X86_RB_KIND_FP == i_uarch->kcaps->kind) ||
+                                   ( (LIBXSMM_X86_RB_KIND_LP == i_uarch->kcaps->kind) && (0 != i_uarch->kcaps->fsdbcst) &&
+                                     (LIBXSMM_X86_INSTR_UNDEF != i_micro_kernel_config->vadd_instruction) ) ) ? 1 : 0;
+  return ( (0 != l_kind_ok) && ((NULL == l_env_acck) || (0 != atoi(l_env_acck))) && (i_k > 23) &&
            ((i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256)) ) ? 1 : 0;
 }
 
@@ -862,7 +867,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_plan_kopts( libxsmm_x86_rb
   const char *const l_env_cpf = getenv("LIBXSMM_X86_GEMM_RB_CPF");
   const unsigned int l_vlen = i_micro_kernel_config->vector_length;
   const unsigned int l_k = (unsigned int)i_xgemm_desc->k;
-  const unsigned int l_acck = ( (NULL == i_uarch->kcaps) || (LIBXSMM_X86_RB_KIND_FP == i_uarch->kcaps->kind) ) ? libxsmm_generator_gemm_x86_rb_acck_on( i_uarch, l_k ) : 0;
+  const unsigned int l_acck = libxsmm_generator_gemm_x86_rb_acck_on( i_uarch, i_micro_kernel_config, l_k );
   const unsigned int l_cpf_env = ( NULL != l_env_cpf ) ? (unsigned int)atoi(l_env_cpf) : 3;
   /* 1: current tile (needs a K loop to hide the latency), 2: next M tile, 3 (default): by K. Cold-C bench (EMR/GNR/Zen5,
      C from memory): K >= 64 this tile +12-52%, K = 16 next tile +10-24%, K = 4 next tile -5..-11%; hot C <= 1% cost */
@@ -976,7 +981,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   }
   /* candidates are scored with the accumulator sets kopts will emit, the legacy estimate above without (planner-off code) */
   for ( l_t = 0; l_t < l_n_uarch; ++l_t ) {
-    l_uarchs[l_t].acck = libxsmm_generator_gemm_x86_rb_acck_on( &l_uarchs[l_t], (unsigned int)i_xgemm_desc->k );
+    l_uarchs[l_t].acck = libxsmm_generator_gemm_x86_rb_acck_on( &l_uarchs[l_t], i_micro_kernel_config, (unsigned int)i_xgemm_desc->k );
   }
   /* candidates are optimal for one of the core models; the score is the worst ratio to the historic plan over all
      core types the code may run on (hybrid parts) */

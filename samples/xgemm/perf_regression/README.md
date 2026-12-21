@@ -9,7 +9,7 @@ Tools to measure JIT GEMM kernels of this tree against a baseline tree (e.g., `m
 | File | Purpose |
 |---|---|
 | `common.sh` | Sourced helpers: repository root, `PRF_BASE`, P/E core selection (CPUID leaf 0x1A), one CPU per L2, link flags |
-| `bench.sh` | Shape set (`shapes/*.txt`), baseline vs. this tree via `gemm_kernel` (hot caches), validated, geomean |
+| `bench.sh` | Shape set (`shapes/*.txt`), baseline vs. this tree via `gemm_kernel` (hot caches), validated, geomean; any type tuple `A,B,COMP,C[,VNNI_A]`, batch-reduce via `PRF_BR`/`PRF_BRCOUNT` |
 | `br_sweep.c` | Driver: loads two `libxsmm.so` into one process (`dlopen`), strided BRGEMM per shape, interleaved best-of timing, bit-exact validation; list mode and code generation only mode |
 | `br_sweep.sh` | Full cube M, N, K = 1..100 (F32, F64) or listed shapes, 8 workers (one per L2), resumable, Slurm or local |
 | `plan_diff.sh` | Planner decisions of all cube shapes for any `LIBXSMM_TARGET` (no execution), lists shapes whose plan differs between two builds |
@@ -17,11 +17,11 @@ Tools to measure JIT GEMM kernels of this tree against a baseline tree (e.g., `m
 | `tile_sweep.sh`, `fit_model.py` | Per-tile GFLOPS via forced plans; least-squares fit of the AVX2 tile cost model |
 | `cold_c.c` | C from L3/memory (C prefetch tuning) |
 | `job.sh` | Slurm/local wrapper per machine and core type: `bench`, `tiles`, `coldc` |
-| `check_sde.sh` | Correctness under Intel SDE for many targets (or natively), F32/F64, NN/NT, beta 0/1 |
-| `codegen_check.sh`, `codegen_dump.c` | Hash of ~700k generated kernels, baseline vs. this tree (refactorings must be IDENTICAL) |
+| `check_sde.sh` | Correctness under Intel SDE for many targets (or natively): precisions/type tuples (`PRF_PRECS`, e.g. `BF16:BF16:F32:F32:1`), batch-reduce types (`PRF_BRS`), NN/NT, beta 0/1; `PRF_VSREF=1` compares against the greedy blocking's error (emulated low precision) |
+| `codegen_check.sh`, `codegen_dump.c` | Hash of ~700k generated kernels, baseline vs. this tree (refactorings must be IDENTICAL); `codegen_dump <archs> allprec` dumps all type tuples (low precision, quantized, MX; traps are reported as `crash` lines) |
 | `shapes/` | Shape sets, lines `m n k lda ldb ldc` |
 
-Shape sets: `small_mnk` (768: M, N 1-64, K 4/16/64; main win/loss set), `mrem` (M 1-80, N 24, K 32; M remainders), `square` (n x n x n), `largek` (M 16-80, N 4-32, K 256-2048, ldc M or 1000), `coldc` (cold-C benchmark), `sde` (324 shapes for emulation).
+Shape sets: `small_mnk` (768: M, N 1-64, K 4/16/64; main win/loss set), `mrem` (M 1-80, N 24, K 32; M remainders), `square` (n x n x n), `largek` (M 16-80, N 4-32, K 256-2048, ldc M or 1000), `coldc` (cold-C benchmark), `sde` (324 shapes for emulation), `lp` (132: M 4-64, N 1-32, K 16/64 plus four larger; low precision, K a multiple of the VNNI pack).
 
 ## Setup
 
@@ -43,7 +43,7 @@ After rebuilding the library, also rebuild `samples/xgemm/gemm_kernel`, otherwis
 
 **2. Code identity** (refactorings, planner off): `./codegen_check.sh` must print `IDENTICAL`; `PRF_REGBLOCK=default ./codegen_check.sh` shows how many kernels a planner change touches.
 
-**3. Shape sets**: `PRF_CPU=2 ./bench.sh small_mnk SP` (also `DP`, `mrem`, `square`, `largek`; any `A,B,COMP,C` type tuple of `gemm_kernel`). On hybrid parts measure a P core and an E core (`job.sh bench` does it).
+**3. Shape sets**: `PRF_CPU=2 ./bench.sh small_mnk SP` (also `DP`, `mrem`, `square`, `largek`; any `A,B,COMP,C[,VNNI_A]` type tuple of `gemm_kernel`, e.g. `./bench.sh lp BF16,BF16,F32,F32,1`; `PRF_BR=addrbr|offsbr|strdbr` for batch-reduce kernels). On hybrid parts measure a P core and an E core (`job.sh bench` does it). Planner vs. greedy blocking of the same tree: `PRF_BASE=$PWD/../../.. PRF_ENV_BASE=LIBXSMM_X86_GEMM_REGBLOCK=0`.
 
 **4. Full cube** (strided batch-reduce, count 16 if M\*N\*K <= 1e5 else 8, beta=1, minimal LDs; 2 x 1M kernels, ~22 minutes with 8 cores): `sbatch -p <partition> br_sweep.sh $PRF_BASE . <results>`; with `BRS_LIBXSMM_TARGET=avx512_vl256` (etc.) for other code paths of the same machine. Then `report.py summary <results>/<partition>`.
 

@@ -1,12 +1,12 @@
 # x86 Register Blocking Planner: Engineering Notes
 
-Design, parameters, measurements, and lessons of the register blocking planner for the x86 SSE/AVX/AVX2/AVX-512 outer-product F32/F64 GEMM kernels (PR #1139). The tools are described in [README.md](README.md). Update this file at the end of every tuning round (results tables, findings, open issues).
+Design, parameters, measurements, and lessons of the register blocking planner for the x86 SSE/AVX/AVX2/AVX-512 outer-product GEMM kernels (PR #1139: F32/F64; later all SIMD precisions and address/offset batch-reduce). The tools are described in [README.md](README.md). Update this file at the end of every tuning round (results tables, findings, open issues).
 
 ## Code map
 
-* `src/generator_gemm_x86_regblock.{c,h}`: plan types, legacy plan (reproduces the historic blocking byte-identically), cost model, planner (`libxsmm_generator_gemm_x86_rb_plan_create`), K-loop options (`_plan_kopts`), helpers (`_move_ptrs`, `_prefetch_C`), plan printing.
-* `src/generator_gemm_sse_avx_avx2_avx512.c`: kernel driver; N passes and M segments come from the plan (`l_rb_plan`), per segment masking/layout/C prefetch; ACCK accumulator sets around the K loop.
-* `src/generator_gemm_common.c`: `libxsmm_generator_gemm_load_C` zeroes the accumulators, `libxsmm_generator_gemm_store_C` adds C (beta=1, `_add_C_late`) and the column bias (C late, all x86 kernels).
+* `src/generator_gemm_x86_regblock.{c,h}`: kernel capabilities (`_get_kcaps`: greedy M/N blocking of the historic driver plus the register formula and cost parameters of the microkernel, `_lp_caps` for non-F32/F64 kernels), plan types, legacy plan (`_plan_legacy`: the historic greedy blocking, byte-identical), cost model, planner (`libxsmm_generator_gemm_x86_rb_plan_create`), K-loop options (`_plan_kopts`), helpers (`_move_ptrs`, `_prefetch_C`), plan printing.
+* `src/generator_gemm_sse_avx_avx2_avx512.c`: kernel driver; N passes and M segments come from the plan (`l_rb_plan`), per segment masking/layout/C prefetch; ACCK accumulator sets around the K loop. The historic `get_m_blocking`/`get_max_n_blocking` are gone (their rules live in `_rb_greedy_m`, `_rb_greedy_n_cap`, `_rb_greedy_n`).
+* `src/generator_gemm_common.c`: `libxsmm_generator_gemm_load_C` zeroes the accumulators, `libxsmm_generator_gemm_store_C` adds C (beta=1, `_add_C_late`) and the column bias (C late, all x86 kernels). `libxsmm_generator_gemm_x86_advance_m`/`_advance_n` move A/B/C (and the pointer arrays of an address batch-reduce) by any number of rows/columns; the M/N loop footers and `_move_ptrs` use them.
 * AMX (`src/generator_gemm_amx*.c`): C is either loaded into the tiles (`libxsmm_generator_gemm_load_C_amx_early`) or added by the tile stores (`_tile_add_C_late`, on DMR per extracted row). `libxsmm_generator_gemm_amx_setup_late_C` picks C late if M*N >= 4096 and K-steps (K/32 for BF16/F16 and FP8 without AMX-FP8, K/64 for 8-bit) times BR count >= 8 on SPR/DMR (not for 16/8-bit C with A/B conversion pipelines) or >= 24 on GNR (32-bit C, native layouts only). For batch-reduce kernels below that K, the choice is made at runtime by the BR count (both variants are generated). Measured with the AMX cases of `scripts/tool_perf.txt`: C late loses 15-27% at BR 1-4 and gains up to 5-17% (FP8 on SPR) at BR >= 8. Per kernel, `LIBXSMM_GEMM_FLAG_UPFRONTLOAD_C_HINT_BETANONZERO` forces C into the tiles and `LIBXSMM_GEMM_FLAG_LATELOAD_C_HINT_BETANONZERO` forces C at the store (UPFRONTLOAD wins if both are set; I8 -> F32 always loads upfront); non-AMX kernels ignore both (`gemm_kernel`: `GEMM_KERNEL_C_LOAD_HINT=1|2`).
 * Microkernels: `generator_gemm_avx2_microkernel.c` (legacy layout: B broadcasts in registers; AREG layout: A vectors in registers, one B broadcast), `generator_gemm_sse_microkernel.c`, `generator_gemm_avx_microkernel.c` (register-based N limits), `generator_gemm_avx512_microkernel.c` (fsdbcst = single vector with B as broadcast memory operand and 1/2/4 accumulator sets; nofsdbcst = A in registers).
 * Test: `samples/xgemm/kernel_test/regblock_splitm_nt.sh` (forced two-strip plans, strided BR NT, padded ldc; run by `kernel_test.sh`).
@@ -17,7 +17,31 @@ A plan is up to `LIBXSMM_X86_RB_MAX_PASSES` N passes (column range, N block); ea
 
 Verbose (`LIBXSMM_X86_GEMM_RB_VERBOSE=1`): `LIBXSMM_X86_GEMM_RB: arch=1105 M=99 N=27 K=54: [n 0+14/14: m 0+96/32p] ...`, i.e., `[n <off>+<range>/<block>: m <off>+<range>/<block><flags>]` with flags `m` masked, `a` AREG, `k` ACCK, `p` prefetch C (this tile), `q` prefetch C (next M tile).
 
-Environment: `LIBXSMM_X86_GEMM_REGBLOCK=0` (historic blocking, all ISAs; planner on by default for SSE3..AVX2_SRF and AVX-512 VL256/VL512 up to ACE2, NVL included), `LIBXSMM_X86_GEMM_RB_PLAN=<rows>x<n>[,<n2>]` (forced plan, AREG if n exceeds the legacy limit), `LIBXSMM_X86_GEMM_RB_ACCK=0`, `_CPF=0|1|2` (default 3 = by K), `_VERBOSE=1`. Not planned: fusion, VNNI, transposed A, address/offset batch-reduce, runtime LDs, ACE2_HPC (TOP1PS/PD kernels), AMX.
+Environment: `LIBXSMM_X86_GEMM_REGBLOCK=0` (historic greedy blocking, all ISAs and precisions; planner on by default for SSE3..AVX2_SRF and AVX-512 VL256/VL512 up to ACE2, NVL included), `LIBXSMM_X86_GEMM_RB_PLAN=<rows>x<n>[,<n2>]` (forced plan, AREG if n exceeds the legacy limit), `LIBXSMM_X86_GEMM_RB_ACCK=0`, `_CPF=0|1|2` (default 3 = by K), `_VERBOSE=1`. Not planned (greedy blocking): fusion (except the column bias), transposed A, VNNI B, decompression, runtime LDs, ACE2_HPC (TOP1PS/PD kernels), AMX/ACE tile kernels (TDP*, TOP*), AVX (non-F32/F64), flat VNNI kernels (BF16 CPX, I16, I8: masks hoisted for the whole M), MXFP4, INT2/INT1 on AVX2.
+
+## Kernel kinds
+
+`_get_kcaps` classifies the microkernel the driver will call: GREEDY (historic blocking only), FP (F32/F64; fitted model below, AREG/ACCK layouts), LP (all other SIMD kernels: native low precision and emulation on SSE/AVX2/AVX-512). LP plans use the legacy layout only, N up to the microkernel's register formula `r_mn*m*n + r_m*m + r_n*n + r_c <= r_total` (`reg_plan`; the AVX2 emulation kernels check the same formula instead of the former N <= 3), M up to the greedy M block, and a cost per microkernel step (one VNNI pack of K):
+
+`t = max(ops/fma_ipc, loads/ld_ipc, p_m*m + p_n*n, passes*fma_lat/acc_sets, (ops+loads+2)/width, a_lines*a_l2)` with `ops = u_mn*m*n + u_m*m + u_n*n` and `loads = l_mn*m*n + l_m*m + l_n*n`; masked AVX2 kernels that reload/convert the last vector per column (`mask_col`) pay `u_m`, `l_m` and a mask load per extra column. The uarch parameters are the FP ones. Per kernel (from the generated code, then fitted to tile sweeps):
+
+| kernel | u_mn | u_m | u_n | l_mn | l_m | l_n | p_m, p_n | passes | notes |
+|---|---|---|---|---|---|---|---|---|---|
+| default (FMA/dot: AVX-VNNI, VPDPB*, VDPBF16PS, ...) | 1 | 0 | 0 | 0 | 1 | 1 | | 1 | AVX2: N limit as F32 legacy |
+| AVX2 I8 uu/ss emu HSW / ADL | 4 / 2 | 11 | 2 | 2 / 0 | 4 / 2 | 2 | | 0.5 / 2 | HSW N <= 3 (stack copy of A reloaded per column; 6 vs 3 columns 0.75-0.9x) |
+| AVX2 I8/I16 emu (< ADL) | 3 / 2 | 0 | 0 | 2 / 1 | 0 | 1 | | 0.25 | VPADDD chain |
+| AVX2 BF16 flat | 1 | 2 | 0.3 | 0 | 1 | 1 | | 1 | |
+| AVX2 BF16 VNNI emu (< SRF) | 2 | 2 | 1 | 0 | 2 | 2 | | 2 | |
+| AVX2 F16 VNNI F16C | 2 | 0 | 0 | 0 | 1 | 1 | 1.3, 1.3 | 2 | conversions/shuffles on one port |
+| AVX2 NE-CONVERT BF16 / F16 (SRF) | 2 | 0 | 0.5 / 2 | 0 | 2 | 2 | | 2 | F16 broadcast conversions cost an FMA slot |
+| AVX-512 quant (I8xBF16, I4, ...) | 1 | 4 | 0 | 0 | 1 | 1 | | 1 | |
+| AVX-512 F16 VNNI F16C | 2 | 4 | 2 | 0 | 2 | 1 | | 1 | 2x6 beats 1x8 1.2x (EMR, Zen5, GNR) |
+| AVX-512 BF16 emu | 2 | 2 | 2 | 0 | 2 | 2 | | 2 | |
+| AVX-512 I8 uu/ss emu SKX / CLX+ | 4 / 2 | 6 | 2 | 0 | 2 | 2 | | 0.5 / 2 | |
+
+`fsdbcst` (AVX-512 single vector, N up to 28) mirrors the kloop kernel's condition exactly (BF16 VNNI: VL512 CPX/NVL only; a mismatch let VL256 CPX BF16 M=4 N=16 plan 16 columns for the 15-column kernel: wrong results). Tile sweeps of LP kernels: `LIBXSMM_X86_GEMM_RB_PLAN=<rows>x<n>` on shapes `rows x 8n x 64`.
+
+Batch-reduce: address and offset batch-reduce are planned like the strided one (16 batches assumed). Address batch-reduce rewrites the pointer arrays at every M/N step (`advance_m/n` loop over the batch count), modeled as `br_ptr_cost` = 2 cycles per batch and tile.
 
 ## Cost model (`libxsmm_generator_gemm_x86_rb_tile_cost`)
 
