@@ -15,29 +15,43 @@
 
 
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_move_ptrs( libxsmm_generated_code*            io_generated_code,
+                                                                 libxsmm_loop_label_tracker*        io_loop_label_tracker,
                                                                  const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
                                                                  const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                                  const libxsmm_gemm_descriptor*     i_xgemm_desc,
                                                                  int                                i_rows,
                                                                  int                                i_cols ) {
-  const long long l_a = ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) != 0 )
-    ? (long long)i_rows * i_xgemm_desc->lda * i_micro_kernel_config->datatype_size_in
-    : (long long)i_rows * i_micro_kernel_config->datatype_size_in;
-  const long long l_b = ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0 )
-    ? (long long)i_cols * i_micro_kernel_config->datatype_size_in2
-    : (long long)i_cols * i_xgemm_desc->ldb * i_micro_kernel_config->datatype_size_in2;
-  const long long l_c = ((long long)i_rows + (long long)i_cols * i_xgemm_desc->ldc) * i_micro_kernel_config->datatype_size_out;
-  if ( l_a != 0 ) {
-    libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_a, l_a );
-    if ( i_xgemm_desc->prefetch == LIBXSMM_GEMM_PREFETCH_AL2 ) {
-      libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_a_prefetch, l_a );
+  const libxsmm_datatype l_dt = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc->datatype );
+  if ( ((LIBXSMM_DATATYPE_F32 != l_dt) && (LIBXSMM_DATATYPE_F64 != l_dt)) ||
+       (0 != (i_xgemm_desc->flags & (LIBXSMM_GEMM_FLAG_BATCH_REDUCE_ADDRESS | LIBXSMM_GEMM_FLAG_VNNI_A))) ) {
+    /* every pointer of the kernel as the M and N loops move them */
+    if ( 0 != i_rows ) {
+      libxsmm_generator_gemm_x86_advance_m( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, i_micro_kernel_config, i_xgemm_desc, i_rows, 0 );
     }
-  }
-  if ( l_b != 0 ) {
-    libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_b, l_b );
-  }
-  if ( l_c != 0 ) {
-    libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_c, l_c );
+    if ( 0 != i_cols ) {
+      libxsmm_generator_gemm_x86_advance_n( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, i_micro_kernel_config, i_xgemm_desc, i_cols, 0 );
+    }
+  } else {
+    /* F32/F64: A, B, C and the A prefetch pointer */
+    const long long l_a = ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) != 0 )
+      ? (long long)i_rows * i_xgemm_desc->lda * i_micro_kernel_config->datatype_size_in
+      : (long long)i_rows * i_micro_kernel_config->datatype_size_in;
+    const long long l_b = ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0 )
+      ? (long long)i_cols * i_micro_kernel_config->datatype_size_in2
+      : (long long)i_cols * i_xgemm_desc->ldb * i_micro_kernel_config->datatype_size_in2;
+    const long long l_c = ((long long)i_rows + (long long)i_cols * i_xgemm_desc->ldc) * i_micro_kernel_config->datatype_size_out;
+    if ( l_a != 0 ) {
+      libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_a, l_a );
+      if ( i_xgemm_desc->prefetch == LIBXSMM_GEMM_PREFETCH_AL2 ) {
+        libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_a_prefetch, l_a );
+      }
+    }
+    if ( l_b != 0 ) {
+      libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_b, l_b );
+    }
+    if ( l_c != 0 ) {
+      libxsmm_x86_instruction_alu_imm( io_generated_code, i_micro_kernel_config->alu_add_instruction, i_gp_reg_mapping->gp_reg_c, l_c );
+    }
   }
 }
 
@@ -56,38 +70,34 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_masking( libxsmm_micro
 
 
 LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_legacy( libxsmm_x86_rb_plan*               o_plan,
-                                                                           const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                           const libxsmm_x86_rb_kcaps*        i_kcaps,
                                                                            const libxsmm_gemm_descriptor*     i_xgemm_desc,
-                                                                           unsigned int                       i_arch,
                                                                            const unsigned int                 i_n_N[2],
                                                                            const unsigned int                 i_n_n[2] ) {
-  libxsmm_micro_kernel_config l_config = *i_micro_kernel_config;
   libxsmm_x86_rb_npass l_pass;
   const unsigned int l_m = (unsigned int)i_xgemm_desc->m;
   const unsigned int l_n = (unsigned int)i_xgemm_desc->n;
   unsigned int l_m_done = 0, l_n_done = 0, l_i = 0;
-  unsigned int l_m_blocking = libxsmm_generator_gemm_sse_avx_avx2_avx512_get_m_blocking( &l_config, i_xgemm_desc, i_arch, 0 );
 
   memset( o_plan, 0, sizeof(*o_plan) );
   memset( &l_pass, 0, sizeof(l_pass) );
 
+  if ( (0 != l_m) && ((0 == i_kcaps->m_max) || (0 == i_kcaps->m_nomask)) ) {
+    return LIBXSMM_ERR_M_BLOCK;
+  }
+  /* blocks of m_max rows, then one block of the remainder */
   while ( l_m_done != l_m ) {
-    const unsigned int l_m_done_old = l_m_done;
-    if ( l_m_blocking == 0 ) {
+    const unsigned int l_m_block = ( 0 == l_m_done ) ? LIBXSMM_MIN( l_m, i_kcaps->m_max ) : (l_m % i_kcaps->m_max);
+    const unsigned int l_m_range = ( 0 == l_m_done ) ? (l_m / l_m_block) * l_m_block : l_m_block;
+    if ( l_pass.n_mseg == LIBXSMM_X86_RB_MAX_MSEGS ) {
       return LIBXSMM_ERR_M_BLOCK;
     }
-    l_m_done += ((l_m - l_m_done_old) / l_m_blocking) * l_m_blocking;
-    if ( (l_m_done != l_m_done_old) && (l_m_done > 0) ) {
-      if ( l_pass.n_mseg == LIBXSMM_X86_RB_MAX_MSEGS ) {
-        return LIBXSMM_ERR_M_BLOCK;
-      }
-      l_pass.mseg[l_pass.n_mseg].m_off = l_m_done_old;
-      l_pass.mseg[l_pass.n_mseg].m_range = l_m_done - l_m_done_old;
-      l_pass.mseg[l_pass.n_mseg].m_block = l_m_blocking;
-      l_pass.mseg[l_pass.n_mseg].use_mask = l_config.use_masking_a_c;
-      ++l_pass.n_mseg;
-    }
-    l_m_blocking = libxsmm_generator_gemm_sse_avx_avx2_avx512_get_m_blocking( &l_config, i_xgemm_desc, i_arch, l_m_blocking );
+    l_pass.mseg[l_pass.n_mseg].m_off = l_m_done;
+    l_pass.mseg[l_pass.n_mseg].m_range = l_m_range;
+    l_pass.mseg[l_pass.n_mseg].m_block = l_m_block;
+    l_pass.mseg[l_pass.n_mseg].use_mask = ( 0 != (l_m_block % i_kcaps->m_nomask) ) ? 1 : 0;
+    ++l_pass.n_mseg;
+    l_m_done += l_m_range;
   }
 
   while ( l_n_done != l_n ) {
@@ -104,6 +114,267 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_legacy( libxs
   o_plan->n_pass = l_i;
 
   return 0;
+}
+
+
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_regs_n( const libxsmm_x86_rb_regs* i_regs,
+                                                                      unsigned int               i_m_vecs,
+                                                                      unsigned int               i_n_cap ) {
+  unsigned int l_n = i_n_cap;
+  while ( (l_n > 0) && ((i_regs->r_mn * i_m_vecs * l_n) + (i_regs->r_m * i_m_vecs) + (i_regs->r_n * l_n) + i_regs->r_c > i_regs->r_total) ) {
+    --l_n;
+  }
+  return l_n;
+}
+
+
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_greedy_n( const libxsmm_x86_rb_kcaps*        i_kcaps,
+                                                                        const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                        const libxsmm_gemm_descriptor*     i_xgemm_desc ) {
+  if ( 0 == i_kcaps->n_fit ) {
+    return i_kcaps->n_cap;
+  } else {
+    const unsigned int l_m_first = ( 0 == i_kcaps->m_max ) ? 0 : LIBXSMM_MIN( (unsigned int)i_xgemm_desc->m, i_kcaps->m_max );
+    return libxsmm_generator_gemm_x86_rb_regs_n( &(i_kcaps->reg_greedy), LIBXSMM_UPDIV( l_m_first, i_micro_kernel_config->vector_length ), i_kcaps->n_cap );
+  }
+}
+
+
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_greedy_n_cap( const libxsmm_gemm_descriptor* i_xgemm_desc,
+                                                                            unsigned int                   i_arch ) {
+  if ( (i_arch >= LIBXSMM_X86_GENERIC) && ( (libxsmm_x86_is_Amxfp4_Bfp32_gemm( i_xgemm_desc ) > 0) || (libxsmm_x86_is_Amxfp4_Bbf16_gemm( i_xgemm_desc ) > 0) ||
+                                            (libxsmm_x86_is_Amxfp4_Bi8_gemm( i_xgemm_desc ) > 0) ) ) {
+    return 4;
+  } else if ( (i_arch >= LIBXSMM_X86_GENERIC) && (i_arch < LIBXSMM_X86_AVX512_VL256_SKX) ) {
+    if ( i_arch == LIBXSMM_X86_AVX2_SRF ) {
+      if ( libxsmm_x86_is_Ai2_Bi8_gemm( i_xgemm_desc ) > 0 ) {
+        return 2;
+      } else if ( libxsmm_x86_is_Ai1_Bi8_gemm( i_xgemm_desc ) > 0 ) {
+        return 6;
+      } else {
+        return libxsmm_cpuid_x86_srf_gemm_set_n_max_blocking();
+      }
+    } else {
+      return 3;
+    }
+  } else if ( (i_arch >= LIBXSMM_X86_AVX512_VL256_SKX) && (i_arch <= LIBXSMM_X86_ALLFEAT) ) {
+    return 28;
+  }
+  return 0;
+}
+
+
+/* largest M block (rows) and the rows of an unmasked block of the greedy M blocking */
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_greedy_m( const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                                unsigned int                       i_arch,
+                                                                unsigned int*                      o_max,
+                                                                unsigned int*                      o_nomask ) {
+  const libxsmm_datatype l_ab = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype );
+  const libxsmm_datatype l_c = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
+  const libxsmm_datatype l_a = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype );
+  const libxsmm_datatype l_b = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype );
+  const unsigned int l_vnni_a = ( 0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) ) ? 1 : 0;
+  const unsigned int l_decompress = ( 0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK) ) ? 1 : 0;
+  const unsigned int l_is_Amxfp4 = ( (libxsmm_x86_is_Amxfp4_Bfp32_gemm( i_xgemm_desc ) > 0) || (libxsmm_x86_is_Amxfp4_Bi8_gemm( i_xgemm_desc ) > 0) ||
+                                     (libxsmm_x86_is_Amxfp4_Bbf16_gemm( i_xgemm_desc ) > 0) ) ? 1 : 0;
+  /* i4 x f16 (A=I4X2, B=F16, C=F16/F32) takes the (F16==B && I8==A) branch */
+  const unsigned int l_is_Ai4_Bf16 = ( (LIBXSMM_DATATYPE_I4X2 == l_a) && (LIBXSMM_DATATYPE_F16 == l_b) &&
+                                       ((LIBXSMM_DATATYPE_F16 == l_c) || (LIBXSMM_DATATYPE_F32 == l_c)) ) ? 1 : 0;
+  unsigned int l_max = 0, l_nomask = 0;
+
+#define LIBXSMM_X86_RB_M(MAX, NOMASK) do { l_max = (MAX); l_nomask = (NOMASK); } while (0)
+  if ( ( i_arch <= LIBXSMM_X86_SSE42 ) && ( LIBXSMM_DATATYPE_F32 == l_ab ) ) {
+    if ( i_micro_kernel_config->fused_relu == 1 ) {
+      LIBXSMM_X86_RB_M( 8, 4 );
+    } else {
+      LIBXSMM_X86_RB_M( 12, 4 );
+    }
+  } else if ( ( i_arch <= LIBXSMM_X86_SSE42 ) && ( LIBXSMM_DATATYPE_F64 == l_ab ) ) {
+    if ( i_micro_kernel_config->fused_relu == 1 ) {
+      LIBXSMM_X86_RB_M( 4, 2 );
+    } else {
+      LIBXSMM_X86_RB_M( 6, 2 );
+    }
+  } else if ( ( i_arch <= LIBXSMM_X86_SSE42 ) && ( (LIBXSMM_DATATYPE_I8 == l_ab) || (LIBXSMM_DATATYPE_I16 == l_ab) || (LIBXSMM_DATATYPE_BF16 == l_ab) ) ) {
+    LIBXSMM_X86_RB_M( 8, 4 );
+  } else if ( ( i_arch == LIBXSMM_X86_AVX ) && ( LIBXSMM_DATATYPE_F32 == l_ab ) ) {
+    LIBXSMM_X86_RB_M( 24, 8 );
+  } else if ( ( i_arch == LIBXSMM_X86_AVX ) && ( LIBXSMM_DATATYPE_F64 == l_ab ) ) {
+    LIBXSMM_X86_RB_M( 12, 4 );
+  } else if ( ( i_arch >= LIBXSMM_X86_AVX2 ) && ( 0 != l_is_Amxfp4 ) ) {
+    if ( i_xgemm_desc->n == 1 ) {
+      LIBXSMM_X86_RB_M( 32, 8 );
+    } else {
+      LIBXSMM_X86_RB_M( 8, 8 );
+    }
+  } else if ( (i_arch == LIBXSMM_X86_AVX2_SRF) && ( (LIBXSMM_DATATYPE_F32 == l_c) || (LIBXSMM_DATATYPE_BF16 == l_c) ||
+                                                    ( (LIBXSMM_DATATYPE_F16 == l_c) && (libxsmm_x86_is_f16_vnni_f32acc_gemm( i_arch, i_xgemm_desc ) != 0) ) ||
+                                                    (LIBXSMM_DATATYPE_I32 == l_c) ) ) {
+    LIBXSMM_X86_RB_M( (libxsmm_cpuid_x86_srf_gemm_set_n_max_blocking() <= 3) ? 32 : ( (libxsmm_cpuid_x86_srf_gemm_set_n_max_blocking() <= 5) ? 16 : 8), 8 );
+  } else if ( (i_arch >= LIBXSMM_X86_AVX2) && (i_arch < LIBXSMM_X86_AVX512_VL128_SKX) && (libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( i_arch, i_xgemm_desc ) != 0) ) {
+    /* even/odd B broadcasts and three A temporaries leave room for 2x3 accumulators */
+    LIBXSMM_X86_RB_M( 16, 8 );
+  } else if ( ( (i_arch >= LIBXSMM_X86_AVX2) && (i_arch < LIBXSMM_X86_AVX512_VL128_SKX) ) &&
+              ( (LIBXSMM_DATATYPE_F32 == l_c) || (LIBXSMM_DATATYPE_BF16 == l_c) || (LIBXSMM_DATATYPE_I32 == l_c) ) ) {
+    LIBXSMM_X86_RB_M( 32, 8 );
+  } else if ( (i_arch == LIBXSMM_X86_AVX2_SRF) && ( LIBXSMM_DATATYPE_F64 == l_ab ) ) {
+    LIBXSMM_X86_RB_M( (libxsmm_cpuid_x86_srf_gemm_set_n_max_blocking() <= 3) ? 16 : ( (libxsmm_cpuid_x86_srf_gemm_set_n_max_blocking() <= 5) ? 8 : 4), 4 );
+  } else if ( ( (i_arch >= LIBXSMM_X86_AVX2) && (i_arch < LIBXSMM_X86_AVX512_VL128_SKX) ) && ( LIBXSMM_DATATYPE_F64 == l_ab ) ) {
+    LIBXSMM_X86_RB_M( 16, 4 );
+  } else if ( ((i_arch >= LIBXSMM_X86_AVX512_VL256_SKX) && (i_arch < LIBXSMM_X86_AVX512_SKX)) && ( LIBXSMM_DATATYPE_BF16 == l_ab ) && (0 == l_vnni_a) ) {
+    LIBXSMM_X86_RB_M( 8, 8 );
+  } else if ( ((i_arch >= LIBXSMM_X86_AVX512_CPX) && (i_arch <= LIBXSMM_X86_AVX512_DMR)) && ( LIBXSMM_DATATYPE_BF16 == l_ab ) && (0 == l_vnni_a) && (0 == l_decompress) ) {
+    LIBXSMM_X86_RB_M( 64, 16 );
+  } else if ( ((i_arch >= LIBXSMM_X86_AVX512_SKX) && (i_arch <= LIBXSMM_X86_AVX512_DMR)) && ( LIBXSMM_DATATYPE_BF16 == l_ab ) && (0 == l_vnni_a) && (0 == l_decompress) ) {
+    LIBXSMM_X86_RB_M( 16, 16 );
+  } else if ( libxsmm_x86_is_ace_hpc_gemm( i_arch, i_xgemm_desc ) != 0 ) {
+    /* up to 4 tiles in M: 16 FP32 or 8 FP64 rows of C per tile */
+    if ( LIBXSMM_DATATYPE_F64 == l_ab ) {
+      LIBXSMM_X86_RB_M( 32, 8 );
+    } else {
+      LIBXSMM_X86_RB_M( 64, 16 );
+    }
+  } else if ( (( i_arch >= LIBXSMM_X86_AVX512_ACE1 ) && ( i_arch <= LIBXSMM_X86_ALLFEAT )) &&
+               ( ( libxsmm_x86_is_16bit_ace_gemm( i_arch, i_xgemm_desc ) != 0 ) ||
+                 ( LIBXSMM_DATATYPE_BF8 == l_ab ) || ( LIBXSMM_DATATYPE_HF8 == l_ab ) || ( LIBXSMM_DATATYPE_I8 == l_ab ) ||
+                 ( LIBXSMM_DATATYPE_MXBF8 == l_ab ) || ( LIBXSMM_DATATYPE_MXHF8 == l_ab ) || ( LIBXSMM_DATATYPE_MXINT8 == l_ab ) ||
+                 ( LIBXSMM_DATATYPE_MXBF6 == l_ab ) || ( LIBXSMM_DATATYPE_MXHF6 == l_ab ) ||
+                 ( LIBXSMM_DATATYPE_MXFP4X2 == l_ab ) || ( LIBXSMM_DATATYPE_NVFP4X2 == l_ab ) ||
+                 ( libxsmm_x86_is_Amxint4_Bmxint4_gemm( i_xgemm_desc ) != 0 ) ||
+                 ( libxsmm_generator_gemm_use_ace_fp32_via_bf16( i_xgemm_desc ) != 0 ) ) ) {
+    if ( (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) != 0)) &&
+         (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_B) == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0)) ) {
+      LIBXSMM_X86_RB_M( 32, 16 );
+    } else {
+      LIBXSMM_X86_RB_M( 64, 16 );
+    }
+  } else if ( (i_arch == LIBXSMM_X86_AVX512_VL256_SKX) && ( (LIBXSMM_DATATYPE_I8 == l_ab) || (LIBXSMM_DATATYPE_I16 == l_ab) ) ) {
+    LIBXSMM_X86_RB_M( 8, 8 );
+  } else if ( (i_arch == LIBXSMM_X86_AVX512_SKX) && ( (LIBXSMM_DATATYPE_I8 == l_ab) || (LIBXSMM_DATATYPE_I16 == l_ab) ) ) {
+    LIBXSMM_X86_RB_M( 16, 16 );
+  } else if ( ( ((LIBXSMM_DATATYPE_F16 == l_c) || (LIBXSMM_DATATYPE_F32 == l_c)) && (LIBXSMM_DATATYPE_F16 == l_ab) ) ||
+              ( ((LIBXSMM_DATATYPE_F16 == l_c) || (LIBXSMM_DATATYPE_F32 == l_c)) && (LIBXSMM_DATATYPE_F16 == l_b) &&
+                ((LIBXSMM_DATATYPE_I8 == l_a) || (LIBXSMM_DATATYPE_BF8 == l_a)) ) || (0 != l_is_Ai4_Bf16) ) {
+    if ( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype ) ) {
+      if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SPR ) ) {
+        LIBXSMM_X86_RB_M( 128, 32 );
+      } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SKX ) ) {
+        LIBXSMM_X86_RB_M( 64, 16 );
+      } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) ) {
+        LIBXSMM_X86_RB_M( 32, 8 );
+      }
+    } else {
+      if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SKX ) && (0 != l_vnni_a) &&
+           (libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( i_arch, i_xgemm_desc ) != 0) ) {
+        LIBXSMM_X86_RB_M( 32, 16 );
+      } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SKX ) ) {
+        LIBXSMM_X86_RB_M( 64, 16 );
+      } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) ) {
+        LIBXSMM_X86_RB_M( 32, 8 );
+      }
+    }
+  } else if ( ( (i_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) && (i_arch < LIBXSMM_X86_AVX512_SKX) ) &&
+              ( (LIBXSMM_DATATYPE_F32 == l_c) || (LIBXSMM_DATATYPE_I32 == l_c) ||
+                ((LIBXSMM_DATATYPE_BF16 == l_c) && (0 != l_vnni_a)) || (LIBXSMM_DATATYPE_BF8 == l_c) || (LIBXSMM_DATATYPE_HF8 == l_c) ) ) {
+    /* output datatype: covers BF16 in, F32/I32 out with the same logic */
+    LIBXSMM_X86_RB_M( 64, 8 );
+  } else if ( ( (i_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) && (i_arch < LIBXSMM_X86_AVX512_SKX ) ) && ( LIBXSMM_DATATYPE_F64 == l_ab ) ) {
+    LIBXSMM_X86_RB_M( 32, 4 );
+  } else if ( ((LIBXSMM_DATATYPE_BF16 == l_c) || (LIBXSMM_DATATYPE_F32 == l_c)) && (LIBXSMM_DATATYPE_BF16 == l_b) && (LIBXSMM_DATATYPE_I8 == l_a) ) {
+    if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SKX ) ) {
+      LIBXSMM_X86_RB_M( 64, 16 );
+    } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) ) {
+      LIBXSMM_X86_RB_M( 32, 8 );
+    }
+  } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) &&
+              ( (LIBXSMM_DATATYPE_F32 == l_c) || (LIBXSMM_DATATYPE_I32 == l_c) ||
+                ((LIBXSMM_DATATYPE_BF16 == l_c) && ((0 != l_vnni_a) || (0 != l_decompress))) ||
+                (LIBXSMM_DATATYPE_BF8 == l_c) || (LIBXSMM_DATATYPE_HF8 == l_c) ) ) {
+    /* output datatype: covers BF16 in, F32/I32 out with the same logic */
+    LIBXSMM_X86_RB_M( 64, 16 );
+  } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( LIBXSMM_DATATYPE_F64 == l_ab ) ) {
+    LIBXSMM_X86_RB_M( 32, 8 );
+  }
+#undef LIBXSMM_X86_RB_M
+  *o_max = l_max;
+  *o_nomask = l_nomask;
+}
+
+
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_get_kcaps( libxsmm_generated_code*            io_generated_code,
+                                                                 const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                                 const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                                                 const libxsmm_gemm_descriptor*     i_xgemm_desc_orig,
+                                                                 libxsmm_x86_rb_kcaps*              o_kcaps ) {
+  const unsigned int l_arch = io_generated_code->arch;
+  const libxsmm_datatype l_a = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype );
+  const libxsmm_datatype l_b = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype );
+  const libxsmm_datatype l_c = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
+  const libxsmm_datatype l_a_orig = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc_orig->datatype );
+  const libxsmm_datatype l_b_orig = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc_orig->datatype );
+  const libxsmm_datatype l_c_orig = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc_orig->datatype );
+  /* predicates as the driver evaluates them: on the original descriptor (o) or the rewritten one */
+  const unsigned int l_is_Ai4_Bf16_o = ( (0 != (i_xgemm_desc_orig->flags & LIBXSMM_GEMM_FLAG_VNNI_A)) && (LIBXSMM_DATATYPE_I4X2 == l_a_orig) &&
+                                         (LIBXSMM_DATATYPE_F16 == l_b_orig) && ((LIBXSMM_DATATYPE_F16 == l_c_orig) || (LIBXSMM_DATATYPE_F32 == l_c_orig)) ) ? 1 : 0;
+  const unsigned int l_is_Ai8_Bbf16_o = ( (LIBXSMM_DATATYPE_I8 == l_a_orig) && (libxsmm_x86_is_Amxfp4_Bbf16_gemm( i_xgemm_desc_orig ) == 0) &&
+                                          (LIBXSMM_DATATYPE_BF16 == l_b_orig) && ((LIBXSMM_DATATYPE_BF16 == l_c_orig) || (LIBXSMM_DATATYPE_F32 == l_c_orig)) ) ? 1 : 0;
+  const unsigned int l_is_Ai8_Bf16 = ( (LIBXSMM_DATATYPE_I8 == l_a) && (LIBXSMM_DATATYPE_F16 == l_b) &&
+                                       ((LIBXSMM_DATATYPE_F16 == l_c) || (LIBXSMM_DATATYPE_F32 == l_c)) ) ? 1 : 0;
+  const unsigned int l_col_scf = ( 0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_USE_COL_VEC_SCF) ) ? 1 : 0;
+  const unsigned int l_col_zpt = ( 0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_USE_COL_VEC_ZPT) ) ? 1 : 0;
+  const unsigned int l_mxk_zpt = ( 0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_USE_MxK_ZPT) ) ? 1 : 0;
+  libxsmm_x86_rb_regs* l_r = &(o_kcaps->reg_greedy);
+
+  memset( o_kcaps, 0, sizeof(*o_kcaps) );
+  libxsmm_generator_gemm_x86_rb_greedy_m( i_micro_kernel_config, i_xgemm_desc, l_arch, &(o_kcaps->m_max), &(o_kcaps->m_nomask) );
+  o_kcaps->n_cap = libxsmm_generator_gemm_x86_rb_greedy_n_cap( i_xgemm_desc, l_arch );
+  o_kcaps->n_fit = ( 3 < o_kcaps->n_cap ) ? 1 : 0;
+
+  /* register formula of the greedy N blocking */
+  l_r->r_total = i_micro_kernel_config->vector_reg_count;
+  l_r->r_mn = 1;
+  if ( (0 != l_is_Ai8_Bf16) || (0 != l_is_Ai4_Bf16_o) ) {
+    /* scaling factor (and zero point) registers */
+    unsigned int l_scf_m = ( 0 == l_col_scf ) ? ( (0 != l_is_Ai4_Bf16_o) ? 1 : 0 ) : ( (0 != l_is_Ai4_Bf16_o) ? 2 : 1 );
+    const unsigned int l_scf_c = ( 0 == l_col_scf ) ? ( (0 != l_is_Ai4_Bf16_o) ? 3 : 1 ) : ( (0 != l_is_Ai4_Bf16_o) ? 2 : 0 );
+    if ( 0 != l_col_zpt ) l_scf_m += 1;
+    if ( (l_arch >= LIBXSMM_X86_AVX512_VL256_SKX) && (l_arch < LIBXSMM_X86_AVX512_SKX) && (0 == l_is_Ai4_Bf16_o) ) {
+      l_r->r_n = 1; l_r->r_m = l_scf_m; l_r->r_c = 1 + l_scf_c;
+    } else {
+      l_r->r_m = 1 + l_scf_m; l_r->r_c = 1 + l_scf_c;
+    }
+  } else if ( 0 != l_is_Ai8_Bbf16_o ) {
+    l_r->r_m = 1 + l_col_scf; l_r->r_c = 2 + (1 - l_col_scf);
+  } else if ( libxsmm_x86_is_Ai4_Bi8_gemm( i_xgemm_desc_orig ) > 0 ) {
+    l_r->r_m = 2 + ( ((0 != l_col_zpt) || (0 != l_mxk_zpt)) ? 1 : 0 ); l_r->r_c = 4;
+  } else if ( libxsmm_x86_is_Ai2_Bi8_gemm( i_xgemm_desc_orig ) > 0 ) {
+    l_r->r_m = 1; l_r->r_c = 4;
+  } else if ( libxsmm_x86_is_Ai1_Bi8_gemm( i_xgemm_desc_orig ) > 0 ) {
+    l_r->r_m = 1; l_r->r_c = 3;
+  } else if ( (libxsmm_x86_is_f16_vnni_f32acc_emu_gemm( l_arch, i_xgemm_desc ) != 0) && (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A)) ) {
+    if ( l_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) {
+      /* two pair-interleaved accumulators per block, one B broadcast per column, two A temporaries */
+      l_r->r_mn = 2; l_r->r_n = 1; l_r->r_c = 2;
+    } else {
+      /* even/odd B broadcast per column plus two A temporaries */
+      l_r->r_n = 2; l_r->r_c = 2;
+    }
+  } else if ( (libxsmm_x86_is_ABF16_BBF16_flat_cpx_gemm( io_generated_code, i_xgemm_desc_orig ) != 0) ||
+              (libxsmm_x86_is_Ai16_Bi16_flat_gemm( i_xgemm_desc_orig ) != 0) || (libxsmm_x86_is_Ai8_Bi8_flat_gemm( i_xgemm_desc_orig ) != 0) ) {
+    l_r->r_c = 8;
+  } else if ( (l_arch >= LIBXSMM_X86_AVX2_SRF) && (l_arch < LIBXSMM_X86_AVX512_SKX) ) {
+    l_r->r_n = 1; l_r->r_c = 1;
+  } else {
+    l_r->r_m = 1; l_r->r_c = 1;
+  }
+
+  o_kcaps->kind = LIBXSMM_X86_RB_KIND_GREEDY;
+  if ( (LIBXSMM_DATATYPE_F32 == (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc_orig->datatype )) ||
+       (LIBXSMM_DATATYPE_F64 == (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc_orig->datatype )) ) {
+    o_kcaps->kind = LIBXSMM_X86_RB_KIND_FP;
+  }
+  LIBXSMM_UNUSED( l_c );
 }
 
 
@@ -450,6 +721,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
                                                                            const libxsmm_gemm_descriptor*     i_xgemm_desc,
                                                                            const libxsmm_gemm_descriptor*     i_xgemm_desc_orig,
                                                                            unsigned int                       i_arch,
+                                                                           const libxsmm_x86_rb_kcaps*        i_kcaps,
                                                                            const unsigned int                 i_n_N[2],
                                                                            const unsigned int                 i_n_n[2] ) {
   const char *const l_env = getenv("LIBXSMM_X86_GEMM_REGBLOCK");
@@ -473,7 +745,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   /* LIBXSMM_X86_GEMM_REGBLOCK=0 keeps the historic blocking; K=0 has no K loop to optimize */
   if ( ((NULL != l_env) && (0 == atoi(l_env))) || (l_vlen == 0) || (0 == i_xgemm_desc->k) ||
        (libxsmm_generator_gemm_x86_rb_is_applicable( i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, i_arch ) == 0) ) {
-    return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
+    return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_kcaps, i_xgemm_desc, i_n_N, i_n_n );
   }
   l_n_uarch = libxsmm_generator_gemm_x86_rb_get_uarch( i_arch, l_uarchs );
   l_max_vecs = l_uarch->max_vecs;
@@ -510,8 +782,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
     }
   }
 
-  if ( libxsmm_generator_gemm_x86_rb_plan_legacy( &l_legacy, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n ) != 0 ) {
-    return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_micro_kernel_config, i_xgemm_desc, i_arch, i_n_N, i_n_n );
+  if ( libxsmm_generator_gemm_x86_rb_plan_legacy( &l_legacy, i_kcaps, i_xgemm_desc, i_n_N, i_n_n ) != 0 ) {
+    return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_kcaps, i_xgemm_desc, i_n_N, i_n_n );
   }
   for ( l_t = 0; l_t < l_n_uarch; ++l_t ) {
     l_legacy_cost[l_t] = libxsmm_generator_gemm_x86_rb_plan_cost( &l_uarchs[l_t], i_xgemm_desc, l_vlen, &l_legacy );

@@ -13,6 +13,7 @@
 #include "generator_gemm_avx_avx2_inner_product_microkernel.h"
 #include "generator_gemm_avx512_inner_product_microkernel.h"
 #include "generator_gemm_sse_avx_avx2_avx512.h"
+#include "generator_gemm_x86_regblock.h"
 #include "generator_gemm_common.h"
 #include "generator_x86_instructions.h"
 
@@ -437,9 +438,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_use_inner_product( co
     const unsigned long long l_outer_regs = (i_generated_code->arch >= LIBXSMM_X86_AVX512_VL128_SKX) ? 32 : 16;
     const unsigned long long l_reg_nb = (i_generated_code->arch == LIBXSMM_X86_AVX2_SRF) ? (l_outer_regs - 1) / (l_mvec + 1)
                                                                                          : (l_outer_regs - l_mvec - 1) / l_mvec;
-    libxsmm_micro_kernel_config l_outer_config;
-    memset( &l_outer_config, 0, sizeof(l_outer_config) );
-    l_nb_outer = libxsmm_generator_gemm_sse_avx_avx2_avx512_get_max_n_blocking( &l_outer_config, i_xgemm_desc, i_generated_code->arch );
+    l_nb_outer = libxsmm_generator_gemm_x86_rb_greedy_n_cap( i_xgemm_desc, i_generated_code->arch );
     l_nb_outer = LIBXSMM_MAX( 1, LIBXSMM_MIN( LIBXSMM_MIN( l_nb_outer, l_reg_nb ), l_n ) );
   }
   l_fma = l_fma_cost * l_mvec * l_n * l_k;

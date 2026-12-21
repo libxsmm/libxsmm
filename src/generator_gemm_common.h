@@ -377,6 +377,28 @@ void libxsmm_generator_gemm_footer_mloop( libxsmm_generated_code*             io
                                            const unsigned int                 i_m_blocking,
                                            const unsigned int                 i_m_done );
 
+/* moves all row-indexed pointers (A, C, prefetch, scaling factors, batch-reduce A arrays) by i_rows rows of C;
+   i_k_rewind != 0: A also goes back by the K the microkernels advanced (end of an M block) */
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_x86_advance_m( libxsmm_generated_code*            io_generated_code,
+                                           libxsmm_loop_label_tracker*        io_loop_label_tracker,
+                                           const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                           const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                           const libxsmm_gemm_descriptor*     i_xgemm_desc,
+                                           const int                          i_rows,
+                                           const unsigned int                 i_k_rewind );
+
+/* moves all column-indexed pointers (B, C, scaling factors, batch-reduce B arrays) by i_cols columns of C and
+   the row-indexed ones back by i_m_rewind rows (end of an N block) */
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_x86_advance_n( libxsmm_generated_code*            io_generated_code,
+                                           libxsmm_loop_label_tracker*        io_loop_label_tracker,
+                                           const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
+                                           const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                           const libxsmm_gemm_descriptor*     i_desc,
+                                           const int                          i_cols,
+                                           const unsigned int                 i_m_rewind );
+
 LIBXSMM_API_INTERN
 void libxsmm_generator_gemm_load_C( libxsmm_generated_code*             io_generated_code,
                                      const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
