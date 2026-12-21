@@ -22,6 +22,21 @@
 #define LIBXSMM_X86_RB_LAYOUT_AREG   1  /* all A vectors in registers, one B broadcast register reused per column */
 #define LIBXSMM_X86_RB_LAYOUT_ACCK   2  /* AVX-512 single vector: extra accumulator sets live across the whole K loop */
 
+/* ISA classes of the cost model */
+#define LIBXSMM_X86_RB_ISA_AVX2   0
+#define LIBXSMM_X86_RB_ISA_VL512  1
+#define LIBXSMM_X86_RB_ISA_VL256  2
+#define LIBXSMM_X86_RB_ISA_SSE    3
+#define LIBXSMM_X86_RB_ISA_AVX    4
+
+/* core types the code of one arch may run on (hybrid parts: P and E core) */
+#define LIBXSMM_X86_RB_MAX_UARCH 2
+
+/* microkernel families (libxsmm_x86_rb_kcaps.kind) */
+#define LIBXSMM_X86_RB_KIND_GREEDY 0  /* not planned: greedy M blocking, N from the register formula (also AMX/ACE tile kernels) */
+#define LIBXSMM_X86_RB_KIND_FP     1  /* F32/F64 FMA kernels (layouts AREG/ACCK, fitted cost model) */
+#define LIBXSMM_X86_RB_KIND_LP     2  /* other SIMD kernels: N limited by the microkernel's register formula */
+
 /* rows [m_off, m_off+m_range) are processed by a runtime loop with blocks of m_block rows */
 typedef struct libxsmm_x86_rb_mseg {
   unsigned int m_off;
@@ -46,16 +61,6 @@ typedef struct libxsmm_x86_rb_plan {
   unsigned int n_pass;
   libxsmm_x86_rb_npass pass[LIBXSMM_X86_RB_MAX_PASSES];
 } libxsmm_x86_rb_plan;
-
-/* ISA classes of the cost model */
-#define LIBXSMM_X86_RB_ISA_AVX2   0
-#define LIBXSMM_X86_RB_ISA_VL512  1
-#define LIBXSMM_X86_RB_ISA_VL256  2
-#define LIBXSMM_X86_RB_ISA_SSE    3
-#define LIBXSMM_X86_RB_ISA_AVX    4
-
-/* core types the code of one arch may run on (hybrid parts: P and E core) */
-#define LIBXSMM_X86_RB_MAX_UARCH 2
 
 /* ISA and throughput/latency parameters of a core, in cycles and instructions per cycle (vector width of the ISA) */
 typedef struct libxsmm_x86_rb_uarch {
@@ -89,11 +94,6 @@ typedef struct libxsmm_x86_rb_strip {
   unsigned int n_cap;
   unsigned int layout;
 } libxsmm_x86_rb_strip;
-
-/* microkernel families (libxsmm_x86_rb_kcaps.kind) */
-#define LIBXSMM_X86_RB_KIND_GREEDY 0  /* not planned: greedy M blocking, N from the register formula (also AMX/ACE tile kernels) */
-#define LIBXSMM_X86_RB_KIND_FP     1  /* F32/F64 FMA kernels (layouts AREG/ACCK, fitted cost model) */
-#define LIBXSMM_X86_RB_KIND_LP     2  /* other SIMD kernels: N limited by the microkernel's register formula */
 
 /* register formula of a microkernel: blocks of m vectors and n columns fit if r_mn*m*n + r_m*m + r_n*n + r_c <= r_total */
 typedef struct libxsmm_x86_rb_regs {
