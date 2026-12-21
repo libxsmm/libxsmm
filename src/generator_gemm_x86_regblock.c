@@ -303,7 +303,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_greedy_m( const libxsmm_mi
 
 
 /* planner capabilities of the non-F32/F64 SIMD microkernels (selection as in the kloop kernels of each ISA); kinds the
-   planner cannot block freely stay GREEDY: AMX/ACE tile kernels, MXFP4 (AVX2 kernel), INT2/INT1 on SRF, AVX */
+   planner cannot block freely stay GREEDY: AMX/ACE tile kernels, MXFP4 (AVX2 kernel), INT2, INT1 on SRF, AVX */
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_lp_caps( libxsmm_generated_code*            io_generated_code,
                                                                const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                                const libxsmm_gemm_descriptor*     i_xgemm_desc,
@@ -342,7 +342,9 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_lp_caps( libxsmm_generated
   if ( (0 != l_tiles) || (0 == io_kcaps->m_max) || (LIBXSMM_X86_AVX == l_arch) || (0 != l_is_flat) ||
        (libxsmm_x86_is_Amxfp4_Bfp32_gemm( i_xgemm_desc ) > 0) || (libxsmm_x86_is_Amxfp4_Bbf16_gemm( i_xgemm_desc ) > 0) ||
        (libxsmm_x86_is_Amxfp4_Bi8_gemm( i_xgemm_desc ) > 0) ||
-       ( (l_arch < LIBXSMM_X86_AVX512_VL256_SKX) && ((libxsmm_x86_is_Ai2_Bi8_gemm( i_xgemm_desc ) > 0) || (libxsmm_x86_is_Ai1_Bi8_gemm( i_xgemm_desc ) > 0)) ) ) {
+       /* AVX-512 INT2: one load holds the packed A of four vectors, M blocks must start at multiples of 4 vectors */
+       (libxsmm_x86_is_Ai2_Bi8_gemm( i_xgemm_desc ) > 0) ||
+       ( (l_arch < LIBXSMM_X86_AVX512_VL256_SKX) && (libxsmm_x86_is_Ai1_Bi8_gemm( i_xgemm_desc ) > 0) ) ) {
     return;
   }
 
