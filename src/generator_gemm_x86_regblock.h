@@ -117,7 +117,9 @@ typedef struct libxsmm_x86_rb_kcaps {
   unsigned int k_pack;      /* K elements per microkernel step */
   double u_mn, u_m, u_n;    /* vector ops per accumulator, per A vector, per B column */
   double l_mn, l_m, l_n;    /* loads per accumulator, per A vector, per B column */
-  double passes;            /* dependent updates per accumulator and step */
+  double p_m, p_n;          /* cycles per A vector and per B column of conversions bound to a single port */
+  double passes;            /* latency of the accumulator chain per step in FMA latencies */
+  unsigned int mask_col;    /* the masked A vector is loaded and converted per column (u_m, l_m per column, plus a mask load) */
 } libxsmm_x86_rb_kcaps;
 
 /* capabilities of the microkernel the driver will use (i_xgemm_desc: after the driver's datatype/flag rewrite) */
