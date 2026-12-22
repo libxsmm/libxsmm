@@ -88,7 +88,7 @@ LIBXSMM_INLINE int gemmext_check(libxsmm_gemmfunction_ext kernel, libxsmm_blasin
       double expect = (2 <= variant ? d[i] : 0);
       for (l = 0; l < k; ++l) expect += (double)a[l * m + i] * b[j * k + l];
       if (1 == variant && 0 > expect) expect = 0;
-      if (GEMMEXT_EPSILON < LIBXSMM_ABS(expect - c[j * m + i])) {
+      if (!(LIBXSMM_ABS(expect - c[j * m + i]) <= GEMMEXT_EPSILON)) { /* also rejects NaN */
         fprintf(stderr, "ERROR: variant=%i m=%i n=%i k=%i mismatch at (%i,%i): %f != %f\n",
           variant, (int)m, (int)n, (int)k, (int)i, (int)j, expect, c[j * m + i]);
         result = EXIT_FAILURE;
