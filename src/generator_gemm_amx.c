@@ -2576,8 +2576,9 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_decompress_KxM_i4_tensor( libxsmm
 }
 
 /* NVFP4 (E2M1 pairs along K in one byte, E4M3 scale per 16 K) or MXHF8 (E4M3 in VNNI2, E8M0 scale per 32 K) A
- * into BF16 VNNI2 scratch. Weights and scales are taken to F32 exactly (E4M3 read as F16 is the value * 2^-8,
- * compensated in the E2M1 LUT resp. in the E8M0 exponent), multiplied, and the product is exact in BF16. */
+ * into BF16 VNNI2 scratch. E4M3 is read as F16 (value * 2^-8; S.1111.111 becomes an F16 NaN via the carry
+ * of adding one mantissa ulp), the NVFP4 E2M1 LUT holds value * 2^8 and the MXHF8 scale is applied as
+ * VSCALEFPS by e - 119 (no overflowing intermediate, e = 255 is NaN). */
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_decompress_KxM_nvfp4_mxhf8_tensor( libxsmm_generated_code*         io_generated_code,
                                                                                libxsmm_loop_label_tracker*        io_loop_label_tracker,
                                                                                const libxsmm_micro_kernel_config* i_micro_kernel_config,
@@ -2604,9 +2605,12 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_decompress_KxM_nvfp4_mxhf8_tensor
   const unsigned int l_scf_start = i_micro_kernel_config->reserved_zmms;
   const unsigned int l_tmp_start = l_scf_start + l_scf_per_tile * l_max_group;
   const unsigned int l_n_tmp_pairs = (l_tmp_start < 30) ? (32 - l_tmp_start) / 2 : 0;
+  const unsigned int l_kmask = i_micro_kernel_config->reserved_mask_regs;
+  /* E4M3 -> F16 bits: bit 14 (copy of the sign after <<7) becomes the carry of adding 0x80, i.e. 1 only for NaN */
+  const unsigned int l_e4m3_nan_imm = 0x78;
   unsigned int l_group = 0;
 
-  if ( l_n_tmp_pairs == 0 ) {
+  if ( (l_n_tmp_pairs == 0) || (l_kmask > 7) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_GENERAL );
     return;
   }
@@ -2618,7 +2622,12 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_decompress_KxM_nvfp4_mxhf8_tensor
     unsigned int im = 0, u = 0;
 
     libxsmm_generator_gemm_header_dequant_loop_amx( io_generated_code, io_loop_label_tracker, i_micro_kernel_config, cnt_kb );
-    /* block scales of this K block as F32, NVFP4: one vector per tile, MXHF8: two (each scale for a k-pair) */
+    if ( l_is_nvfp4 == 0 ) {
+      /* 255 as dword for detecting the reserved (NaN) E8M0 scale */
+      libxsmm_x86_instruction_vec_compute_3reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPTERNLOGD, 'z', l_tmp_start, l_tmp_start, l_tmp_start, 0xff );
+      libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPSRLD_I, 'z', l_tmp_start, l_tmp_start, 24 );
+    }
+    /* block scales of this K block as F32 (NVFP4: one vector per tile) resp. as VSCALEFPS exponents (MXHF8: two) */
     for ( im = l_group; im < l_group_end; im++ ) {
       const unsigned int l_mask = (im + 1 == i_m_tiles) ? i_micro_kernel_config->mask_m_fp32 : 0;
       const unsigned int l_s0 = l_scf_start + l_scf_per_tile * (im - l_group);
@@ -2632,17 +2641,21 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_decompress_KxM_nvfp4_mxhf8_tensor
       if ( l_is_nvfp4 > 0 ) {
         libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VPMOVSXBW, 'y', l_s0, l_s0 );
         libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPSLLW_I, 'y', l_s0, l_s0, 7 );
-        libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPANDD, 'y', i_micro_kernel_config->lutl_reg0, l_s0, l_s0 );
+        libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPADDW, 'y', i_micro_kernel_config->lutl_reg1, l_s0, l_tmp_start );
+        libxsmm_x86_instruction_vec_compute_3reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPTERNLOGD, 'y', i_micro_kernel_config->lutl_reg0, l_tmp_start, l_s0, l_e4m3_nan_imm );
         libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, 'z', l_s0, l_s0 );
       } else {
+        unsigned int l_s = 0;
         libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPUNPCKHBW, 'x', l_s0, l_s0, l_s1 );
         libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPUNPCKLBW, 'x', l_s0, l_s0, l_s0 );
-        libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VPMOVZXBD, 'z', l_s0, l_s0 );
-        libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VPMOVZXBD, 'z', l_s1, l_s1 );
-        libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPSLLD_I, 'z', l_s0, l_s0, 23 );
-        libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPSLLD_I, 'z', l_s1, l_s1, 23 );
-        libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPADDD, 'z', i_micro_kernel_config->luth_reg0, l_s0, l_s0 );
-        libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPADDD, 'z', i_micro_kernel_config->luth_reg0, l_s1, l_s1 );
+        for ( l_s = l_s0; l_s <= l_s1; l_s++ ) {
+          libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VPMOVZXBD, 'z', l_s, l_s );
+          libxsmm_x86_instruction_vec_compute_3reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPCMPD, 'z', l_tmp_start, l_s, l_kmask, 0 );
+          libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTDQ2PS, 'z', l_s, l_s );
+          /* the E4M3 weight as F16 carries 2^-8: 2^(e-127) * 2^8 = 2^(e-119) */
+          libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VSUBPS, 'z', i_micro_kernel_config->luth_reg0, l_s, l_s );
+          libxsmm_x86_instruction_vec_compute_3reg_mask_sae_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPTERNLOGD, 'z', l_s, l_s, l_s, l_kmask, 0, 0, 0xff );
+        }
       }
     }
 
@@ -2676,15 +2689,22 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_decompress_KxM_nvfp4_mxhf8_tensor
           /* interleave the upper (BF16) halves of the even/odd k F32 products */
           libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPERMT2W, 'z', l_hi, i_micro_kernel_config->perm_table_vnni_lo, l_lo );
         } else {
+          const int l_o_offs = (int)((u * i_ldo + im * 16) * 4);
           libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VPMOVSXBW, 'z', l_lo, l_lo );
           libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPSLLW_I, 'z', l_lo, l_lo, 7 );
-          libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPANDD, 'z', i_micro_kernel_config->lutl_reg0, l_lo, l_lo );
-          libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VEXTRACTI64X4, 'z', l_lo, l_hi, 1 );
-          libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, 'z', l_lo, l_lo );
-          libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, 'z', l_hi, l_hi );
-          libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VMULPS, 'z', l_s0, l_lo, l_lo );
-          libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VMULPS, 'z', l_s0 + 1, l_hi, l_hi );
-          libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTNE2PS2BF16, 'z', l_lo, l_hi, l_lo );
+          libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPADDW, 'z', i_micro_kernel_config->lutl_reg1, l_lo, l_hi );
+          libxsmm_x86_instruction_vec_compute_3reg_imm8( io_generated_code, LIBXSMM_X86_INSTR_VPTERNLOGD, 'z', i_micro_kernel_config->lutl_reg0, l_hi, l_lo, l_e4m3_nan_imm );
+          /* stage the F16 in the output slot: VCVTPH2PS from memory saves the extract and the register-form shuffle uops */
+          libxsmm_x86_instruction_vec_move( io_generated_code, i_micro_kernel_config->instruction_set, LIBXSMM_X86_INSTR_VMOVUPS,
+              o_gp_reg, LIBXSMM_X86_GP_REG_UNDEF, 0, l_o_offs, 'z', l_lo, l_mask, 0, 1 );
+          libxsmm_x86_instruction_vec_compute_mem_1reg_mask( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, 'z',
+              o_gp_reg, LIBXSMM_X86_GP_REG_UNDEF, 0, l_o_offs, 0, l_lo, 0, 0 );
+          libxsmm_x86_instruction_vec_compute_mem_1reg_mask( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, 'z',
+              o_gp_reg, LIBXSMM_X86_GP_REG_UNDEF, 0, l_o_offs + 32, 0, l_hi, 0, 0 );
+          libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VSCALEFPS, 'z', l_s0, l_lo, l_lo );
+          libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VSCALEFPS, 'z', l_s0 + 1, l_hi, l_hi );
+          /* E4M3 * 2^k is exact in BF16, so the upper F32 halves are the BF16 values (incl. NaN/Inf) */
+          libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VPERMT2W, 'z', l_hi, i_micro_kernel_config->perm_table_vnni_lo, l_lo );
         }
         libxsmm_x86_instruction_vec_move( io_generated_code, i_micro_kernel_config->instruction_set, LIBXSMM_X86_INSTR_VMOVUPS,
             o_gp_reg, LIBXSMM_X86_GP_REG_UNDEF, 0, (u * i_ldo + im * 16) * 4, 'z', l_lo, l_mask, 0, 1 );
@@ -4363,30 +4383,36 @@ void libxsmm_generator_gemm_amx_setup_fusion_infra( libxsmm_generated_code*     
       /* E2M1 values scaled by 2^8 to undo the 2^-8 of reading the E4M3 block scale as F16 */
       float l_e2m1_x256_lut[16] = { 0.0f, 128.0f, 256.0f, 384.0f, 512.0f, 768.0f, 1024.0f, 1536.0f,
                                     -0.0f, -128.0f, -256.0f, -384.0f, -512.0f, -768.0f, -1024.0f, -1536.0f };
-      unsigned short l_e4m3_f16_mask[32];
-      unsigned short l_perm_hi16_vnni2[32];
-      /* 2^(e-127) * 2^8 as F32 bits is (e+8) << 23 */
-      unsigned int l_e8m0_bias[16];
+      unsigned short l_e4m3_f16_bit14[32];
+      unsigned short l_e4m3_f16_ulp[32];
+      unsigned short l_perm_hi16[32];
+      float l_e8m0_exp_bias[16];
       unsigned int luti = 0;
       for (luti = 0; luti < 32; luti++) {
-        l_e4m3_f16_mask[luti] = 0xbfff;
-        l_perm_hi16_vnni2[luti] = (unsigned short)(((luti % 2) * 32) + (luti / 2) * 2 + 1);
+        l_e4m3_f16_bit14[luti] = 0x4000;
+        l_e4m3_f16_ulp[luti] = 0x0080;
+        /* upper 16 bits of F32 as BF16: NVFP4 interleaves even/odd k registers, MXHF8 is already k-paired (lo, hi m-halves) */
+        l_perm_hi16[luti] = (unsigned short)( (libxsmm_x86_is_Anvfp4_Bbf16_gemm( i_xgemm_desc ) > 0)
+          ? (((luti % 2) * 32) + (luti / 2) * 2 + 1) : (((luti / 16) * 32) + (luti % 16) * 2 + 1) );
       }
       for (luti = 0; luti < 16; luti++) {
-        l_e8m0_bias[luti] = 8u << 23;
+        l_e8m0_exp_bias[luti] = 119.0f;
       }
       i_micro_kernel_config->lutl_reg0 = reserved_zmms;
-      libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code, (const unsigned char *) l_e4m3_f16_mask, "e4m3_f16_mask_", i_micro_kernel_config->vector_name, i_micro_kernel_config->lutl_reg0);
+      libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code, (const unsigned char *) l_e4m3_f16_bit14, "e4m3_f16_bit14_", i_micro_kernel_config->vector_name, i_micro_kernel_config->lutl_reg0);
+      reserved_zmms++;
+      i_micro_kernel_config->lutl_reg1 = reserved_zmms;
+      libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code, (const unsigned char *) l_e4m3_f16_ulp, "e4m3_f16_ulp_", i_micro_kernel_config->vector_name, i_micro_kernel_config->lutl_reg1);
       reserved_zmms++;
       i_micro_kernel_config->luth_reg0 = reserved_zmms;
       if ( libxsmm_x86_is_Anvfp4_Bbf16_gemm( i_xgemm_desc ) > 0 ) {
         libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code, (const unsigned char *) l_e2m1_x256_lut, "e2m1_x256_lut_", i_micro_kernel_config->vector_name, i_micro_kernel_config->luth_reg0);
-        reserved_zmms++;
-        i_micro_kernel_config->perm_table_vnni_lo = reserved_zmms;
-        libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code, (const unsigned char *) l_perm_hi16_vnni2, "perm_hi16_vnni2_", i_micro_kernel_config->vector_name, i_micro_kernel_config->perm_table_vnni_lo);
       } else {
-        libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code, (const unsigned char *) l_e8m0_bias, "e8m0_bias_", i_micro_kernel_config->vector_name, i_micro_kernel_config->luth_reg0);
+        libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code, (const unsigned char *) l_e8m0_exp_bias, "e8m0_exp_bias_", i_micro_kernel_config->vector_name, i_micro_kernel_config->luth_reg0);
       }
+      reserved_zmms++;
+      i_micro_kernel_config->perm_table_vnni_lo = reserved_zmms;
+      libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code, (const unsigned char *) l_perm_hi16, "perm_hi16_", i_micro_kernel_config->vector_name, i_micro_kernel_config->perm_table_vnni_lo);
       reserved_zmms++;
     }
   }

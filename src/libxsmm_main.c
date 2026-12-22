@@ -22,6 +22,7 @@
 #include "generator_gemm_common.h"
 #include "generator_ppc64le_reference.h"
 #include "generator_mateltwise_reference_impl.h"
+#include "generator_gemm_reference_impl.h"
 
 #include <signal.h>
 #if !defined(NDEBUG)
@@ -204,6 +205,10 @@ LIBXSMM_APIVAR_DEFINE(LIBXSMM_LOCK_TYPE(LIBXSMM_REGLOCK)* internal_reglock_ptr);
 LIBXSMM_API
 void libxsmm_generator_gemm_reference_kernel( libxsmm_generated_code*        io_generated_code,
                                               const libxsmm_gemm_descriptor* i_xgemm_desc ) {
+  if ( 0 == libxsmm_reference_gemm_supported( i_xgemm_desc ) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_UNSUP_DATATYPE );
+    return;
+  }
   /* generate kernel */
   if ( (io_generated_code->arch >= LIBXSMM_X86_GENERIC) && (io_generated_code->arch <= LIBXSMM_X86_ALLFEAT) ) {
     libxsmm_generator_gemm_x86_reference_kernel( io_generated_code, i_xgemm_desc );

@@ -1123,7 +1123,8 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
             if (l_is_nvfp4 > 0) {
               l_scf.f = libxsmm_convert_hf8_to_f32((libxsmm_hfloat8)l_scf_u8);
             } else {
-              l_scf.u = ((unsigned int)l_scf_u8) << 23;
+              /* UE8M0: 0 is 2^-127 (F32 subnormal), 255 is NaN */
+              l_scf.u = (l_scf_u8 == 0) ? 0x00400000u : ((l_scf_u8 == 255) ? 0x7fc00000u : (((unsigned int)l_scf_u8) << 23));
             }
             for (l_k2 = 0; l_k2 < l_k_block; l_k2 += 2) {
               const long long l_kp = (long long)(l_s * l_k_block + l_k2) / 2;
@@ -3107,6 +3108,22 @@ void libxsmm_reference_packed_gemm(void *param, const libxsmm_gemm_descriptor *i
     internal_reference_packed_gemm_f32((const float*)gemm_param->a.primary, (const float*)gemm_param->b.primary,
       (float*)gemm_param->c.primary, l_m, l_n, l_k, l_lda, l_ldb, l_ldc, l_r, l_layout, l_beta0);
   }
+}
+
+LIBXSMM_API_INTERN
+unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_xgemm_desc) {
+  const unsigned int l_is_nvfp4 = (LIBXSMM_DATATYPE_NVFP4X2 == LIBXSMM_GEMM_GETENUM_A_PREC_RAW( i_xgemm_desc->datatype )) ? 1 : 0;
+  const unsigned int l_is_mxhf8 = (LIBXSMM_DATATYPE_MXHF8 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) ? 1 : 0;
+  /* NVFP4 / MXHF8 x BF16: only VNNI A, flat non-transposed B and C, whole scale blocks along K */
+  if ( ((l_is_nvfp4 > 0) || (l_is_mxhf8 > 0)) && (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) ) {
+    const unsigned int l_unsup_flags = LIBXSMM_GEMM_FLAG_TRANS_A | LIBXSMM_GEMM_FLAG_TRANS_B | LIBXSMM_GEMM_FLAG_VNNI_B |
+                                       LIBXSMM_GEMM_FLAG_VNNI_C | LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK;
+    if ( ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) || ((i_xgemm_desc->flags & l_unsup_flags) != 0) ||
+         ((i_xgemm_desc->k % ((l_is_nvfp4 > 0) ? 16 : 32)) != 0) ) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 LIBXSMM_API_INTERN
