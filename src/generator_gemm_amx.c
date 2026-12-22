@@ -2610,6 +2610,10 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_decompress_KxM_nvfp4_mxhf8_tensor
   const unsigned int l_e4m3_nan_imm = 0x78;
   unsigned int l_group = 0;
 
+  /* the runtime loops below test their count at the bottom: K=0 must not emit them (no A scratch) */
+  if ( i_K == 0 ) {
+    return;
+  }
   if ( (l_n_tmp_pairs == 0) || (l_kmask > 7) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_GENERAL );
     return;
