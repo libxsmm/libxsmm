@@ -3114,7 +3114,7 @@ LIBXSMM_API_INTERN
 unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_xgemm_desc) {
   const unsigned int l_is_nvfp4 = (LIBXSMM_DATATYPE_NVFP4X2 == LIBXSMM_GEMM_GETENUM_A_PREC_RAW( i_xgemm_desc->datatype )) ? 1 : 0;
   const unsigned int l_is_mxhf8 = (LIBXSMM_DATATYPE_MXHF8 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) ? 1 : 0;
-  /* NVFP4 / MXHF8 x BF16: only VNNI A, flat non-transposed B and C, whole scale blocks along K, F32 compute, F32/BF16 C */
+  /* NVFP4 / MXHF8 x BF16: mirror the JIT gate (setup_gemm_def would silently drop most argops/post-ops) */
   if ( ((l_is_nvfp4 > 0) || (l_is_mxhf8 > 0)) && (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) ) {
     const unsigned int l_unsup_flags = LIBXSMM_GEMM_FLAG_TRANS_A | LIBXSMM_GEMM_FLAG_TRANS_B | LIBXSMM_GEMM_FLAG_VNNI_B |
                                        LIBXSMM_GEMM_FLAG_VNNI_C | LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK;
@@ -3122,7 +3122,10 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
     if ( ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) || ((i_xgemm_desc->flags & l_unsup_flags) != 0) ||
          ((i_xgemm_desc->k % ((l_is_nvfp4 > 0) ? 16 : 32)) != 0) ||
          (LIBXSMM_DATATYPE_F32 != LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) ||
-         ((LIBXSMM_DATATYPE_F32 != l_c_prec) && (LIBXSMM_DATATYPE_BF16 != l_c_prec)) ) {
+         ((LIBXSMM_DATATYPE_F32 != l_c_prec) && (LIBXSMM_DATATYPE_BF16 != l_c_prec)) ||
+         (LIBXSMM_MELTW_OPERATION_NONE != libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) ||
+         (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_ap_op) || (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_bp_op) ||
+         (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_cp_op) ) {
       return 0;
     }
   }
