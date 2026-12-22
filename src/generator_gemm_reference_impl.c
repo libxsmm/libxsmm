@@ -179,6 +179,8 @@ typedef struct libxsmm_gemm_def {
   unsigned int is_Amxfp4Bbf16_gemm;
   unsigned int is_Amxfp4Bfp32_gemm;
   unsigned int is_Amxfp4Bi8_gemm;
+  unsigned int is_Anvfp4Bbf16_gemm;
+  unsigned int is_Amxhf8Bbf16_gemm;
   unsigned int is_Ai4Bi8_gemm;
   unsigned int is_Ai2Bi8_gemm;
   unsigned int is_Ai1Bi8_gemm;
@@ -263,6 +265,21 @@ float libxsmm_calculate_mxfp4_scf(libxsmm_blasint i_br, libxsmm_blasint i_k, lib
   fuint.u = scale_mxfp4_u32;
   res_f32 = fuint.f;
   return res_f32;
+}
+
+LIBXSMM_API_INTERN
+unsigned char libxsmm_calculate_blkscl_a_scf_u8(libxsmm_blasint i_br, libxsmm_blasint i_kb, libxsmm_blasint i_m, long long i_a_bytes_per_scf, const libxsmm_gemm_def* i_gemm_def) {
+  /* scales are stored [K/block][lda], the BR offset/stride of A translates by the A bytes per scale */
+  const long long l_offs = (long long)i_kb * i_gemm_def->lda + i_m;
+  if (i_gemm_def->br_type == 1) {
+    return i_gemm_def->scf_u8_braddr[i_br][l_offs];
+  } else if (i_gemm_def->br_type == 2) {
+    return i_gemm_def->scf_u8[(i_gemm_def->br_offs_A[i_br] / i_a_bytes_per_scf) + l_offs];
+  } else if (i_gemm_def->br_type == 3) {
+    return i_gemm_def->scf_u8[(i_gemm_def->stride_a / i_a_bytes_per_scf) * i_br + l_offs];
+  } else {
+    return i_gemm_def->scf_u8[l_offs];
+  }
 }
 
 LIBXSMM_API_INTERN
@@ -490,6 +507,8 @@ void libxsmm_setup_gemm_def(libxsmm_gemm_def* i_gemm_def, void *param, const lib
   l_gemm_def.is_Amxfp4Bbf16_gemm = 0;
   l_gemm_def.is_Amxfp4Bfp32_gemm = 0;
   l_gemm_def.is_Amxfp4Bi8_gemm = 0;
+  l_gemm_def.is_Anvfp4Bbf16_gemm = 0;
+  l_gemm_def.is_Amxhf8Bbf16_gemm = 0;
   l_gemm_def.unsigned_a = 0;
   l_gemm_def.unsigned_b = 0;
   l_gemm_def.is_spmm = 0;
@@ -511,6 +530,16 @@ void libxsmm_setup_gemm_def(libxsmm_gemm_def* i_gemm_def, void *param, const lib
     if (l_dtype_b == LIBXSMM_DATATYPE_F32) {
       l_gemm_def.is_Amxfp4Bfp32_gemm = 1;
     }
+    l_gemm_def.mxfp4_block_size = 32;
+  }
+
+  /* NVFP4 (E4M3 scale per 16 K) resp. MXHF8 (E8M0 scale per 32 K) weights x BF16, A in VNNI2 */
+  if ( (LIBXSMM_GEMM_GETENUM_A_PREC_RAW( i_xgemm_desc->datatype ) == LIBXSMM_DATATYPE_NVFP4X2) && (l_dtype_b == LIBXSMM_DATATYPE_BF16) && (l_vnni_a > 0) ) {
+    l_gemm_def.is_Anvfp4Bbf16_gemm = 1;
+    l_gemm_def.mxfp4_block_size = 16;
+  }
+  if ( (l_dtype_a == LIBXSMM_DATATYPE_MXHF8) && (l_dtype_b == LIBXSMM_DATATYPE_BF16) && (l_vnni_a > 0) ) {
+    l_gemm_def.is_Amxhf8Bbf16_gemm = 1;
     l_gemm_def.mxfp4_block_size = 32;
   }
 
@@ -626,7 +655,7 @@ void libxsmm_setup_gemm_def(libxsmm_gemm_def* i_gemm_def, void *param, const lib
         l_gemm_def.zpt_f16 = (libxsmm_float16*)gemm_param->a.quaternary;
         l_gemm_def.scf_f16 = (libxsmm_float16*)gemm_param->a.tertiary;
       }
-      if (l_gemm_def.is_Amxfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxfp4Bfp32_gemm > 0 || l_gemm_def.is_Amxfp4Bi8_gemm > 0) {
+      if (l_gemm_def.is_Amxfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxfp4Bfp32_gemm > 0 || l_gemm_def.is_Amxfp4Bi8_gemm > 0 || l_gemm_def.is_Anvfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxhf8Bbf16_gemm > 0) {
         l_gemm_def.scf_u8 = (unsigned char*)gemm_param->a.tertiary;
         if (l_br_type == 1) {
           l_gemm_def.scf_u8_braddr = (unsigned char**)gemm_param->a.tertiary;
@@ -680,7 +709,7 @@ void libxsmm_setup_gemm_def(libxsmm_gemm_def* i_gemm_def, void *param, const lib
       l_gemm_def.zpt_f16 = (libxsmm_float16*)gemm_param_ext->a.quaternary;
       l_gemm_def.scf_f16 = (libxsmm_float16*)gemm_param_ext->a.tertiary;
     }
-    if (l_gemm_def.is_Amxfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxfp4Bfp32_gemm > 0 || l_gemm_def.is_Amxfp4Bi8_gemm > 0) {
+    if (l_gemm_def.is_Amxfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxfp4Bfp32_gemm > 0 || l_gemm_def.is_Amxfp4Bi8_gemm > 0 || l_gemm_def.is_Anvfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxhf8Bbf16_gemm > 0) {
       l_gemm_def.scf_u8 = (unsigned char*)gemm_param_ext->a.tertiary;
       if (l_br_type == 1) {
         l_gemm_def.scf_u8_braddr = (unsigned char**)gemm_param_ext->a.tertiary;
@@ -1064,6 +1093,64 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
           if (i_gemm_def->c_type == LIBXSMM_DATATYPE_F16) {
             c_f16[(l_j * ldc) + l_i] = libxsmm_convert_f32_to_f16(c_scratch[(l_j * m) + l_i]);
           }
+        }
+      }
+    }
+  } else if (i_gemm_def->is_Anvfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxhf8Bbf16_gemm > 0) {
+    unsigned char* c_a = (unsigned char*)a;
+    libxsmm_bfloat16* bf16_b = (libxsmm_bfloat16*)b;
+    float*  i_c_f = (float*)c;
+    libxsmm_bfloat16* i_c_bf16 = (libxsmm_bfloat16*)c;
+    const libxsmm_blasint l_k_block = i_gemm_def->mxfp4_block_size;
+    const unsigned int l_is_nvfp4 = i_gemm_def->is_Anvfp4Bbf16_gemm;
+    const long long l_a_bytes_per_scf = (l_is_nvfp4 > 0) ? l_k_block/2 : l_k_block;
+    for (l_j = 0; l_j < n; l_j++) {
+      for (l_i = 0; l_i < m; l_i++) {
+        float f32_accum = 0.0f;
+        if ( i_gemm_def->beta == 0 ) {
+          if (i_gemm_def->c_type == LIBXSMM_DATATYPE_F32) {
+            i_c_f[(l_j * ldc) + l_i] = 0.0f;
+          }
+          if (i_gemm_def->c_type == LIBXSMM_DATATYPE_BF16) {
+            i_c_bf16[(l_j * ldc) + l_i] = (libxsmm_bfloat16)0;
+          }
+        }
+        for (l_r = 0; l_r < i_gemm_def->br_count; l_r++) {
+          libxsmm_calculate_brgemm_offsets((void**)&c_a, (void**)&bf16_b, &offs_a, &offs_b, l_r, i_gemm_def);
+          for (l_s = 0; l_s < (k / l_k_block); l_s++) {
+            const unsigned char l_scf_u8 = libxsmm_calculate_blkscl_a_scf_u8(l_r, l_s, l_i, l_a_bytes_per_scf, i_gemm_def);
+            libxsmm_float_uint l_scf;
+            if (l_is_nvfp4 > 0) {
+              l_scf.f = libxsmm_convert_hf8_to_f32((libxsmm_hfloat8)l_scf_u8);
+            } else {
+              /* UE8M0: 0 is 2^-127 (F32 subnormal), 255 is NaN */
+              l_scf.u = (l_scf_u8 == 0) ? 0x00400000u : ((l_scf_u8 == 255) ? 0x7fc00000u : (((unsigned int)l_scf_u8) << 23));
+            }
+            for (l_k2 = 0; l_k2 < l_k_block; l_k2 += 2) {
+              const long long l_kp = (long long)(l_s * l_k_block + l_k2) / 2;
+              float evenf = 0.0f, oddf = 0.0f, evenf_b = 0.0f, oddf_b = 0.0f;
+              if (l_is_nvfp4 > 0) {
+                const unsigned char packed_a = c_a[offs_a + l_kp * lda + l_i];
+                evenf = libxsmm_convert_mxfp4_to_float((unsigned char)(packed_a & 0x0f)) * l_scf.f;
+                oddf  = libxsmm_convert_mxfp4_to_float((unsigned char)((packed_a >> 4) & 0x0f)) * l_scf.f;
+              } else {
+                evenf = libxsmm_convert_hf8_to_f32((libxsmm_hfloat8)c_a[offs_a + (l_kp * lda + l_i) * 2 + 0]) * l_scf.f;
+                oddf  = libxsmm_convert_hf8_to_f32((libxsmm_hfloat8)c_a[offs_a + (l_kp * lda + l_i) * 2 + 1]) * l_scf.f;
+              }
+              evenf_b = libxsmm_convert_bf16_to_f32(bf16_b[offs_b + (l_j * ldb) + (l_s*l_k_block) + l_k2 + 0]);
+              oddf_b  = libxsmm_convert_bf16_to_f32(bf16_b[offs_b + (l_j * ldb) + (l_s*l_k_block) + l_k2 + 1]);
+              f32_accum += evenf * evenf_b;
+              f32_accum += oddf * oddf_b;
+            }
+          }
+        }
+        if (i_gemm_def->c_type == LIBXSMM_DATATYPE_F32) {
+          i_c_f[(l_j * ldc) + l_i] += f32_accum;
+        }
+        if (i_gemm_def->c_type == LIBXSMM_DATATYPE_BF16) {
+          float up_tmp = libxsmm_convert_bf16_to_f32(i_c_bf16[(l_j * ldc) + l_i]);
+          up_tmp += f32_accum;
+          i_c_bf16[(l_j * ldc) + l_i] = libxsmm_convert_f32_to_bf16_rne(up_tmp);
         }
       }
     }
@@ -3021,6 +3108,28 @@ void libxsmm_reference_packed_gemm(void *param, const libxsmm_gemm_descriptor *i
     internal_reference_packed_gemm_f32((const float*)gemm_param->a.primary, (const float*)gemm_param->b.primary,
       (float*)gemm_param->c.primary, l_m, l_n, l_k, l_lda, l_ldb, l_ldc, l_r, l_layout, l_beta0);
   }
+}
+
+LIBXSMM_API_INTERN
+unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_xgemm_desc) {
+  const unsigned int l_is_nvfp4 = (LIBXSMM_DATATYPE_NVFP4X2 == LIBXSMM_GEMM_GETENUM_A_PREC_RAW( i_xgemm_desc->datatype )) ? 1 : 0;
+  const unsigned int l_is_mxhf8 = (LIBXSMM_DATATYPE_MXHF8 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) ? 1 : 0;
+  /* NVFP4 / MXHF8 x BF16: mirror the JIT gate (setup_gemm_def would silently drop most argops/post-ops) */
+  if ( ((l_is_nvfp4 > 0) || (l_is_mxhf8 > 0)) && (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) ) {
+    const unsigned int l_unsup_flags = LIBXSMM_GEMM_FLAG_TRANS_A | LIBXSMM_GEMM_FLAG_TRANS_B | LIBXSMM_GEMM_FLAG_VNNI_B |
+                                       LIBXSMM_GEMM_FLAG_VNNI_C | LIBXSMM_GEMM_FLAG_DECOMPRESS_A_VIA_BITMASK;
+    const int l_c_prec = (int)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
+    if ( ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) || ((i_xgemm_desc->flags & l_unsup_flags) != 0) ||
+         ((i_xgemm_desc->k % ((l_is_nvfp4 > 0) ? 16 : 32)) != 0) ||
+         (LIBXSMM_DATATYPE_F32 != LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) ||
+         ((LIBXSMM_DATATYPE_F32 != l_c_prec) && (LIBXSMM_DATATYPE_BF16 != l_c_prec)) ||
+         (LIBXSMM_MELTW_OPERATION_NONE != libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) ||
+         (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_ap_op) || (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_bp_op) ||
+         (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_cp_op) ) {
+      return 0;
+    }
+  }
+  return 1;
 }
 
 LIBXSMM_API_INTERN

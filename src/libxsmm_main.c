@@ -22,6 +22,7 @@
 #include "generator_gemm_common.h"
 #include "generator_ppc64le_reference.h"
 #include "generator_mateltwise_reference_impl.h"
+#include "generator_gemm_reference_impl.h"
 
 #include <signal.h>
 #if !defined(NDEBUG)
@@ -204,6 +205,10 @@ LIBXSMM_APIVAR_DEFINE(LIBXSMM_LOCK_TYPE(LIBXSMM_REGLOCK)* internal_reglock_ptr);
 LIBXSMM_API
 void libxsmm_generator_gemm_reference_kernel( libxsmm_generated_code*        io_generated_code,
                                               const libxsmm_gemm_descriptor* i_xgemm_desc ) {
+  if ( 0 == libxsmm_reference_gemm_supported( i_xgemm_desc ) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_UNSUP_DATATYPE );
+    return;
+  }
   /* generate kernel */
   if ( (io_generated_code->arch >= LIBXSMM_X86_GENERIC) && (io_generated_code->arch <= LIBXSMM_X86_ALLFEAT) ) {
     libxsmm_generator_gemm_x86_reference_kernel( io_generated_code, i_xgemm_desc );
@@ -1910,6 +1915,16 @@ LIBXSMM_API_INLINE const char* libxsmm_get_mxfpgemm_typename(const unsigned char
            LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC(datatype))
   {
     return "mxfp4i8f32";
+  }
+  if (LIBXSMM_DATATYPE_NVFP4X2 == LIBXSMM_GEMM_GETENUM_A_PREC_RAW(datatype) &&
+      LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_B_PREC(datatype))
+  {
+    return (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC(datatype)) ? "nvfp4bf16bf16" : "nvfp4bf16f32";
+  }
+  if (LIBXSMM_DATATYPE_MXHF8 == LIBXSMM_GEMM_GETENUM_A_PREC(datatype) &&
+      LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_B_PREC(datatype))
+  {
+    return (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC(datatype)) ? "mxhf8bf16bf16" : "mxhf8bf16f32";
   }
   if (LIBXSMM_DATATYPE_MXBF8 == LIBXSMM_GEMM_GETENUM_A_PREC(datatype) &&
       LIBXSMM_DATATYPE_MXBF8 == LIBXSMM_GEMM_GETENUM_B_PREC(datatype) &&

@@ -56,6 +56,16 @@ LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Amxfp4_Bfp32_gemm ( const libxsmm
 
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Amxfp4_Bbf16_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc );
 
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Anvfp4_Bbf16_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc );
+
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Amxhf8_Bbf16_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc );
+
+/* block-scaled A (MXFP4, NVFP4, MXHF8) x BF16 B: A is up-converted to BF16 VNNI2 in the AMX SW pipeline */
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Ablkscl_Bbf16_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc );
+
+/* log2 of the A bytes covered by one A block-scale byte (MXFP4: 16, NVFP4: 8, MXHF8: 32) */
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_Ablkscl_scale_shift ( const libxsmm_gemm_descriptor* i_xgemm_desc );
+
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Ai4_Bi8_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc );
 
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Ai2_Bi8_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc );

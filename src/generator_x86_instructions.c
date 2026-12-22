@@ -264,6 +264,7 @@ unsigned int libxsmm_x86_instruction_vec_is_hybrid( const unsigned int i_instr )
     case LIBXSMM_X86_INSTR_VSHUFF64X2:
     case LIBXSMM_X86_INSTR_VSHUFI32X4:
     case LIBXSMM_X86_INSTR_VSHUFI64X2:
+    case LIBXSMM_X86_INSTR_VPTERNLOGD:
     case LIBXSMM_X86_INSTR_VEXTRACTF32X4:
     case LIBXSMM_X86_INSTR_VEXTRACTF64X2:
     case LIBXSMM_X86_INSTR_VEXTRACTF32X8:
