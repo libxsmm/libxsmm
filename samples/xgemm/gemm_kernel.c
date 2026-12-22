@@ -86,6 +86,9 @@ typedef struct gemm_def {
   unsigned int is_Amxfp4Bbf16_gemm;
   unsigned int is_Amxfp4Bfp32_gemm;
   unsigned int is_Amxfp4Bi8_gemm;
+  /* NVFP4 (E4M3 scale per 16 K) resp. MXHF8 (E8M0 scale per 32 K) weights in VNNI2 x BF16 */
+  unsigned int is_Anvfp4Bbf16_gemm;
+  unsigned int is_Amxhf8Bbf16_gemm;
   unsigned int is_Amxbf8Bmxbf8_gemm;
   unsigned int is_Amxhf8Bmxhf8_gemm;
   unsigned int is_Amxint8Bmxint8_gemm;
@@ -2415,7 +2418,7 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
     const libxsmm_bfloat16* h_a = (const libxsmm_bfloat16*)a;
     const libxsmm_bfloat16* h_b = (const libxsmm_bfloat16*)b;
     float*                  f_c = (float*)c;
-    int l_k_block = ( i_gemm_def->vnni_a != 0) ? (i_gemm_def->is_Amxfp4Bbf16_gemm > 0) ? 2 :  libxsmm_cpuid_dot_pack_factor(i_gemm_def->a_type) : 1;
+    int l_k_block = ( i_gemm_def->vnni_a != 0) ? (i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Anvfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxhf8Bbf16_gemm > 0) ? 2 :  libxsmm_cpuid_dot_pack_factor(i_gemm_def->a_type) : 1;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2460,7 +2463,7 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
     const libxsmm_bfloat16* h_a = (const libxsmm_bfloat16*)a;
     const libxsmm_bfloat16* h_b = (const libxsmm_bfloat16*)b;
     libxsmm_bfloat16*       h_c = (libxsmm_bfloat16*)c;
-    int l_k_block = ( i_gemm_def->vnni_a != 0) ? (i_gemm_def->is_Amxfp4Bbf16_gemm > 0) ? 2 :  libxsmm_cpuid_dot_pack_factor(i_gemm_def->a_type) : 1;
+    int l_k_block = ( i_gemm_def->vnni_a != 0) ? (i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Anvfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxhf8Bbf16_gemm > 0) ? 2 :  libxsmm_cpuid_dot_pack_factor(i_gemm_def->a_type) : 1;
     float acc = 0.0f;
     libxsmm_bfloat16 h_acc;
 
@@ -2910,7 +2913,7 @@ double jit_matmul( const gemm_def*    i_gemm_def,
   int l_rls_flags = 0;
   int l_asize_divide_factor = 1;
   int l_bsize_divide_factor = 1;
-  int l_divider = ((i_gemm_def->is_Anvfp4Bnvfp4_gemm > 0) || (i_gemm_def->is_Afmxfp4Bfmxfp4_gemm > 0) || (i_gemm_def->is_Afmxint4Bfmxint4_gemm > 0)) ? 16 : 32;
+  int l_divider = ((i_gemm_def->is_Anvfp4Bnvfp4_gemm > 0) || (i_gemm_def->is_Afmxfp4Bfmxfp4_gemm > 0) || (i_gemm_def->is_Afmxint4Bfmxint4_gemm > 0) || (i_gemm_def->is_Anvfp4Bbf16_gemm > 0)) ? 16 : 32;
   long long l_lda = (long long)i_gemm_def->lda;
   long long l_ldb = (long long)i_gemm_def->ldb;
   long long l_ldc = (long long)i_gemm_def->ldc;
@@ -2922,7 +2925,7 @@ double jit_matmul( const gemm_def*    i_gemm_def,
     return EXIT_FAILURE;
   }
 
-  if (i_gemm_def->is_Ai4Bf16_gemm > 0 || i_gemm_def->is_Ai4Bi8_gemm > 0 || i_gemm_def->is_Abf8Bbf16_gemm > 0 || i_gemm_def->is_Abf8Bf16_gemm > 0 || i_gemm_def->is_Ahf8Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0 || i_gemm_def->is_Amxfp4Bi8_gemm > 0) {
+  if (i_gemm_def->is_Ai4Bf16_gemm > 0 || i_gemm_def->is_Ai4Bi8_gemm > 0 || i_gemm_def->is_Abf8Bbf16_gemm > 0 || i_gemm_def->is_Abf8Bf16_gemm > 0 || i_gemm_def->is_Ahf8Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0 || i_gemm_def->is_Amxfp4Bi8_gemm > 0 || i_gemm_def->is_Anvfp4Bbf16_gemm > 0) {
     l_asize_divide_factor = 2;
   }
   if (i_gemm_def->is_Ai2Bi8_gemm > 0) {
@@ -2957,7 +2960,7 @@ double jit_matmul( const gemm_def*    i_gemm_def,
   if ( (i_gemm_def->a_type == LIBXSMM_DATATYPE_I8) && (i_gemm_def->b_type == LIBXSMM_DATATYPE_F16) && ((i_gemm_def->c_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->c_type == LIBXSMM_DATATYPE_F32)) ) {
     l_flags |= LIBXSMM_GEMM_FLAG_USE_COL_VEC_SCF;
   }
-  if ( (i_gemm_def->is_Amxfp4Bbf16_gemm == 0) && (i_gemm_def->a_type == LIBXSMM_DATATYPE_I8) && (i_gemm_def->b_type == LIBXSMM_DATATYPE_BF16) && ((i_gemm_def->c_type == LIBXSMM_DATATYPE_BF16) || (i_gemm_def->c_type == LIBXSMM_DATATYPE_F32)) ) {
+  if ( (i_gemm_def->is_Amxfp4Bbf16_gemm == 0) && (i_gemm_def->is_Anvfp4Bbf16_gemm == 0) && (i_gemm_def->is_Amxhf8Bbf16_gemm == 0) && (i_gemm_def->a_type == LIBXSMM_DATATYPE_I8) && (i_gemm_def->b_type == LIBXSMM_DATATYPE_BF16) && ((i_gemm_def->c_type == LIBXSMM_DATATYPE_BF16) || (i_gemm_def->c_type == LIBXSMM_DATATYPE_F32)) ) {
     l_flags |= LIBXSMM_GEMM_FLAG_USE_COL_VEC_SCF;
   }
   if (i_gemm_def->is_Ai4Bf16_gemm > 0) {
@@ -2990,7 +2993,7 @@ double jit_matmul( const gemm_def*    i_gemm_def,
     l_flags |= LIBXSMM_GEMM_FLAG_VNNI_A;
   }
 
-  if (i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0) {
+  if (i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0 || i_gemm_def->is_Anvfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxhf8Bbf16_gemm > 0) {
     l_flags |= LIBXSMM_GEMM_FLAG_VNNI_A;
   }
   if (l_decompress > 0) {
@@ -3021,7 +3024,9 @@ double jit_matmul( const gemm_def*    i_gemm_def,
       ((i_gemm_def->is_Ai2Bi8_gemm > 0) ? LIBXSMM_DATATYPE_I2X4 :
       ((i_gemm_def->is_Ai1Bi8_gemm > 0) ? LIBXSMM_DATATYPE_I1X8 :
       ((i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0 || i_gemm_def->is_Amxfp4Bi8_gemm > 0) ? LIBXSMM_DATATYPE_MXFP4X2 :
-      (i_gemm_def->unsigned_a ? LIBXSMM_DATATYPE_U8 : i_gemm_def->a_type))))));
+      ((i_gemm_def->is_Anvfp4Bbf16_gemm > 0) ? LIBXSMM_DATATYPE_NVFP4X2 :
+      ((i_gemm_def->is_Amxhf8Bbf16_gemm > 0) ? LIBXSMM_DATATYPE_MXHF8 :
+      (i_gemm_def->unsigned_a ? LIBXSMM_DATATYPE_U8 : i_gemm_def->a_type))))))));
   libxsmm_datatype l_b_jit_type = (i_gemm_def->unsigned_b ? LIBXSMM_DATATYPE_U8 : i_gemm_def->b_type);
   /* a negative LD in the shape makes it a kernel-call argument (matrix_arg.quinary) */
   l_shape = libxsmm_create_gemm_shape( i_gemm_def->m,  i_gemm_def->n, i_gemm_def->k,
@@ -3155,7 +3160,7 @@ double jit_matmul( const gemm_def*    i_gemm_def,
   if (i_gemm_def->is_Ai4Bi8_gemm > 0) {
     gemm_param.a.quaternary = i_gemm_def->zpt_u8;
   }
-  if (i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0 || i_gemm_def->is_Amxfp4Bi8_gemm > 0 || i_gemm_def->is_Amxfp4Bmxfp4_gemm > 0 || i_gemm_def->is_Anvfp4Bnvfp4_gemm > 0 || i_gemm_def->is_Afmxfp4Bfmxfp4_gemm > 0 || i_gemm_def->is_Amxint4Bmxint4_gemm > 0 || i_gemm_def->is_Afmxint4Bfmxint4_gemm > 0 || i_gemm_def->is_Amxhf6Bmxhf6_gemm > 0 || i_gemm_def->is_Amxbf6Bmxbf6_gemm > 0 || i_gemm_def->is_Amxbf8Bmxbf8_gemm > 0 || i_gemm_def->is_Amxhf8Bmxhf8_gemm > 0 || i_gemm_def->is_Amxint8Bmxint8_gemm > 0) {
+  if (i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0 || i_gemm_def->is_Amxfp4Bi8_gemm > 0 || i_gemm_def->is_Amxfp4Bmxfp4_gemm > 0 || i_gemm_def->is_Anvfp4Bnvfp4_gemm > 0 || i_gemm_def->is_Afmxfp4Bfmxfp4_gemm > 0 || i_gemm_def->is_Amxint4Bmxint4_gemm > 0 || i_gemm_def->is_Afmxint4Bfmxint4_gemm > 0 || i_gemm_def->is_Amxhf6Bmxhf6_gemm > 0 || i_gemm_def->is_Amxbf6Bmxbf6_gemm > 0 || i_gemm_def->is_Amxbf8Bmxbf8_gemm > 0 || i_gemm_def->is_Amxhf8Bmxhf8_gemm > 0 || i_gemm_def->is_Amxint8Bmxint8_gemm > 0 || i_gemm_def->is_Anvfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxhf8Bbf16_gemm > 0) {
     gemm_param.a.tertiary = i_gemm_def->scf_u8;
   }
   if (i_gemm_def->is_Amxfp4Bi8_gemm > 0) {
@@ -3204,7 +3209,7 @@ double jit_matmul( const gemm_def*    i_gemm_def,
     for ( l_r = 0 ; l_r < (size_t)i_gemm_def->br_count; l_r++ ) {
       if (i_gemm_def->trans_a == 0) {
         l_a_addr[l_r] = (const char*)i_a + (l_r * (size_t)(i_gemm_def->lda*i_gemm_def->k)/l_asize_divide_factor * LIBXSMM_TYPESIZE(i_gemm_def->a_type));
-        if (i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0 || i_gemm_def->is_Amxfp4Bi8_gemm > 0 || i_gemm_def->is_Amxfp4Bmxfp4_gemm > 0 || i_gemm_def->is_Anvfp4Bnvfp4_gemm > 0 || i_gemm_def->is_Afmxfp4Bfmxfp4_gemm > 0 || i_gemm_def->is_Amxint4Bmxint4_gemm > 0 || i_gemm_def->is_Afmxint4Bfmxint4_gemm > 0 || i_gemm_def->is_Amxhf6Bmxhf6_gemm > 0 || i_gemm_def->is_Amxbf6Bmxbf6_gemm > 0 || i_gemm_def->is_Amxbf8Bmxbf8_gemm > 0 || i_gemm_def->is_Amxhf8Bmxhf8_gemm > 0 || i_gemm_def->is_Amxint8Bmxint8_gemm > 0) {
+        if (i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0 || i_gemm_def->is_Amxfp4Bi8_gemm > 0 || i_gemm_def->is_Amxfp4Bmxfp4_gemm > 0 || i_gemm_def->is_Anvfp4Bnvfp4_gemm > 0 || i_gemm_def->is_Afmxfp4Bfmxfp4_gemm > 0 || i_gemm_def->is_Amxint4Bmxint4_gemm > 0 || i_gemm_def->is_Afmxint4Bfmxint4_gemm > 0 || i_gemm_def->is_Amxhf6Bmxhf6_gemm > 0 || i_gemm_def->is_Amxbf6Bmxbf6_gemm > 0 || i_gemm_def->is_Amxbf8Bmxbf8_gemm > 0 || i_gemm_def->is_Amxhf8Bmxhf8_gemm > 0 || i_gemm_def->is_Amxint8Bmxint8_gemm > 0 || i_gemm_def->is_Anvfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxhf8Bbf16_gemm > 0) {
           gemm_param.a.tertiary = l_a_scf_addr;
           l_a_scf_addr[l_r] = (char*)i_gemm_def->scf_u8 + (l_r * (size_t)i_gemm_def->lda * (size_t)(i_gemm_def->k/l_divider * LIBXSMM_TYPESIZE(i_gemm_def->a_type)));
         }
@@ -3296,7 +3301,7 @@ double jit_matmul( const gemm_def*    i_gemm_def,
       for ( l_r = 0 ; l_r < (size_t)i_gemm_def->br_count; l_r++ ) {
         if (i_gemm_def->trans_a == 0) {
           l_a_addr[l_r] = (const char*)i_a + (l_r * (size_t)(i_gemm_def->lda * i_gemm_def->k)/l_asize_divide_factor * LIBXSMM_TYPESIZE(i_gemm_def->a_type));
-          if (i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0 || i_gemm_def->is_Amxfp4Bi8_gemm > 0 || i_gemm_def->is_Amxfp4Bmxfp4_gemm > 0 || i_gemm_def->is_Amxhf6Bmxhf6_gemm > 0 || i_gemm_def->is_Amxbf6Bmxbf6_gemm > 0 || i_gemm_def->is_Amxbf8Bmxbf8_gemm > 0 || i_gemm_def->is_Amxhf8Bmxhf8_gemm > 0 || i_gemm_def->is_Amxint8Bmxint8_gemm > 0) {
+          if (i_gemm_def->is_Amxfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxfp4Bfp32_gemm > 0 || i_gemm_def->is_Amxfp4Bi8_gemm > 0 || i_gemm_def->is_Amxfp4Bmxfp4_gemm > 0 || i_gemm_def->is_Amxhf6Bmxhf6_gemm > 0 || i_gemm_def->is_Amxbf6Bmxbf6_gemm > 0 || i_gemm_def->is_Amxbf8Bmxbf8_gemm > 0 || i_gemm_def->is_Amxhf8Bmxhf8_gemm > 0 || i_gemm_def->is_Amxint8Bmxint8_gemm > 0 || i_gemm_def->is_Anvfp4Bbf16_gemm > 0 || i_gemm_def->is_Amxhf8Bbf16_gemm > 0) {
             gemm_param.a.tertiary = l_a_scf_addr;
             l_a_scf_addr[l_r] = (char*)i_gemm_def->scf_u8 + (l_r * (size_t)i_gemm_def->lda * (size_t)(i_gemm_def->k/l_divider * LIBXSMM_TYPESIZE(i_gemm_def->a_type)));
           }
@@ -3529,6 +3534,8 @@ int main(int argc, char* argv []) {
   l_gemm_def.is_Amxfp4Bbf16_gemm = 0;
   l_gemm_def.is_Amxfp4Bfp32_gemm = 0;
   l_gemm_def.is_Amxfp4Bi8_gemm = 0;
+  l_gemm_def.is_Anvfp4Bbf16_gemm = 0;
+  l_gemm_def.is_Amxhf8Bbf16_gemm = 0;
   l_gemm_def.is_Amxbf8Bmxbf8_gemm = 0;
   l_gemm_def.is_Amxhf8Bmxhf8_gemm = 0;
   l_gemm_def.is_Amxint8Bmxint8_gemm = 0;
@@ -3604,6 +3611,14 @@ int main(int argc, char* argv []) {
       l_dtype_a_size = 1;
       l_gemm_def.is_Afmxint4Bfmxint4_gemm = 1;
       l_dtype_a    = (strcmp(argv[1], "FMXINT4") == 0) ? LIBXSMM_DATATYPE_FMXINT4X2 : LIBXSMM_DATATYPE_FMXUINT4X2;
+    } else if (strcmp(argv[1], "NVFP4") == 0 && strcmp(argv[2], "BF16") == 0) {
+      l_dtype_a_size = 0.5625;
+      l_gemm_def.is_Anvfp4Bbf16_gemm = 1;
+      l_dtype_a    = LIBXSMM_DATATYPE_I8;
+    } else if (strcmp(argv[1], "MXHF8") == 0 && strcmp(argv[2], "BF16") == 0) {
+      l_dtype_a_size = 1.03125;
+      l_gemm_def.is_Amxhf8Bbf16_gemm = 1;
+      l_dtype_a    = LIBXSMM_DATATYPE_I8;
     } else if (strcmp(argv[1], "MXFP4") == 0) {
       l_dtype_a_size = 0.53125;
       if (strcmp(argv[2], "BF16") == 0) {
@@ -3863,6 +3878,12 @@ int main(int argc, char* argv []) {
                (strcmp(argv[2], "FMXINT4") == 0 || strcmp(argv[2], "FMXUINT4") == 0)) {
       l_gemm_def.is_Afmxint4Bfmxint4_gemm = 1;
       l_dtype_a    = (strcmp(argv[1], "FMXINT4") == 0) ? LIBXSMM_DATATYPE_FMXINT4X2 : LIBXSMM_DATATYPE_FMXUINT4X2;
+    } else if (strcmp(argv[1], "NVFP4") == 0 && strcmp(argv[2], "BF16") == 0) {
+      l_gemm_def.is_Anvfp4Bbf16_gemm = 1;
+      l_dtype_a    = LIBXSMM_DATATYPE_I8;
+    } else if (strcmp(argv[1], "MXHF8") == 0 && strcmp(argv[2], "BF16") == 0) {
+      l_gemm_def.is_Amxhf8Bbf16_gemm = 1;
+      l_dtype_a    = LIBXSMM_DATATYPE_I8;
     } else if (strcmp(argv[1], "MXFP4") == 0) {
       if (strcmp(argv[2], "BF16") == 0) {
         l_gemm_def.is_Amxfp4Bbf16_gemm = 1;
@@ -4389,16 +4410,23 @@ int main(int argc, char* argv []) {
         l_gemm_def.zpt_u8 = tmp_zpt_u8;
       }
 
-      if (l_gemm_def.is_Amxfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxfp4Bfp32_gemm > 0 || l_gemm_def.is_Amxfp4Bi8_gemm > 0 || l_gemm_def.is_Amxfp4Bmxfp4_gemm > 0 || l_gemm_def.is_Anvfp4Bnvfp4_gemm > 0 || l_gemm_def.is_Afmxfp4Bfmxfp4_gemm > 0 || l_gemm_def.is_Amxint4Bmxint4_gemm > 0 || l_gemm_def.is_Afmxint4Bfmxint4_gemm > 0 || l_gemm_def.is_Amxhf6Bmxhf6_gemm > 0 || l_gemm_def.is_Amxbf6Bmxbf6_gemm > 0 || l_gemm_def.is_Amxbf8Bmxbf8_gemm > 0 || l_gemm_def.is_Amxhf8Bmxhf8_gemm > 0 || l_gemm_def.is_Amxint8Bmxint8_gemm > 0) {
+      if (l_gemm_def.is_Amxfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxfp4Bfp32_gemm > 0 || l_gemm_def.is_Amxfp4Bi8_gemm > 0 || l_gemm_def.is_Amxfp4Bmxfp4_gemm > 0 || l_gemm_def.is_Anvfp4Bnvfp4_gemm > 0 || l_gemm_def.is_Afmxfp4Bfmxfp4_gemm > 0 || l_gemm_def.is_Amxint4Bmxint4_gemm > 0 || l_gemm_def.is_Afmxint4Bfmxint4_gemm > 0 || l_gemm_def.is_Amxhf6Bmxhf6_gemm > 0 || l_gemm_def.is_Amxbf6Bmxbf6_gemm > 0 || l_gemm_def.is_Amxbf8Bmxbf8_gemm > 0 || l_gemm_def.is_Amxhf8Bmxhf8_gemm > 0 || l_gemm_def.is_Amxint8Bmxint8_gemm > 0 || l_gemm_def.is_Anvfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxhf8Bbf16_gemm > 0) {
         libxsmm_blasint scf_i = 0;
         unsigned int n_scf;
         unsigned char *tmp_scf_u8;
-        l_divider = ((l_gemm_def.is_Anvfp4Bnvfp4_gemm > 0) || (l_gemm_def.is_Afmxfp4Bfmxfp4_gemm > 0) || (l_gemm_def.is_Afmxint4Bfmxint4_gemm > 0)) ? 16 : 32;
+        l_divider = ((l_gemm_def.is_Anvfp4Bnvfp4_gemm > 0) || (l_gemm_def.is_Afmxfp4Bfmxfp4_gemm > 0) || (l_gemm_def.is_Afmxint4Bfmxint4_gemm > 0) || (l_gemm_def.is_Anvfp4Bbf16_gemm > 0)) ? 16 : 32;
         n_scf = (size_t)l_lda * (l_gemm_def.k/l_divider) * l_br;
         tmp_scf_u8 = (unsigned char*)libxsmm_aligned_malloc(n_scf * sizeof(unsigned char), 64);
         for (scf_i = 0; scf_i < (libxsmm_blasint)n_scf; scf_i++) {
           /* NVFP4 uses unsigned E4M3 block scales, FMXFP4/FMXINT4 unsigned E5M3, MX* E8M0 exponents */
           tmp_scf_u8[scf_i] = (unsigned char) (((l_gemm_def.is_Afmxfp4Bfmxfp4_gemm > 0) || (l_gemm_def.is_Afmxint4Bfmxint4_gemm > 0)) ? (104+rand()%40) : ((l_gemm_def.is_Anvfp4Bnvfp4_gemm > 0) ? (56+rand()%10) : (126+rand()%10)));
+          if (l_gemm_def.is_Anvfp4Bbf16_gemm > 0) {
+            /* E4M3 incl. subnormals up to 28.0 */
+            tmp_scf_u8[scf_i] = (unsigned char)(1+rand()%94);
+          }
+          if (l_gemm_def.is_Amxhf8Bbf16_gemm > 0) {
+            tmp_scf_u8[scf_i] = (unsigned char)(120+rand()%16);
+          }
         }
         l_gemm_def.scf_u8 = tmp_scf_u8;
         if (l_gemm_def.is_Amxfp4Bi8_gemm > 0 ) {
@@ -4755,6 +4783,58 @@ int main(int argc, char* argv []) {
 
             l_runtime_libxsmm = jit_matmul( &l_gemm_def, l_a_mxfp4, l_b, l_c, l_c_perf, l_reps, l_file_input, &fusion_arguments );
             libxsmm_free(l_a_mxfp4);
+            l_gemm_def.a_type = LIBXSMM_DATATYPE_BF16;
+            l_gemm_def.vnni_a = 1;
+          }
+
+          if (l_gemm_def.is_Anvfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxhf8Bbf16_gemm > 0) {
+            /* A: NVFP4 [K/2][lda] bytes (even k low nibble) with E4M3 scales [K/16][lda], resp. MXHF8 [K/2][lda][2]
+             * with E8M0 scales [K/32][lda]; the gold A is its exact BF16 dequantization in VNNI2 */
+            const libxsmm_blasint l_blk = (l_gemm_def.is_Anvfp4Bbf16_gemm > 0) ? 16 : 32;
+            const size_t l_a_lp_size = (size_t)l_lda * (size_t)l_k * (size_t)l_br / ((l_gemm_def.is_Anvfp4Bbf16_gemm > 0) ? 2 : 1);
+            unsigned char *l_a_lp = (unsigned char*)libxsmm_aligned_malloc(l_a_lp_size, 64);
+            libxsmm_bfloat16 *l_a_new = NULL;
+            libxsmm_blasint l_ar = 0, l_am = 0, l_ak = 0, l_akk = 0;
+            memset(l_a_lp, 0, l_a_lp_size);
+            libxsmm_free(l_a);
+            l_a  = (char*)libxsmm_aligned_malloc((size_t)l_lda * (size_t)l_k * (size_t)l_br * sizeof(libxsmm_bfloat16), 64);
+            l_a_new = (libxsmm_bfloat16*)l_a;
+            for (l_ar = 0; l_ar < l_br; l_ar++) {
+              for (l_ak = 0; l_ak < l_k/2; l_ak++) {
+                for (l_am = 0; l_am < l_m; l_am++) {
+                  const unsigned char l_scf_u8 = l_gemm_def.scf_u8[l_ar * l_lda * (l_k/l_blk) + ((2*l_ak)/l_blk) * l_lda + l_am];
+                  float l_scf = 0.0f;
+                  if (l_gemm_def.is_Anvfp4Bbf16_gemm > 0) {
+                    const unsigned char even = (unsigned char)(rand()%16);
+                    const unsigned char odd = (unsigned char)(rand()%16);
+                    libxsmm_convert_hf8_f32( (const libxsmm_hfloat8*)&l_scf_u8, &l_scf, 1 );
+                    l_a_lp[(l_ar * l_lda * (l_k/2)) + (l_ak * l_lda) + l_am] = (unsigned char)(even | (odd << 4));
+                    for (l_akk = 0; l_akk < 2; l_akk++) {
+                      const float l_val = convert_mxfp4_to_float((l_akk == 0) ? even : odd) * l_scf;
+                      libxsmm_rne_convert_fp32_bf16( &l_val, &l_a_new[(l_ar * l_lda * l_k) + (l_ak * l_lda * 2) + l_am * 2 + l_akk], 1 );
+                    }
+                  } else {
+                    libxsmm_float_uint l_scf_bits;
+                    l_scf_bits.u = ((unsigned int)l_scf_u8) << 23;
+                    l_scf = l_scf_bits.f;
+                    for (l_akk = 0; l_akk < 2; l_akk++) {
+                      /* E4M3 without NaN (S.1111.111) */
+                      unsigned char l_hf8 = (unsigned char)(rand()%256);
+                      float l_val = 0.0f;
+                      if ((l_hf8 & 0x7f) == 0x7f) {
+                        l_hf8 = (unsigned char)(l_hf8 - 1);
+                      }
+                      libxsmm_convert_hf8_f32( (const libxsmm_hfloat8*)&l_hf8, &l_val, 1 );
+                      l_val *= l_scf;
+                      l_a_lp[(l_ar * l_lda * l_k) + (l_ak * l_lda * 2) + l_am * 2 + l_akk] = l_hf8;
+                      libxsmm_rne_convert_fp32_bf16( &l_val, &l_a_new[(l_ar * l_lda * l_k) + (l_ak * l_lda * 2) + l_am * 2 + l_akk], 1 );
+                    }
+                  }
+                }
+              }
+            }
+            l_runtime_libxsmm = jit_matmul( &l_gemm_def, l_a_lp, l_b, l_c, l_c_perf, l_reps, l_file_input, &fusion_arguments );
+            libxsmm_free(l_a_lp);
             l_gemm_def.a_type = LIBXSMM_DATATYPE_BF16;
             l_gemm_def.vnni_a = 1;
           }
@@ -5363,6 +5443,9 @@ int main(int argc, char* argv []) {
           if (l_gemm_def.is_Amxfp4Bbf16_gemm > 0) {
             l_gemm_def.a_type = LIBXSMM_DATATYPE_I8;
           }
+          if (l_gemm_def.is_Anvfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxhf8Bbf16_gemm > 0) {
+            l_gemm_def.a_type = LIBXSMM_DATATYPE_I8;
+          }
           if (l_gemm_def.is_Amxfp4Bfp32_gemm > 0) {
             l_gemm_def.a_type = LIBXSMM_DATATYPE_I8;
           }
@@ -5458,7 +5541,7 @@ int main(int argc, char* argv []) {
         libxsmm_free(l_a_i4);
       } else if ((l_gemm_def.is_Abf8Bbf16_gemm > 0 || l_gemm_def.is_Abf8Bf16_gemm > 0 || l_gemm_def.is_Ahf8Bbf16_gemm > 0) && (l_br_type != 4)) {
         l_runtime_libxsmm = jit_matmul( &l_gemm_def, l_a_aux, l_b, l_c, l_c_perf, l_reps, l_file_input, &fusion_arguments );
-      } else if ((l_gemm_def.is_Ai4Bi8_gemm > 0 || l_gemm_def.is_Ai2Bi8_gemm > 0 || l_gemm_def.is_Ai1Bi8_gemm > 0 || l_gemm_def.is_Amxfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxfp4Bfp32_gemm > 0 || l_gemm_def.is_Amxfp4Bi8_gemm > 0 || l_gemm_def.is_Amxfp4Bmxfp4_gemm > 0 || l_gemm_def.is_Anvfp4Bnvfp4_gemm > 0 || l_gemm_def.is_Afmxfp4Bfmxfp4_gemm > 0 || l_gemm_def.is_Amxint4Bmxint4_gemm > 0 || l_gemm_def.is_Afmxint4Bfmxint4_gemm > 0 || l_gemm_def.is_Amxhf6Bmxhf6_gemm > 0 || l_gemm_def.is_Amxbf6Bmxbf6_gemm > 0 || l_gemm_def.is_Amxbf8Bmxbf8_gemm > 0 || l_gemm_def.is_Amxhf8Bmxhf8_gemm > 0 || l_gemm_def.is_Amxint8Bmxint8_gemm > 0 ) && (l_br_type != 4)) {
+      } else if ((l_gemm_def.is_Ai4Bi8_gemm > 0 || l_gemm_def.is_Ai2Bi8_gemm > 0 || l_gemm_def.is_Ai1Bi8_gemm > 0 || l_gemm_def.is_Amxfp4Bbf16_gemm > 0 || l_gemm_def.is_Anvfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxhf8Bbf16_gemm > 0 || l_gemm_def.is_Amxfp4Bfp32_gemm > 0 || l_gemm_def.is_Amxfp4Bi8_gemm > 0 || l_gemm_def.is_Amxfp4Bmxfp4_gemm > 0 || l_gemm_def.is_Anvfp4Bnvfp4_gemm > 0 || l_gemm_def.is_Afmxfp4Bfmxfp4_gemm > 0 || l_gemm_def.is_Amxint4Bmxint4_gemm > 0 || l_gemm_def.is_Afmxint4Bfmxint4_gemm > 0 || l_gemm_def.is_Amxhf6Bmxhf6_gemm > 0 || l_gemm_def.is_Amxbf6Bmxbf6_gemm > 0 || l_gemm_def.is_Amxbf8Bmxbf8_gemm > 0 || l_gemm_def.is_Amxhf8Bmxhf8_gemm > 0 || l_gemm_def.is_Amxint8Bmxint8_gemm > 0 ) && (l_br_type != 4)) {
         /* Do nothing, already ran it... */
       } else {
         l_runtime_libxsmm = jit_matmul( &l_gemm_def, l_a, l_b, l_c, l_c_perf, l_reps, l_file_input, &fusion_arguments );
@@ -5509,7 +5592,7 @@ int main(int argc, char* argv []) {
       if (l_gemm_def.is_Ai4Bi8_gemm > 0) {
         libxsmm_free(l_gemm_def.zpt_u8);
       }
-      if (l_gemm_def.is_Amxfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxfp4Bfp32_gemm > 0 || l_gemm_def.is_Amxfp4Bi8_gemm > 0 || l_gemm_def.is_Amxfp4Bmxfp4_gemm > 0 || l_gemm_def.is_Anvfp4Bnvfp4_gemm > 0 || l_gemm_def.is_Afmxfp4Bfmxfp4_gemm > 0 || l_gemm_def.is_Amxint4Bmxint4_gemm > 0 || l_gemm_def.is_Afmxint4Bfmxint4_gemm > 0 || l_gemm_def.is_Amxhf6Bmxhf6_gemm > 0 || l_gemm_def.is_Amxbf6Bmxbf6_gemm > 0 || l_gemm_def.is_Amxbf8Bmxbf8_gemm > 0 || l_gemm_def.is_Amxhf8Bmxhf8_gemm > 0 || l_gemm_def.is_Amxint8Bmxint8_gemm > 0) {
+      if (l_gemm_def.is_Amxfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxfp4Bfp32_gemm > 0 || l_gemm_def.is_Amxfp4Bi8_gemm > 0 || l_gemm_def.is_Amxfp4Bmxfp4_gemm > 0 || l_gemm_def.is_Anvfp4Bnvfp4_gemm > 0 || l_gemm_def.is_Afmxfp4Bfmxfp4_gemm > 0 || l_gemm_def.is_Amxint4Bmxint4_gemm > 0 || l_gemm_def.is_Afmxint4Bfmxint4_gemm > 0 || l_gemm_def.is_Amxhf6Bmxhf6_gemm > 0 || l_gemm_def.is_Amxbf6Bmxbf6_gemm > 0 || l_gemm_def.is_Amxbf8Bmxbf8_gemm > 0 || l_gemm_def.is_Amxhf8Bmxhf8_gemm > 0 || l_gemm_def.is_Amxint8Bmxint8_gemm > 0 || l_gemm_def.is_Anvfp4Bbf16_gemm > 0 || l_gemm_def.is_Amxhf8Bbf16_gemm > 0) {
         libxsmm_free(l_gemm_def.scf_u8);
       }
       if (l_gemm_def.is_Amxfp4Bi8_gemm > 0) {
