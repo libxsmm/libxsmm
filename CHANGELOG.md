@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.1
+
+Hotfix release based on 2.1.0.
+
+### Bug Fixes
+- Install the `SIGABRT`/`SIGSEGV` handlers only when verbosity is enabled, so host applications keep their own fatal-signal handlers by default. The new environment variable `LIBXSMM_SIGNAL` overrides this (`0` disables, non-zero enables) (#1089).
+- Fixed PPC64LE code generation on LLP64 platforms (#1114).
+
+### Build & Packaging
+- CMake: install documentation, default `CMAKE_BUILD_TYPE` to `RelWithDebInfo`, and rename the package export/config files to lowercase (`libxsmm-config.cmake`, `libxsmm-config-version.cmake`, `libxsmm-targets.cmake`) (#1082).
+
+**Full Changelog**: https://github.com/libxsmm/libxsmm/compare/2.1.0...2.1.1
+
 ## 2.1.0
 
 Highlight: a new **PowerPC (ppc64le, POWER8–POWER10) JIT backend** with cross-architecture reference-kernel fallbacks.
