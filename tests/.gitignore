@@ -2,6 +2,7 @@ aluimm
 atomics
 gemm
 gemmbig
+gemmext
 gemmflags
 hash
 headeronly
