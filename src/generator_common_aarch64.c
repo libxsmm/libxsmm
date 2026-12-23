@@ -14,6 +14,7 @@
 #include "generator_common_aarch64.h"
 #include "generator_common.h"
 #include "generator_mateltwise_unary_binary_aarch64.h"
+#include "generator_gemm_aarch64_regblock.h"
 #include "generator_gemm_common_aarch64.h"
 
 
@@ -1069,6 +1070,21 @@ void libxsmm_generator_load_2dregblock_aarch64_sve( libxsmm_generated_code* io_g
 }
 
 LIBXSMM_API_INTERN
+void libxsmm_generator_mmla_c_regs_aarch64_sve( const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                unsigned int                       i_m_pairs,
+                                                unsigned int                       i_n_pairs,
+                                                unsigned int*                      o_base,
+                                                unsigned int*                      o_stride ) {
+  if ( LIBXSMM_AARCH64_RB_LAYOUT_MMLA_PACK == i_micro_kernel_config->rb_layout ) {
+    *o_stride = 2 * i_m_pairs;
+    *o_base = 32 - (*o_stride) * i_n_pairs;
+  } else {
+    *o_base = 8;
+    *o_stride = 8;
+  }
+}
+
+LIBXSMM_API_INTERN
 void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code* io_generated_code,
                                                          const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                          const libxsmm_gemm_descriptor*     i_xgemm_desc,
@@ -1097,8 +1113,9 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
   /* derive zip instructions */
   unsigned int l_instr_zip[2] = { LIBXSMM_AARCH64_INSTR_SVE_ZIP1_V, LIBXSMM_AARCH64_INSTR_SVE_ZIP2_V };
   libxsmm_aarch64_sve_type  l_type_zip = LIBXSMM_AARCH64_SVE_TYPE_D;
-  /* vector registers holding C's values */
-  unsigned int l_vr_c[24] = {8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
+  /* vector registers holding C's values: [8 * column pair + 2 * A register pair + half] */
+  unsigned int l_vr_c[56];
+  unsigned int l_c_base = 8, l_c_stride = 8;
   unsigned int l_is_output_bf16 = ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ? 1 : 0;
   unsigned int l_is_i8f32_gemm  = ( (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) && (LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ))) ? 1 : 0;
   unsigned int l_output_bf16_mask = LIBXSMM_AARCH64_SVE_REG_P2;
@@ -1121,6 +1138,11 @@ void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code*
   l_remainder_size = i_m_blocking % i_vec_length;
   l_m_blocks[1] = (l_remainder_size > 0);
   l_m_bytes_full = l_m_blocks[0] * i_vec_length * i_data_size + l_m_blocks[1] * (i_m_blocking % i_vec_length) * i_data_size;
+
+  libxsmm_generator_mmla_c_regs_aarch64_sve( i_micro_kernel_config, l_m_blocks[0] + l_m_blocks[1], l_n_blocks, &l_c_base, &l_c_stride );
+  for ( l_n = 0; l_n < 7; l_n++ ) {
+    for ( l_m = 0; l_m < 8; l_m++ ) l_vr_c[8*l_n + l_m] = l_c_base + l_c_stride*l_n + l_m;
+  }
 
   /* start register of accumulator */
   l_vec_reg_acc_start = l_vr_c[0]; /*i_vec_reg_count - (i_n_blocking * l_m_total_blocks);*/
@@ -1766,7 +1788,9 @@ void libxsmm_generator_store_2dregblock_mmla_aarch64_sve( libxsmm_generated_code
   /* derive zip instructions */
   unsigned int l_instr_zip[2] = { LIBXSMM_AARCH64_INSTR_SVE_UZP1_V, LIBXSMM_AARCH64_INSTR_SVE_UZP2_V };
   libxsmm_aarch64_sve_type l_type_zip = LIBXSMM_AARCH64_SVE_TYPE_D;
-  unsigned int l_vr_c[24] = {8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
+  /* vector registers holding C's values: [8 * column pair + 2 * A register pair + half] */
+  unsigned int l_vr_c[56];
+  unsigned int l_c_base = 8, l_c_stride = 8;
   unsigned int l_is_output_bf16 = ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) ? 1 : 0;
   unsigned int l_is_i8f32_gemm  = ( (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) && (LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ))) ? 1 : 0;
   unsigned int l_output_bf16_mask = LIBXSMM_AARCH64_SVE_REG_P2;
@@ -1797,6 +1821,11 @@ void libxsmm_generator_store_2dregblock_mmla_aarch64_sve( libxsmm_generated_code
   l_m_blocks[1] = (l_remainder_size > 0);
   l_m_bytes_full = l_m_blocks[0] * i_vec_length * i_data_size + l_m_blocks[1] * (i_m_blocking % i_vec_length) * i_data_size;
   l_m_total_blocks = l_m_blocks[0] + l_m_blocks[1];
+
+  libxsmm_generator_mmla_c_regs_aarch64_sve( i_micro_kernel_config, l_m_total_blocks, l_n_blocks, &l_c_base, &l_c_stride );
+  for ( l_n = 0; l_n < 7; l_n++ ) {
+    for ( l_m = 0; l_m < 8; l_m++ ) l_vr_c[8*l_n + l_m] = l_c_base + l_c_stride*l_n + l_m;
+  }
 
   /* start register of accumulator */
   l_vec_reg_acc_start = l_vr_c[0]; /*i_vec_reg_count - (i_n_blocking * l_m_total_blocks);*/

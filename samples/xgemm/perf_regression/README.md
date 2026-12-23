@@ -68,6 +68,17 @@ for P in arl lnl rpl twl cwf emr gnrap zen5; do PRF_BASE=$PRF_BASE sbatch -p $P 
 
 Notes: Slurm runs a copy of the script; the scripts locate their folder via `scontrol` (submit the in-tree script, not a copy). Trees on a shared file system must not be rebuilt while jobs run (`PRF_NOMAKE=1` is set by `job.sh`). Copy trees with `git archive` to freeze them during long campaigns. SDE: `/swtools/sde/sde-*/sde64` (`PRF_SDE`).
 
+## AArch64
+
+The AArch64 planner (`src/generator_gemm_aarch64_regblock.c`, [NOTES.md](NOTES.md#aarch64-register-blocking-planner)) uses the same tools with `LIBXSMM_AARCH64_GEMM_{REGBLOCK,RB_PLAN,RB_VERBOSE}`:
+
+* `br_sweep.sh` measures F32/F64 by default; `BRS_PRECS="BF16 I8"` adds low precision (A in VNNI format, K a multiple of the pack; MMLA kernels by default, `BRS_ENV="LIBXSMM_AARCH64_USE_BFDOT=1 LIBXSMM_AARCH64_USE_I8DOT=1"` for the dot-product kernels), `BRS_WORKERS` sets the number of worker processes (Grace: 64, Graviton3: 48).
+* macOS (Apple M1/M4): no pinning, workers default to the P cores; the libraries are copied with a fresh install name so both can be loaded into one process. Apple M4 runs SME kernels by default, `BRS_LIBXSMM_TARGET=appl_m1` measures the ASIMD kernels. Apple timing noise is high: rerun suspects in list mode.
+* `codegen_check.sh "" a64` (code generation for all AArch64 targets): must be IDENTICAL with the planner off.
+* `plan_diff.sh <A> <B> <target> <prec> <list>` with targets `neov1` (SVE256), `neov2` (SVE128/ASIMD), `a64fx` (SVE512), `appl_m1`; `PRF_ENV` for the dot-product kernels.
+* `tile_sweep_a64.sh` (forced plans per kind `asimd|sve|adot|mmla`) and `fit_a64.py` calibrate the per-core parameters of `libxsmm_generator_gemm_aarch64_rb_get_uarch`.
+* Grace (Slurm, partition `gb300`): `sbatch -p gb300 -N1 --exclusive --wrap "BRS_WORKERS=64 br_sweep.sh <base> <new> <results>"`.
+
 ## Interpreting results
 
 * `new/base > 1` means this tree is faster. Report geomean, counts below 0.95/0.9/0.8, and look at clusters (`report.py summary` prints them by K, N, M): isolated shapes are usually noise, groups of neighboring M/N/K are real.

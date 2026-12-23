@@ -148,3 +148,63 @@ SSE/AVX (planner vs historic, before they became default): SSE +1-4% on P cores 
 * LP parameters are fitted on LNL-P (AVX2) and checked on the cluster; AVX-512 tile sweeps of the LP kernels are missing. Mixed-strip plans of large emulation kernels (ADL I8 uu/ss, K=64) vary 0.8-1.0x with code placement.
 * ADL BF16 emulation on Gracemont (RPL-E): one-vector tiles peak at 3 columns and slow down beyond (sweep 1x3 33.4, 1x7 26.9 GFLOPS; P-core 59.5 vs 100), M=32/64 with N=4 prefers 4x2 over 2x4 (0.88x). The E model (F32 fit, fma_ipc 1.43) does not see it, so the BF16 rows lose ~1% on RPL-E while RPL-P gains 3-6.5%. A Gracemont LP model (ymm FMA 1/cycle, superlinear per-column cost ~0.1 n^2 cycles, no per-vector cost) would follow the worst-core policy of the FP planner but gives up the P-core gains of 1xN tiles (1.4-1.7x); decide the hybrid policy (worst core vs. geomean) before changing it. Sweeps: `rb_lp/sweeps/rpl_adl`, `cwf_srf` on the cluster (forced plans `rows x 8n x 64`).
 * AVX2 I8xF16/I8xBF16 have no JIT kernel (reference fallback, exit 254), so they are not covered.
+
+# AArch64 Register Blocking Planner
+
+Port of the planner to the AArch64 GEMM kernels: ASIMD (Apple M1/M4 target `appl_m1`, generic Armv8, and F32/F64 on Neoverse V2, which runs the ASIMD kernel), SVE128 (Neoverse V2/Grace), SVE256 (Neoverse V1/Graviton3), SVE512 (A64FX target; uses the V1 model, B stays a broadcast from memory). Precisions: F32, F64, BF16 (BFMMLA default, BFDOT with `LIBXSMM_AARCH64_USE_BFDOT=1`), I8 (SMMLA default on SVE, SDOT/USDOT with `LIBXSMM_AARCH64_USE_I8DOT=1`; ASIMD SDOT kernel on Apple). Apple M4 runs SME by default; its ASIMD path is measured with `LIBXSMM_TARGET=appl_m1`.
+
+## Code map (AArch64)
+
+* `src/generator_gemm_aarch64_regblock.{c,h}`: plan types (passes x M segments as on x86), legacy plan (`_plan_legacy`: the historic greedy M blocking incl. the MMLA 16/32-row rules and the N blocking, byte-identical code), kernel capabilities (`_get_kcaps`: kinds ASIMD, SVE, ADOT, MMLA; register formula, ops/loads/chains per A unit and B column), core models (`_get_uarch`), cost (`_tile_cost`, `_plan_cost`), planner (`_plan_create`), `_move_ptrs`, `_plan_print`.
+* `src/generator_gemm_aarch64.c`: driver iterates the plan (passes, segments), configuration re-initialized per segment (masks for the segment's M); layout per segment. IADDR layout (`rb_layout` 1): SVE kernel loads A with immediate `MUL VL` offsets and B with `LD1RW/LD1RD` immediate offsets (or one `ADD` from the base per column) instead of the historic pointer-increment chains; ASIMD dot kernel addresses B from the base. MMLA_PACK layout (2): register map of the BFMMLA/SMMLA kernel packed by `libxsmm_generator_mmla_c_regs_aarch64_sve` (B 0..2p-1, A pair below C, C from the top), up to 14 columns.
+* Environment: `LIBXSMM_AARCH64_GEMM_REGBLOCK=0` (historic blocking and code), `LIBXSMM_AARCH64_GEMM_RB_PLAN=<rows>x<n>[,<n2>]`, `LIBXSMM_AARCH64_GEMM_RB_VERBOSE=1` (plan per kernel, flags `i` IADDR, `p` MMLA_PACK), `=2` also prints the candidates (cost relative to the legacy plan).
+* Not planned: transposed A/B, VNNI B/C, address batch-reduce, runtime LDs, fusion, stack transforms, SME.
+
+## Cost model (AArch64)
+
+Per microkernel step (one K pack) of a tile with m units (vectors; MMLA: 4 rows SVE128, 8 rows SVE256) and n columns:
+`t = max(fma/fma_ipc, A loads/ld_ipc + B loads/ld_b, fma_lat, chain*add_lat, ops/width, a_lines*a_l2)`; MMLA replaces the first term by `(0.5*accs + 2.1*m + 0.77*n)/mmla_ipc` (MMLAs, zips and A updates do not overlap; V1 tile fit: 0.3 cycles per accumulator + 0.45 per column + 1.25 per A unit) and `fma_lat` by `mmla_lat`. Tile cost `= batches*(steps*t + br_const) + c_per_acc*accs + tile_const`, batches = 16 for batch-reduce.
+
+* B re-read: if the plan has more than one M tile and A+B of all batches exceed L1, the B loads of every tile come from L2 (`ld_b = ld_l2`; V1 F32 32x15x96 BR16: 16-row tiles 0.68x, 8-row 0.44x of one 32-row tile).
+* A streaming: as on x86 (`_rb_a_lines`, A of all batches above `l1_bytes`), lines per step times `a_l2`.
+* MMLA N blocking: blocks of the cap and the remainder (column pairs; odd blocks only as remainder), not equalized (V1 BF16 2x7 tiles take longer than 2x8).
+* Candidates mv = 1..max_vecs (ASIMD/ADOT/MMLA 4, SVE 8); accepted if cost < 0.95 of the legacy plan, else the legacy plan with the planner's layout.
+
+| model | fma_ipc | fma_lat | ld_ipc | ld_l2 | width | mmla ipc/lat | l1_bytes (A) | a_l2 | line |
+|---|---|---|---|---|---|---|---|---|---|
+| Neoverse V2 (Grace; SVE128, ASIMD F32/F64) | 4 | 2.25 | 2 | 1.0 | 5 | 2 / 5 | 48 KB | 4 | 64 |
+| Neoverse V1 (SVE256, SVE512) | 2 | 2.5 | 1.5 | 0.7 | 5 | 1.7 / 3 | 48 KB | 5 | 64 |
+| Apple M1/M4 (ASIMD) | 4 | 4 | 1.5 | 1.0 | 5 | | 96 KB | 3 | 128 |
+
+All: `c_per_acc` 1.5, `tile_const` 15, `br_const` 3, `mask_ops` 2, `l1_total` 64 KB (Apple 128 KB). ASIMD: B offsets of more than 6 columns cost 0.25 ops per column for F32 and nothing for F64 (Grace F64 2x18x98: 9 columns 1.2x faster than 6; F32 without the cost lost 3% on the changed half of the cube).
+
+## Results (AArch64)
+
+Strided batch-reduce cube (`br_sweep.sh`, M, N, K 1..100, final model; BF16/I8: K a multiple of the pack, A in VNNI format), geomean new/main, shapes < 0.9, < 0.8, 0 errors everywhere:
+
+| machine | F32 | F64 | BF16 MMLA | I8 MMLA | BF16 DOT | I8 DOT |
+|---|---|---|---|---|---|---|
+| Graviton3 (Neoverse V1, SVE256) | 1.073, 22, 0 | 1.038, 15, 0 | 1.017, 293, 0 | 1.013, 59, 1 | 1.087, 1, 0 | 1.092, 7, 0 |
+| Grace (Neoverse V2, ASIMD/SVE128) | 1.024, 491, 9 | 1.010, 815, 5 | 1.014, 1, 0 | 1.010, 2, 0 | 1.179, 209, 0 | 1.198, 8, 0 |
+| Apple M1 (ASIMD; v3 model, 3 rounds) | 1.056, 867, 157 | 1.021, 1840, 291 | | | | |
+| Apple M4 (`appl_m1` target; v3 model, 3 rounds) | 1.053, 109, 28 | 1.021, 747, 83 | | | | |
+
+Apple: unpinned and noisy (identical plans vary 51-78 GFLOPS); the rows are from an earlier model version (v3: before the B re-read rule, the F64 ASIMD column cost, and the I8 dot cube).
+
+Kernel tests (`kernel_test.sh`): Graviton3 4901 tasks (771 validated, others reference-only), Grace 4901 (683 validated); 0 errors. `codegen_check.sh "" a64` with the planner off: IDENTICAL to main (1.53M kernels); with the planner on, no new generation errors on any AArch64 target (incl. A64FX/SVE512, not executed).
+
+## Findings (AArch64)
+
+* Historic SVE kernel: B pointer increment chain per column; K=1 one-vector tiles at 0.52x with more columns (v1) -> IADDR layout.
+* A of all batches from L2 is re-streamed per N block: V1 F64 84x5x15 with 7-vector strips 0.6x -> a_l2 5 on V1.
+* A B-lines-from-L2 term (v3) penalized the legacy plans wrongly (gvt3 F64 M=88 0.65x, Grace F64 37k shapes < 0.9); replaced by the B re-read rule (v6): V1 tails 1592/7624 -> 22/15 shapes < 0.9 for -0.3% geomean.
+* Grace a_l2 2 (fits 18x1x44: 16+2 rows at 4.5 cycles per step) lost 3% on half of the F32 cube (h2h) -> kept 4; a sequential-A discount (whole-column tiles 2 cycles per line) lost 4% on V1 F32 -> dropped.
+* BFMMLA/SMMLA: wide packed tiles gain little (V1 BF16 1x12 200 vs 1x6 191 GFLOPS); 4x6 is the best tile (273 BF16, 563 I8); odd n costs (2x7 204 vs 2x8 244). Pair-wise N blocks plus the additive MMLA cost: changed shapes +2.6% (BF16) / +2.4% (I8) on V1 (shapes < 0.9 703 -> 81, 460 -> 26), +1.1% / +1.5% on Grace.
+* Same plan, different speed: code placement changes single shapes by up to 13% (V1 F32 25x7x32 55 vs 63 GFLOPS); Apple timings vary more (identical plans 51-78 GFLOPS): rerun suspects.
+
+## Open issues (AArch64)
+
+* V1 F32 M=66/67, N <= 2, K 24-34 (~0.88x, 20 shapes): two-pass N=1 plans (40+27 rows) slower than either strip alone.
+* Grace F32 M=17/18/82 with small N (12-row main blocks instead of 16 + remainder, ~0.8x): the A-line term over-weights 16-row tiles; a_l2 2 fixes them but loses elsewhere.
+* MMLA kernel still uses pointer-increment chains for A/B (IADDR for MMLA would remove the per-unit cost of 1.25 cycles).
+* ASIMD BF16 GEMM does not exist (BF16 on Apple not covered); SME kernels (M4) are not planned.
