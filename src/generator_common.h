@@ -1756,7 +1756,7 @@ LIBXSMM_EXTERN_C typedef struct libxsmm_micro_kernel_config {
   unsigned int ace_a_prefetch_ctrl;
   unsigned int ace_b_prefetch_ctrl;
 
-  /* x86 SIMD register layout of the current M block (generator_gemm_x86_regblock.h), 0: historic layout */
+  /* SIMD register layout of the current M block (generator_gemm_x86_regblock.h, generator_gemm_aarch64_regblock.h), 0: historic layout */
   unsigned int rb_layout;
 } libxsmm_micro_kernel_config;
 

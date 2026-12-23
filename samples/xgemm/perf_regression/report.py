@@ -50,6 +50,9 @@ def bucket_k(k):
     return "K=1" if 1 == k else ("K<=23" if k <= 23 else "K>23")
 
 
+PRECS = ("F32", "F64", "BF16", "I8")
+
+
 def summary(path):
     for prec in PRECS:
         res = load(path, prec)

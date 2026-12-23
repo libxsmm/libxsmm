@@ -210,6 +210,15 @@ void libxsmm_generator_load_2dregblock_aarch64_sve( libxsmm_generated_code* io_g
                                                     const unsigned int      i_ld,
                                                     const unsigned int      i_zero );
 
+/* SVE MMLA accumulators: register of A register pair m and column pair n is base + stride * n + 2 * m; historic map
+   (8, 8) unless the configuration selects the packed map of the register blocking planner */
+LIBXSMM_API_INTERN
+void libxsmm_generator_mmla_c_regs_aarch64_sve( const libxsmm_micro_kernel_config* i_micro_kernel_config,
+                                                unsigned int                       i_m_pairs,
+                                                unsigned int                       i_n_pairs,
+                                                unsigned int*                      o_base,
+                                                unsigned int*                      o_stride );
+
 LIBXSMM_API_INTERN
 void libxsmm_generator_load_2dregblock_mmla_aarch64_sve( libxsmm_generated_code* io_generated_code,
                                                          const libxsmm_micro_kernel_config* i_micro_kernel_config,

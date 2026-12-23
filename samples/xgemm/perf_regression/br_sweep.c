@@ -9,9 +9,10 @@
 /* Strided BRGEMM sweep (NN, beta=1, minimal LDs) of two libxsmm builds loaded into one process,
  * measured interleaved on the same core.
  * Build: cc -O2 -DBRS_<PREC> -I<tree>/include br_sweep.c -ldl -lm (br_sweep.sh, plan_diff.sh); PREC: F32, F64,
- *   BF16 (VNNI A, C F32), U8I8 (U8 VNNI A x I8, C I32), F16 (F16 compute and C), F16V (F16 VNNI A, C F32);
- *   VNNI types step K by the pack factor (cube) or skip other K (list). -DREAL=float|double: F32/F64.
- * Usage: br_sweep <libxsmm.so base> <libxsmm.so new> <M | -> [NMAX [KMAX]]
+ *   BF16 (VNNI A, C F32), U8I8 (U8 VNNI A x I8, C I32), I8 (I8 VNNI A x I8, C I32), F16 (F16 compute and C),
+ *   F16V (F16 VNNI A, C F32); VNNI types use the pack factor of the build's target (libxsmm_cpuid_dot_pack_factor)
+ *   and step K by it (cube) or skip other K (list). -DREAL=float|double: F32/F64.
+ * Usage: br_sweep <libxsmm base> <libxsmm new> <M | -> [NMAX [KMAX]]
  *   M: all N, K up to NMAX, KMAX (default 100); "-": "M N K" lines from stdin.
  * Prints per shape: "M N K count gflops_base gflops_new new/base jit_us_base jit_us_new ok_base ok_new".
  * Inputs are small integers, so every summation order gives the exact result: ok=1 means bit-exact.
@@ -26,29 +27,36 @@
 #include <math.h>
 #include <time.h>
 
-/* TA/TB/TC: storage of A, B, C; DT_*: libxsmm types; PACK: VNNI pack of A (1: flat); LO/HI (A_LO): value range */
+/* TA/TB/TC: storage of A, B, C; DT_*: libxsmm types; VNNI: A in VNNI layout (else flat); LO/HI (A_LO): value range */
 #if defined(BRS_BF16)
 typedef unsigned short TA; typedef unsigned short TB; typedef float TC;
 # define DT_A LIBXSMM_DATATYPE_BF16
 # define DT_B LIBXSMM_DATATYPE_BF16
 # define DT_C LIBXSMM_DATATYPE_F32
 # define DT_COMP LIBXSMM_DATATYPE_F32
-# define PACK 2
+# define VNNI 1
 #elif defined(BRS_U8I8)
 typedef unsigned char TA; typedef signed char TB; typedef int TC;
 # define DT_A LIBXSMM_DATATYPE_U8
 # define DT_B LIBXSMM_DATATYPE_I8
 # define DT_C LIBXSMM_DATATYPE_I32
 # define DT_COMP LIBXSMM_DATATYPE_I32
-# define PACK 4
+# define VNNI 1
 # define A_LO 0
+#elif defined(BRS_I8)
+typedef signed char TA; typedef signed char TB; typedef int TC;
+# define DT_A LIBXSMM_DATATYPE_I8
+# define DT_B LIBXSMM_DATATYPE_I8
+# define DT_C LIBXSMM_DATATYPE_I32
+# define DT_COMP LIBXSMM_DATATYPE_I32
+# define VNNI 1
 #elif defined(BRS_F16)
 typedef unsigned short TA; typedef unsigned short TB; typedef unsigned short TC;
 # define DT_A LIBXSMM_DATATYPE_F16
 # define DT_B LIBXSMM_DATATYPE_F16
 # define DT_C LIBXSMM_DATATYPE_F16
 # define DT_COMP LIBXSMM_DATATYPE_F16
-# define PACK 1
+# define VNNI 0
 /* sums of 16 batches x K=100 stay below 2048 (exact in F16) */
 # define LO (-1)
 # define HI 1
@@ -58,7 +66,7 @@ typedef unsigned short TA; typedef unsigned short TB; typedef float TC;
 # define DT_B LIBXSMM_DATATYPE_F16
 # define DT_C LIBXSMM_DATATYPE_F32
 # define DT_COMP LIBXSMM_DATATYPE_F32
-# define PACK 2
+# define VNNI 1
 #else
 # if defined(BRS_F64)
 #   undef REAL
@@ -72,7 +80,7 @@ typedef REAL TA; typedef REAL TB; typedef REAL TC;
 # define DT_B DT_A
 # define DT_C DT_A
 # define DT_COMP DT_A
-# define PACK 1
+# define VNNI 0
 #endif
 #if !defined(LO)
 # define LO (-2)
@@ -83,6 +91,9 @@ typedef REAL TA; typedef REAL TB; typedef REAL TC;
 # define A_HI HI
 #else
 # define A_HI 4
+#endif
+#if !defined(RTLD_DEEPBIND)
+# define RTLD_DEEPBIND 0
 #endif
 
 /* small integers are exact in every type */
@@ -136,8 +147,10 @@ typedef libxsmm_gemm_batch_reduce_config (*brcfg_fn)(libxsmm_gemm_batch_reduce_t
   libxsmm_blasint, libxsmm_blasint, unsigned char);
 typedef libxsmm_gemmfunction (*dispatch_fn)(libxsmm_gemm_shape, libxsmm_bitfield,
   libxsmm_bitfield, libxsmm_gemm_batch_reduce_config);
+typedef void (*init_fn)(void);
+typedef int (*pack_fn)(libxsmm_datatype);
 
-typedef struct { shape_fn shape; brcfg_fn brcfg; dispatch_fn dispatch; } lib_t;
+typedef struct { shape_fn shape; brcfg_fn brcfg; dispatch_fn dispatch; pack_fn pack; } lib_t;
 
 static double now_us(void) {
   struct timespec t;
@@ -147,13 +160,17 @@ static double now_us(void) {
 
 static int load(const char* path, lib_t* lib) {
   void *const h = dlopen(path, RTLD_NOW | RTLD_LOCAL | RTLD_DEEPBIND);
+  init_fn init;
   if (NULL == h) { fprintf(stderr, "dlopen %s: %s\n", path, dlerror()); return 0; }
   *(void**)&lib->shape = dlsym(h, "libxsmm_create_gemm_shape");
   *(void**)&lib->brcfg = dlsym(h, "libxsmm_create_gemm_batch_reduce_config");
   *(void**)&lib->dispatch = dlsym(h, "libxsmm_dispatch_brgemm");
-  if (NULL == lib->shape || NULL == lib->brcfg || NULL == lib->dispatch) {
+  *(void**)&lib->pack = dlsym(h, "libxsmm_cpuid_dot_pack_factor");
+  *(void**)&init = dlsym(h, "libxsmm_init");
+  if (NULL == lib->shape || NULL == lib->brcfg || NULL == lib->dispatch || NULL == lib->pack || NULL == init) {
     fprintf(stderr, "dlsym %s: %s\n", path, dlerror()); return 0;
   }
+  init(); /* target arch (pack factor) */
   return 1;
 }
 
@@ -165,7 +182,7 @@ static double run(libxsmm_gemmfunction kernel, libxsmm_gemm_param* param, int re
 }
 
 int main(int argc, char* argv[]) {
-  const libxsmm_bitfield flags = (1 < PACK) ? LIBXSMM_GEMM_FLAG_VNNI_A : LIBXSMM_GEMM_FLAG_NONE;
+  const libxsmm_bitfield flags = VNNI ? LIBXSMM_GEMM_FLAG_VNNI_A : LIBXSMM_GEMM_FLAG_NONE;
   const int list = (3 < argc && 0 == strcmp("-", argv[3]));
   const int mfix = (3 < argc && !list) ? atoi(argv[3]) : 0;
   const int nmax = (4 < argc) ? atoi(argv[4]) : 100, kmax = (5 < argc) ? atoi(argv[5]) : 100;
@@ -174,21 +191,29 @@ int main(int argc, char* argv[]) {
   const long small = getenv("BRS_SMALL") ? atol(getenv("BRS_SMALL")) : 100000;
   const int fixed = getenv("BRS_COUNT") ? atoi(getenv("BRS_COUNT")) : 0, cmax = (16 < fixed) ? fixed : 16;
   const int jit_only = getenv("BRS_JIT_ONLY") ? atoi(getenv("BRS_JIT_ONLY")) : 0;
-  int *shapes = NULL, nshapes = 0, s, mmax = mfix, n, k, m, *ia, *ib, *ic;
+  int *shapes = NULL, nshapes = 0, s, mmax = mfix, n, k, m, *ia, *ib, *ic, pack = 1;
   size_t sa, sb, sc;
   TA *a; TB *b; TC *c0, *cw;
   double *cref;
   lib_t lib[2];
   size_t i;
   if (6 < argc || 4 > argc || (!list && 0 >= mfix) || 0 >= nmax || 0 >= kmax || 0 >= rounds) {
-    fprintf(stderr, "Usage: %s <libxsmm.so base> <libxsmm.so new> <M | - (\"M N K\" lines on stdin)> [NMAX [KMAX]]\n", argv[0]);
+    fprintf(stderr, "Usage: %s <libxsmm base> <libxsmm new> <M | - (\"M N K\" lines on stdin)> [NMAX [KMAX]]\n", argv[0]);
     return EXIT_FAILURE;
+  }
+  if (!load(argv[1], lib + 0) || !load(argv[2], lib + 1)) return EXIT_FAILURE;
+  if (VNNI) {
+    pack = lib[1].pack(DT_A);
+    if (0 >= pack || pack != lib[0].pack(DT_A)) {
+      fprintf(stderr, "VNNI pack factors differ or invalid: %d %d\n", lib[0].pack(DT_A), pack);
+      return EXIT_FAILURE;
+    }
   }
   if (list) {
     int cap = 0, x[3];
     mmax = 0;
     while (3 == scanf("%d %d %d", x, x + 1, x + 2)) {
-      if (0 >= x[0] || 0 >= x[1] || 0 >= x[2] || x[1] > nmax || x[2] > kmax || 0 != x[2] % PACK) continue;
+      if (0 >= x[0] || 0 >= x[1] || 0 >= x[2] || x[1] > nmax || x[2] > kmax || 0 != x[2] % pack) continue;
       if (nshapes == cap) {
         cap = 2 * cap + 64;
         shapes = (int*)realloc(shapes, sizeof(int) * 3 * cap);
@@ -198,9 +223,8 @@ int main(int argc, char* argv[]) {
       if (mmax < x[0]) mmax = x[0];
     }
   }
-  else nshapes = nmax * (kmax / PACK);
+  else nshapes = nmax * (kmax / pack);
   sa = (size_t)mmax * kmax * cmax; sb = (size_t)kmax * nmax * cmax; sc = (size_t)mmax * nmax;
-  if (!load(argv[1], lib + 0) || !load(argv[2], lib + 1)) return EXIT_FAILURE;
   ia = (int*)malloc(sizeof(int) * sa); ib = (int*)malloc(sizeof(int) * sb); ic = (int*)malloc(sizeof(int) * sc);
   a = (TA*)malloc(sizeof(TA) * sa); b = (TB*)malloc(sizeof(TB) * sb);
   c0 = (TC*)malloc(sizeof(TC) * sc); cw = (TC*)malloc(sizeof(TC) * sc);
@@ -214,8 +238,8 @@ int main(int argc, char* argv[]) {
 
   for (s = 0; s < nshapes; ++s) {
     if (list) { m = shapes[3 * s]; n = shapes[3 * s + 1]; k = shapes[3 * s + 2]; }
-    else { m = mfix; n = 1 + s / (kmax / PACK); k = PACK * (1 + s % (kmax / PACK)); }
-    if (jit_only) { /* code generation only (plans: LIBXSMM_X86_GEMM_RB_VERBOSE=1, any LIBXSMM_TARGET) */
+    else { m = mfix; n = 1 + s / (kmax / pack); k = pack * (1 + s % (kmax / pack)); }
+    if (jit_only) { /* code generation only (plans: LIBXSMM_*_GEMM_RB_VERBOSE=1, any LIBXSMM_TARGET) */
       const libxsmm_gemm_shape shape = lib[1].shape(m, n, k, m, k, m, DT_A, DT_B, DT_C, DT_COMP);
       const libxsmm_gemm_batch_reduce_config brcfg = lib[1].brcfg(LIBXSMM_GEMM_BATCH_REDUCE_STRIDE,
         (libxsmm_blasint)(sizeof(TA) * m * k), (libxsmm_blasint)(sizeof(TB) * k * n), 0);
@@ -240,9 +264,9 @@ int main(int argc, char* argv[]) {
           const int bv = bj[r * k + p];
           for (l = 0; l < m; ++l) cref[r * m + l] += (double)aj[p * m + l] * bv;
         }
-        /* A in VNNI layout: blocks of PACK columns, interleaved per row */
+        /* A in VNNI layout: blocks of pack columns, interleaved per row */
         for (p = 0; p < k; ++p) for (l = 0; l < m; ++l) {
-          av[(size_t)(p / PACK) * m * PACK + (size_t)l * PACK + p % PACK] = ENC_A(aj[p * m + l]);
+          av[(size_t)(p / pack) * m * pack + (size_t)l * pack + p % pack] = ENC_A(aj[p * m + l]);
         }
       }
       memset(&param, 0, sizeof(param));
