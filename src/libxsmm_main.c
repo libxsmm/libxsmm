@@ -3571,9 +3571,9 @@ LIBXSMM_API libxsmm_xmmfunction libxsmm_xmmdispatch(const libxsmm_gemm_descripto
     LIBXSMM_MEMZERO127(&wrap);
 #endif
     LIBXSMM_ASSIGN127(&wrap.gemm.desc, descriptor);
-    /* TODO: fix this code for the 3 kernel types we have
-     * right now XGEMM ABI and BRGEMM go to 96 byte */
-    wrap.kind = (libxsmm_descriptor_kind)(descriptor->flags < LIBXSMM_GEMM_FLAG_DESC_ISBIG
+    /* fused ops (XGEMM_EXT_ABI) live beyond the small key: key on the full descriptor */
+    wrap.kind = (libxsmm_descriptor_kind)((descriptor->flags < LIBXSMM_GEMM_FLAG_DESC_ISBIG
+        && 0 == (descriptor->flags & LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI))
       ? ((libxsmm_descriptor_kind)LIBXSMM_KERNEL_KIND_MATMUL)
       : LIBXSMM_DESCRIPTOR_BIG(LIBXSMM_KERNEL_KIND_MATMUL));
     result = internal_find_code(&wrap, sizeof(*descriptor), 0/*user_size*/).xgemm;

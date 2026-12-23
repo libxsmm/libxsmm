@@ -120,6 +120,7 @@ set(LIBXSMM_HEADER_ONLY_TESTS
     aluimm
     atomics
     gemmbig
+    gemmext
     gemmflags
     hash
     headeronly
@@ -131,6 +132,7 @@ set(LIBXSMM_TEST_ENTRIES
     aluimm.c
     atomics.c
     gemmbig.c
+    gemmext.c
     gemmflags.c
     hash.c
     headeronly.c
@@ -154,6 +156,7 @@ foreach(
   ITEMS aluimm
         atomics
         gemmbig
+        gemmext
         gemmflags
         hash
         headeronly
