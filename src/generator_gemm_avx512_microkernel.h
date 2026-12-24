@@ -14,6 +14,22 @@
 #include "generator_common.h"
 #include "generator_gemm_common.h"
 
+/* u8 x s8 GEMM with VNNI-formatted A (unsigned A, signed B); selects the tuned INT8 blocking heuristics;
+   N=1 is left to the register-blocking planner (accumulator sets live across the K loop) */
+#define LIBXSMM_GENERATOR_GEMM_IS_U8S8_VNNI_A(desc) \
+  ((LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC((desc)->datatype)) && \
+    ((desc)->flags & LIBXSMM_GEMM_FLAG_VNNI_A) && \
+    (LIBXSMM_GEMM_GETENUM_A_UNSIGNED((desc)->datatype) > 0) && (LIBXSMM_GEMM_GETENUM_B_UNSIGNED((desc)->datatype) == 0) && \
+    ((desc)->n > 1))
+
+/* BF16 x BF16 GEMM with VNNI-formatted A and BF16/F32 C; selects the tuned BF16 blocking heuristics (N=1: planner) */
+#define LIBXSMM_GENERATOR_GEMM_IS_BF16_VNNI_A(desc) \
+  ((LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC((desc)->datatype)) && \
+    ((desc)->flags & LIBXSMM_GEMM_FLAG_VNNI_A) && \
+    (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC((desc)->datatype) || \
+      LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC((desc)->datatype)) && \
+    ((desc)->n > 1))
+
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_avx512_kloop_kernel( libxsmm_generated_code*            io_generated_code,
                                                                     const libxsmm_gp_reg_mapping*      i_gp_reg_mapping,
                                                                     const libxsmm_micro_kernel_config* i_micro_kernel_config,

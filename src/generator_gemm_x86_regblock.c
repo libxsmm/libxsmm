@@ -10,8 +10,164 @@
 ******************************************************************************/
 #include "generator_gemm_x86_regblock.h"
 #include "generator_gemm_sse_avx_avx2_avx512.h"
+#include "generator_gemm_avx512_microkernel.h"
 #include "generator_x86_instructions.h"
 #include "generator_common_x86.h"
+
+/* --- INT8 VNNI-A blocking heuristics --- */
+/* N-tile ceiling: initial upper bound on N-columns per microkernel.
+ * Register trim loop will reduce this if m_blocks * n + m_blocks + 1 > 32.
+ * Only meaningful for m_blocking=16 (where trim allows up to 30). */
+static inline unsigned int libxsmm_i8_heuristic_max_n_blocking(
+    unsigned int m, unsigned int n, unsigned int k, unsigned int arch)
+{
+  (void)arch;
+  /* N-alignment cap: when N<=64 and M>16, cap n=8 for exact N=64/8=8 trips (zero waste).
+   * With m=32 (trim_n=14), n=8 gives 2*8+3=19<=32 budget OK.
+   * With m=64 (trim_n=6), this cap is irrelevant (trim reduces to 6 anyway).
+   * For N<=48 with M>16: cap=6 aligns with m=64's natural trim (no waste for N=48: 48/6=8). */
+  if (m > 16) {
+    if (n <= 48) {
+      return 6;   /* N=48: 48/6=8 exact trips; N=32: 32/6=6 trips (waste=4, but N small) */
+    } else if (n <= 64) {
+      return 8;   /* N=64: 64/8=8 exact trips, zero waste */
+    }
+  }
+  return 28;
+}
+
+/* Preferred M-tile width in elements (must be multiple of 16).
+ * This is the most consequential parameter: it selects the microkernel path.
+ * 16 -> fsdbcst (n_accs active, up to 30 N-columns, latency hiding via chains)
+ * 32 -> nofsdbcst (2 ZMM rows, up to 14 N-columns, ILP from 2*n accumulators)
+ * 48 -> nofsdbcst (3 ZMM rows, up to 9 N-columns, ILP from 3*n accumulators)
+ * 64 -> nofsdbcst (4 ZMM rows, up to 6 N-columns, ILP from 4*n accumulators)
+ * Actual tile = min(returned_value, m), rounded to multiples of 16. */
+static inline unsigned int libxsmm_i8_heuristic_m_blocking(
+    unsigned int m, unsigned int n, unsigned int k, unsigned int arch)
+{
+  (void)arch;
+  /* Multi-tier m_blocking routing based on N-waste and ILP analysis:
+   *
+   * Tier 1: N<=64, M>16 -> m=32 for N-alignment.
+   *   With m=32, trim_n=14. F2 caps to n=8 (N<=64) or n=6 (N<=48).
+   *   N=64/n=8: 8 exact trips, ILP=2*8=16 chains. Zero waste.
+   *   N=48/n=6: 8 exact trips, ILP=2*6=12 chains. Zero waste.
+   *   Better than m=64 (trim_n=6, N=64: 11 trips, waste=2).
+   *
+   * Tier 2: M=48-96, N>64 -> m=48 for ILP=27 (3*9=27 chains).
+   *   m=48: m_blocks=3, trim_n=9, ILP=27. Better than m=64 (ILP=24).
+   *   For M=48: strips=1, m=32 gives strips=2 (better reuse), but ILP=28.
+   *   For M=65-96: m=48 fits exactly (M/48=1-2 strips). ILP=27>24.
+   *   N%9 waste: N=128->128%9=2, N=256->256%9=4. Acceptable vs m=64's N%6.
+   *   N=128: m=48->ceil(128/9)=15 trips; m=64->ceil(128/6)=22 trips. Fewer trips!
+   *
+   * Tier 3: all others -> m=64 for maximum ILP=24 with Zen 5 native 512-bit.
+   *   m=64 amortises well for large M (many M-strips reuse B-panel).
+   */
+  if (m > 16 && n <= 64) {
+    return 32;  /* N-alignment: F2 will cap n=8 (N<=64) for zero waste */
+  }
+  /* m=48 for M=48-63 and M=80-96 with N>64: ILP=27, fewer N-trips than m=64.
+   * EXCLUDE M=64: m=64 gives 1 full strip (ILP=24), m=48 gives 1 strip + remainder
+   * of 16 (poor amortisation). M=64 is better served by m=64 directly.
+   * EXCLUDE M=65-79: m=48 gives 1 strip + 17-31 remainder (m=32 tail), inconsistent.
+   * For M=48: strips=1 full + 0 remainder. ILP=27 vs m=32 ILP=28 (better N-trips).
+   * For M=80-96: strips=1-2 full. ILP=27 > m=64's 24. */
+  if (((m >= 48 && m < 64) || (m >= 80 && m <= 96)) && n > 64) {
+    return 48;  /* ILP=27 chains, fewer N-trips than m=64 for N=128+ */
+  }
+  return 64;  /* default: widest tile, ILP=24, best for large M */
+}
+/* --- end INT8 VNNI-A blocking heuristics --- */
+
+/* --- BF16 VNNI-A blocking heuristics --- */
+static inline unsigned int libxsmm_bf16_heuristic_gemm_m_blocking(
+    unsigned int m, unsigned int k)
+{
+  if (m == 48)                          return (k <= 64) ? 32 : 64;
+  if (m < 64)                           return 64;
+  if (m % 64 == 48)                     return (k <= 64) ? 32 : 64;
+  if (m % 64 == 0)                      return 64;
+  if (m <= 96 || m > 128)               return 32;
+  return 64;
+}
+
+static inline unsigned int libxsmm_bf16_heuristic_max_n_blocking(
+    unsigned int m, unsigned int n, unsigned int k, unsigned int arch)
+{
+  unsigned int m_blocking, actual, m_blocks, trim_n;
+  (void)arch;
+  if (n == 1)                            return 1;
+  if (m <= 16)                           return 28;
+  if (n < 16)                            return 28;
+  m_blocking = libxsmm_bf16_heuristic_gemm_m_blocking(m, k);
+  actual = (m < m_blocking) ? m : m_blocking;
+  m_blocks = (actual + 15) / 16;
+  trim_n = (31 - m_blocks) / m_blocks;
+  return (trim_n < 28) ? trim_n : 28;
+}
+
+static inline unsigned int libxsmm_bf16_heuristic_m_blocking(
+    unsigned int m, unsigned int n, unsigned int k, unsigned int arch)
+{
+  (void)arch;
+
+  if (n == 1 && m <= 16)                 return 16;
+
+  if (m <= 16) {
+    if (n > 4 && m >= 11 && m <= 15)     return m;
+    return 16;
+  }
+
+  if (n == 1) {
+    if (m >= 64)                         return 64;
+    if (m == 48)                         return 48;
+    return 32;
+  }
+
+  if (n < 16) {
+    if (m == 48 || m >= 64)              return 64;
+    return 32;
+  }
+
+  return libxsmm_bf16_heuristic_gemm_m_blocking(m, k);
+}
+
+/* N blocking after the register fit (trim_n): prefers a divisor of N; 0 keeps trim_n */
+static inline unsigned int libxsmm_bf16_heuristic_n_blocking_override(
+    unsigned int m, unsigned int n, unsigned int k, unsigned int arch,
+    unsigned int trim_n)
+{
+  unsigned int m_blocking, lo, d, n_accs, chains, best_d, best_chains;
+  (void)arch;
+  if (n == 1)                            return 0;
+  if (m <= 16)                           return 0;
+  if (n < 16)                            return 0;
+  m_blocking = libxsmm_bf16_heuristic_gemm_m_blocking(m, k);
+  if (!((m_blocking == 32 || m < m_blocking) && n > trim_n)) return 0;
+  lo = (trim_n >= 2) ? (trim_n / 2) : 1;
+  best_d = 0;
+  best_chains = 0;
+  for (d = lo; d <= trim_n; d++) {
+    if (n % d != 0) continue;
+    if      (d >= 16) n_accs = 1;
+    else if (d >= 11) n_accs = 2;
+    else if (d >= 8)  n_accs = 3;
+    else if (d >= 6)  n_accs = 4;
+    else              n_accs = 5;
+    if (n_accs * d > 31) n_accs = 31 / d;
+    if (n_accs < 1) n_accs = 1;
+    chains = n_accs * d;
+    if (chains > best_chains || (chains == best_chains && d > best_d)) {
+      best_chains = chains;
+      best_d = d;
+    }
+  }
+  if (best_d > 0) return best_d;
+  return 0;
+}
+/* --- end BF16 VNNI-A blocking heuristics --- */
 
 
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_move_ptrs( libxsmm_generated_code*            io_generated_code,
@@ -131,12 +287,17 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_regs_n( const libx
 LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_greedy_n( const libxsmm_x86_rb_kcaps*        i_kcaps,
                                                                         const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                                         const libxsmm_gemm_descriptor*     i_xgemm_desc ) {
-  if ( 0 == i_kcaps->n_fit ) {
-    return i_kcaps->n_cap;
-  } else {
+  unsigned int l_n = i_kcaps->n_cap;
+  if ( 0 != i_kcaps->n_fit ) {
     const unsigned int l_m_first = ( 0 == i_kcaps->m_max ) ? 0 : LIBXSMM_MIN( (unsigned int)i_xgemm_desc->m, i_kcaps->m_max );
-    return libxsmm_generator_gemm_x86_rb_regs_n( &(i_kcaps->reg_greedy), LIBXSMM_UPDIV( l_m_first, i_micro_kernel_config->vector_length ), i_kcaps->n_cap );
+    l_n = libxsmm_generator_gemm_x86_rb_regs_n( &(i_kcaps->reg_greedy), LIBXSMM_UPDIV( l_m_first, i_micro_kernel_config->vector_length ), i_kcaps->n_cap );
   }
+  if ( (0 != i_kcaps->tuned) && LIBXSMM_GENERATOR_GEMM_IS_BF16_VNNI_A( i_xgemm_desc ) ) {
+    const unsigned int l_override = libxsmm_bf16_heuristic_n_blocking_override( (unsigned int)i_xgemm_desc->m, (unsigned int)i_xgemm_desc->n,
+                                                                                (unsigned int)i_xgemm_desc->k, 0, l_n );
+    if ( (l_override >= 1) && (l_override <= l_n) ) l_n = l_override;
+  }
+  return l_n;
 }
 
 
@@ -253,11 +414,15 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_greedy_m( const libxsmm_mi
     LIBXSMM_X86_RB_M( 8, 8 );
   } else if ( (i_arch == LIBXSMM_X86_AVX512_SKX) && ( (LIBXSMM_DATATYPE_I8 == l_ab) || (LIBXSMM_DATATYPE_I16 == l_ab) ) ) {
     LIBXSMM_X86_RB_M( 16, 16 );
+  } else if ( (i_arch >= LIBXSMM_X86_AVX512_CPX) && (i_arch <= LIBXSMM_X86_ALLFEAT) && (LIBXSMM_DATATYPE_I32 == l_c) &&
+              (LIBXSMM_DATATYPE_I8 == l_a) && (LIBXSMM_DATATYPE_I8 == l_b) && (0 != l_vnni_a) ) {
+    /* VNNI: 6 vectors x 4 columns; the flat kernel reserves 8 registers and holds at most 4 vectors */
+    LIBXSMM_X86_RB_M( 96, 16 );
   } else if ( ( ((LIBXSMM_DATATYPE_F16 == l_c) || (LIBXSMM_DATATYPE_F32 == l_c)) && (LIBXSMM_DATATYPE_F16 == l_ab) ) ||
               ( ((LIBXSMM_DATATYPE_F16 == l_c) || (LIBXSMM_DATATYPE_F32 == l_c)) && (LIBXSMM_DATATYPE_F16 == l_b) &&
                 ((LIBXSMM_DATATYPE_I8 == l_a) || (LIBXSMM_DATATYPE_BF8 == l_a)) ) || (0 != l_is_Ai4_Bf16) ) {
     if ( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype ) ) {
-      if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SPR ) ) {
+      if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( LIBXSMM_X86_HAS_AVX512_FP16(i_arch) ) ) {
         LIBXSMM_X86_RB_M( 128, 32 );
       } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SKX ) ) {
         LIBXSMM_X86_RB_M( 64, 16 );
@@ -424,11 +589,11 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_lp_caps( libxsmm_generated
     }
   } else {
     /* AVX-512: same kernel selection as libxsmm_generator_gemm_avx512_kloop_kernel; the greedy register formula holds */
-    const unsigned int l_bf16_emu = ( (LIBXSMM_DATATYPE_BF16 == l_ab) && (LIBXSMM_X86_AVX512_CPX != l_arch) && (LIBXSMM_X86_AVX512_NVL != l_arch) &&
+    const unsigned int l_bf16_emu = ( (LIBXSMM_DATATYPE_BF16 == l_ab) && (LIBXSMM_X86_AVX512_CPX != l_arch) && (LIBXSMM_X86_AVX512_ZEN6 != l_arch) && (LIBXSMM_X86_AVX512_NVL != l_arch) &&
                                       (LIBXSMM_X86_AVX512_VL256_CPX != l_arch) && (LIBXSMM_X86_AVX512_VL256_NVL != l_arch) ) ? 1 : 0;
     const unsigned int l_i8_emu = ( (0 != l_i8_uu_ss) && (LIBXSMM_X86_AVX512_NVL != l_arch) && (LIBXSMM_X86_AVX512_VL256_NVL != l_arch) ) ? 1 : 0;
     /* as l_is_not_cpx_bf16 of the kloop kernel: BF16 VNNI uses the broadcast-operand kernel on CPX/NVL (VL512) only */
-    const unsigned int l_bf16_vnni_nobcst = ( (LIBXSMM_DATATYPE_BF16 == l_ab) && (0 != l_vnni_a) && (LIBXSMM_X86_AVX512_CPX != l_arch) &&
+    const unsigned int l_bf16_vnni_nobcst = ( (LIBXSMM_DATATYPE_BF16 == l_ab) && (0 != l_vnni_a) && (LIBXSMM_X86_AVX512_CPX != l_arch) && (LIBXSMM_X86_AVX512_ZEN6 != l_arch) &&
                                               (LIBXSMM_X86_AVX512_NVL != l_arch) ) ? 1 : 0;
     if ( 0 != l_is_quant ) {
       /* dequantization of A per vector */
@@ -446,7 +611,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_lp_caps( libxsmm_generated
       io_kcaps->passes = (0 != l_skx) ? 0.5 : 2.0;
     }
     io_kcaps->fsdbcst = ( (0 == l_is_quant) && (0 == l_is_Ai8_Bf16) && (0 == l_i8_uu_ss) && (0 == l_is_flat) &&
-                          !((LIBXSMM_DATATYPE_F16 == l_a) && (LIBXSMM_DATATYPE_F16 == l_b)) &&
+                          ( !((LIBXSMM_DATATYPE_F16 == l_a) && (LIBXSMM_DATATYPE_F16 == l_b)) || (libxsmm_x86_is_f16_native_bcst_gemm( l_arch, i_xgemm_desc ) != 0) ) &&
                           !((LIBXSMM_DATATYPE_BF8 == l_a) && (LIBXSMM_DATATYPE_F16 == l_b)) && (LIBXSMM_DATATYPE_BF8 != l_ab) &&
                           (0 == l_bf16_vnni_nobcst) && (libxsmm_is_runtime_set_ld_gemm( i_xgemm_desc ) == 0) ) ? 1 : 0;
   }
@@ -526,6 +691,20 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_get_kcaps( libxsmm_generat
     o_kcaps->kind = LIBXSMM_X86_RB_KIND_FP;
   } else {
     libxsmm_generator_gemm_x86_rb_lp_caps( io_generated_code, i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, o_kcaps );
+  }
+
+  /* tuned INT8/BF16 VNNI-A blocking: overrides the greedy limits (after lp_caps, which derives the limits of forced plans) */
+  if ( (l_arch >= LIBXSMM_X86_AVX512_VL256_SKX) && (l_arch <= LIBXSMM_X86_ALLFEAT) &&
+       (LIBXSMM_GENERATOR_GEMM_IS_U8S8_VNNI_A( i_xgemm_desc ) || LIBXSMM_GENERATOR_GEMM_IS_BF16_VNNI_A( i_xgemm_desc )) ) {
+    const unsigned int l_m = (unsigned int)i_xgemm_desc->m, l_n = (unsigned int)i_xgemm_desc->n, l_k = (unsigned int)i_xgemm_desc->k;
+    const unsigned int l_i8 = LIBXSMM_GENERATOR_GEMM_IS_U8S8_VNNI_A( i_xgemm_desc ) ? 1 : 0;
+    o_kcaps->tuned = 1;
+    o_kcaps->n_cap = ( 0 != l_i8 ) ? libxsmm_i8_heuristic_max_n_blocking( l_m, l_n, l_k, l_arch ) : libxsmm_bf16_heuristic_max_n_blocking( l_m, l_n, l_k, l_arch );
+    o_kcaps->n_fit = ( 3 < o_kcaps->n_cap ) ? 1 : 0;
+    /* M: only the default 4x16 blocking; not the 96 rows of I32 output, SKX, VL256, and the ACE tile kernels */
+    if ( (l_arch >= LIBXSMM_X86_AVX512_SKX) && (l_arch < LIBXSMM_X86_AVX512_ACE1) && (64 == o_kcaps->m_max) && (16 == o_kcaps->m_nomask) ) {
+      o_kcaps->m_max = ( 0 != l_i8 ) ? libxsmm_i8_heuristic_m_blocking( l_m, l_n, l_k, l_arch ) : libxsmm_bf16_heuristic_m_blocking( l_m, l_n, l_k, l_arch );
+    }
   }
   LIBXSMM_UNUSED( l_c );
 }
@@ -938,6 +1117,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
   libxsmm_x86_rb_plan l_legacy, l_tmp;
   double l_legacy_cost[LIBXSMM_X86_RB_MAX_UARCH];
   libxsmm_x86_rb_strip l_best[2], l_cand[2];
+  const unsigned int l_f16_bcst = libxsmm_x86_is_f16_native_bcst_gemm( i_arch, i_xgemm_desc );
   unsigned int l_n_best = 0, l_mv, l_max_vecs, l_n_uarch, l_u, l_t;
   double l_best_score = -1.0;
 
@@ -959,6 +1139,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
     if ( LIBXSMM_X86_RB_KIND_LP == i_kcaps->kind ) {
       l_uarchs[l_u].max_vecs = i_kcaps->max_vecs; l_uarchs[l_u].max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; l_uarchs[l_u].areg_max_vecs = 0;
     }
+    /* native F16 on Zen6: single-vector blocks keep their rate when A streams from L2 (64x1, 128x1 up to K=1024) */
+    if ( 0 != l_f16_bcst ) l_uarchs[l_u].a_l2 = 1.0;
   }
   l_max_vecs = l_uarch->max_vecs;
   if ( (LIBXSMM_X86_RB_ISA_SSE == l_uarch->isa) && (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ) {
@@ -994,6 +1176,11 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
     }
   }
 
+  /* tuned INT8/BF16 VNNI-A kernels: the heuristics define the plan, the cost model is not consulted */
+  if ( 0 != i_kcaps->tuned ) {
+    return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_kcaps, i_xgemm_desc, i_n_N, i_n_n );
+  }
+
   if ( libxsmm_generator_gemm_x86_rb_plan_legacy( &l_legacy, i_kcaps, i_xgemm_desc, i_n_N, i_n_n ) != 0 ) {
     return libxsmm_generator_gemm_x86_rb_plan_legacy( o_plan, i_kcaps, i_xgemm_desc, i_n_N, i_n_n );
   }
@@ -1015,6 +1202,9 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
       /* K=1: single-vector AVX-512 strips load every B element once per FMA (BR16 9x23x1, 15x28x1: Zen5 0.74x, EMR 0.94x) */
       if ( (1 == l_mv) && (l_m > l_vlen) && (1 == i_xgemm_desc->k) &&
            ((LIBXSMM_X86_RB_ISA_VL512 == l_uarch->isa) || (LIBXSMM_X86_RB_ISA_VL256 == l_uarch->isa)) ) continue;
+      /* native F16 on Zen6: for short K the FMA latency overlaps with the next tile or call, single-vector strips only add
+         loads and tile overhead (64x1x32: 0.75x); from K=64 (masked remainder: 128) on their accumulator sets win (64x1x512: 1.7x) */
+      if ( (1 == l_mv) && (l_m > l_vlen) && (0 != l_f16_bcst) && ((( 0 == (l_m % l_vlen) ) ? 64u : 128u) > i_xgemm_desc->k) ) continue;
       for ( l_s = 0; l_s < l_n_cand; ++l_s ) {
         libxsmm_generator_gemm_x86_rb_strip_best_n( &l_uarchs[l_u], i_xgemm_desc, l_vlen, &(l_cand[l_s]) );
       }

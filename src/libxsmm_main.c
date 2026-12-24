@@ -1594,6 +1594,7 @@ LIBXSMM_API void libxsmm_set_target_archid(int id)
     case LIBXSMM_X86_AVX512_GNR:
     case LIBXSMM_X86_AVX512_SPR:
     case LIBXSMM_X86_AVX512_NVL:
+    case LIBXSMM_X86_AVX512_ZEN6:
     case LIBXSMM_X86_AVX512_CPX:
     case LIBXSMM_X86_AVX512_CLX:
     case LIBXSMM_X86_AVX512_SKX:

@@ -15,6 +15,10 @@
 #include "libxsmm_matrixeqn.h"
 #include "libxsmm_main.h"
 
+/* targets with native F16 arithmetic (VFMADD231PH, VADDPH) in the GEMM kernels; ZEN6 has it without AMX */
+#define LIBXSMM_X86_HAS_AVX512_FP16(ARCH) \
+  ( ((ARCH) >= LIBXSMM_X86_AVX512_SPR) || ((ARCH) == LIBXSMM_X86_AVX512_ZEN6) )
+
 /* TODO: check if we want to use enums here? Has this implications in the encoder? */
 /* defining register mappings */
 #define LIBXSMM_X86_GP_REG_RAX               0

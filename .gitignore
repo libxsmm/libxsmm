@@ -98,3 +98,6 @@ _*.txt
 *.trace
 *.dump
 *.asm
+
+build
+.codex

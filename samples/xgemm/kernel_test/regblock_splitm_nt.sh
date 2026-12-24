@@ -30,7 +30,7 @@ ARCH=$(${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel" F32 F32 F32 F32 "${PROBE}" 1 1
 # AVX512_SKX..ACE2; not VL128 and not ACE2_HPC (F32/F64 outer products)
 ELIGIBLE=0
 if [ "${ARCH}" ] && { { [ "${ARCH}" -ge 1003 ] && [ "${ARCH}" -le 1008 ]; } || { [ "${ARCH}" -ge 1051 ] && [ "${ARCH}" -le 1054 ]; } || \
-                      { [ "${ARCH}" -ge 1101 ] && [ "${ARCH}" -le 1109 ]; }; }; then
+                      { [ "${ARCH}" -ge 1101 ] && [ "${ARCH}" -le 1110 ]; }; }; then
   ELIGIBLE=1
 fi
 echo "x86 GEMM target: ${ARCH:-none}, register blocking planner: $([ "1" = "${ELIGIBLE}" ] && echo yes || echo no)"

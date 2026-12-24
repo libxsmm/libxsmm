@@ -108,6 +108,7 @@ typedef struct libxsmm_x86_rb_kcaps {
   unsigned int n_fit;       /* greedy N blocking: n_cap is reduced by reg_greedy for the first M block */
   libxsmm_x86_rb_regs reg_greedy;
   unsigned int kind;        /* LIBXSMM_X86_RB_KIND_* */
+  unsigned int tuned;       /* m_max/n_cap come from the INT8/BF16 VNNI-A heuristics (AVX-512), the planner keeps them */
   /* LP kind: planner limits and cost per microkernel step (one VNNI pack of K) */
   libxsmm_x86_rb_regs reg_plan;
   unsigned int max_vecs;    /* largest M block in vectors */

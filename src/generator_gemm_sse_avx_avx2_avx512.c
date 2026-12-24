@@ -26,6 +26,59 @@
 #include "generator_mateltwise_transform_common.h"
 #include "generator_gemm_x86_regblock.h"
 
+/* --- INT8/BF16 VNNI-A K-unroll heuristics (M/N blocking: generator_gemm_x86_regblock.c) --- */
+/* K-loop unroll depth: returns base values (caller multiplies by 4 for I8 VNNI).
+ * k_threshold controls full-unroll cutoff: if K <= (threshold+1)*4-1, no loop branch.
+ * Higher base = deeper unroll = more VPDPBUSD per loop body = better amortisation.
+ * Also sets n_accs ceiling: n_accs <= base value (on fsdbcst path). */
+static inline void libxsmm_i8_heuristic_k_blocking(
+    unsigned int m, unsigned int n, unsigned int k, unsigned int arch,
+    unsigned int* o_k_blocking, unsigned int* o_k_threshold)
+{
+  (void)arch;
+  /* K-threshold tuning: for small K, increase threshold to allow full unroll.
+   * k_threshold=31 -> effective threshold = (31+1)*4-1 = 127, so K<=128 fully unrolled.
+   * This eliminates loop-branch overhead for the many K=128 shapes in the benchmark.
+   * For large K (>=512), keep k_threshold=23 to avoid I-cache bloat. */
+  *o_k_blocking  = 4;
+  if (k <= 128) {
+    *o_k_threshold = 31;  /* full unroll for K<=128: no loop branch overhead */
+  } else {
+    *o_k_threshold = 23;  /* standard for K>128 */
+  }
+}
+
+static inline void libxsmm_bf16_heuristic_k_blocking(
+    unsigned int m, unsigned int n, unsigned int k, unsigned int arch,
+    unsigned int* o_k_blocking, unsigned int* o_k_threshold)
+{
+  (void)arch;
+
+  if (n == 1 && m <= 16 && k <= 128) {
+    *o_k_blocking = 2;
+    *o_k_threshold = k / 2;
+    return;
+  }
+
+  *o_k_blocking = 4;
+
+  if (n == 1) {
+    if (m <= 16)                        { *o_k_threshold = 62; return; }
+    if (m >= 64 && k <= 64)             { *o_k_threshold = 62; return; }
+    *o_k_threshold = 23;
+    return;
+  }
+
+  if (m <= 16) {
+    if (n <= 4)                         { *o_k_threshold = 62; return; }
+    *o_k_threshold = 23;
+    return;
+  }
+
+  *o_k_threshold = 23;
+}
+/* --- end INT8/BF16 VNNI-A K-unroll heuristics --- */
+
 
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel_wrapper( libxsmm_generated_code*        io_generated_code,
                                                                                    const libxsmm_gemm_descriptor* i_xgemm_desc       ) {
@@ -716,6 +769,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
   if ( (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc->datatype )) &&
          ((l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) > 0) &&
          (io_generated_code->arch != LIBXSMM_X86_AVX512_CPX) &&
+         (io_generated_code->arch != LIBXSMM_X86_AVX512_ZEN6) &&
          (io_generated_code->arch != LIBXSMM_X86_AVX512_NVL) &&
          (io_generated_code->arch >= LIBXSMM_X86_AVX512_VL256_SKX) &&
          (libxsmm_generator_gemm_avx512_use_ace(io_generated_code, i_xgemm_desc) == 0) &&
@@ -1003,7 +1057,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
                                 0x0000, 0x3C00, 0x4000, 0x4200, 0x4400, 0x4500, 0x4600, 0x4700, 0x4800, 0x4880, 0x4900, 0x4980, 0x4a00, 0x4a80, 0x4b00, 0x4b80};
       unsigned short signed_lut[32] = {0x0000, 0x3C00, 0x4000, 0x4200, 0x4400, 0x4500, 0x4600, 0x4700, 0xc800, 0xc700, 0xc600, 0xc500, 0xc400, 0xc200, 0xc000, 0xbc00,
                                        0x0000, 0x3C00, 0x4000, 0x4200, 0x4400, 0x4500, 0x4600, 0x4700, 0xc800, 0xc700, 0xc600, 0xc500, 0xc400, 0xc200, 0xc000, 0xbc00};
-      if ( LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype) || io_generated_code->arch < LIBXSMM_X86_AVX512_SPR ) {
+      if ( LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype) || !LIBXSMM_X86_HAS_AVX512_FP16(io_generated_code->arch) ) {
         libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code,  (const unsigned char *) ((LIBXSMM_GEMM_GETENUM_A_UNSIGNED(i_xgemm_desc->datatype) > 0) ? lut_f32 : signed_lut_f32), "my_lut", 'z', 0 );
       } else {
         libxsmm_x86_instruction_full_vec_load_of_constants ( io_generated_code,  (const unsigned char *) ((LIBXSMM_GEMM_GETENUM_A_UNSIGNED(i_xgemm_desc->datatype) > 0) ? lut : signed_lut), "my_lut", 'z', 0 );
@@ -1228,7 +1282,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
           LIBXSMM_X86_GP_REG_UNDEF, 0, 0,
           l_micro_kernel_config.vector_name,
           (l_is_Ai4_Bf16_gemm > 0) ? 2 : 0, 0, 1, 0 );
-      if ( LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_COMP_PREC( l_xgemm_desc->datatype) || io_generated_code->arch < LIBXSMM_X86_AVX512_SPR ) {
+      if ( LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_COMP_PREC( l_xgemm_desc->datatype) || !LIBXSMM_X86_HAS_AVX512_FP16(io_generated_code->arch) ) {
         char vname_cvt = (l_micro_kernel_config.vector_name == 'y') ? 'z' : ((l_micro_kernel_config.vector_name == 'x') ? 'y' : 'z');
         libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, vname_cvt, (l_is_Ai4_Bf16_gemm > 0) ? 2 : 0, (l_is_Ai4_Bf16_gemm > 0) ? 2 : 0 );
       }
@@ -1322,7 +1376,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
             unsigned int l_is_Ai8_Bf16_gemm = ( ( LIBXSMM_DATATYPE_I8  == LIBXSMM_GEMM_GETENUM_A_PREC( l_xgemm_desc->datatype ) ) && ( LIBXSMM_DATATYPE_F16  == LIBXSMM_GEMM_GETENUM_B_PREC( l_xgemm_desc->datatype ) ) )  ? 1 : 0;
             unsigned int l_is_Abf8_Bf16_gemm = ( ( LIBXSMM_DATATYPE_BF8  == LIBXSMM_GEMM_GETENUM_A_PREC( l_xgemm_desc->datatype ) ) && ( LIBXSMM_DATATYPE_F16  == LIBXSMM_GEMM_GETENUM_B_PREC( l_xgemm_desc->datatype ) ) ) ? 1 : 0;
             unsigned int l_is_Af16_Bf16_gemm = ( ( LIBXSMM_DATATYPE_F16  == LIBXSMM_GEMM_GETENUM_A_PREC( l_xgemm_desc->datatype ) ) && ( LIBXSMM_DATATYPE_F16  == LIBXSMM_GEMM_GETENUM_B_PREC( l_xgemm_desc->datatype ) )) ? 1 : 0;
-            unsigned int l_is_compute_f16_gemm = ((l_is_Ai8_Bf16_gemm > 0 || l_is_Abf8_Bf16_gemm > 0 || l_is_Af16_Bf16_gemm > 0 || l_is_Ai4_Bf16_gemm > 0) && ( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( l_xgemm_desc->datatype) && ( io_generated_code->arch >= LIBXSMM_X86_AVX512_SPR ) )) ? 1 : 0;
+            unsigned int l_is_compute_f16_gemm = ((l_is_Ai8_Bf16_gemm > 0 || l_is_Abf8_Bf16_gemm > 0 || l_is_Af16_Bf16_gemm > 0 || l_is_Ai4_Bf16_gemm > 0) && ( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( l_xgemm_desc->datatype) && ( LIBXSMM_X86_HAS_AVX512_FP16(io_generated_code->arch) ) )) ? 1 : 0;
             libxsmm_generator_initialize_avx512_mask( io_generated_code, i_gp_reg_mapping->gp_reg_help_1, LIBXSMM_X86_AVX512_MASK, l_mask_count, (libxsmm_datatype) ((l_is_compute_f16_gemm > 0) ? LIBXSMM_DATATYPE_F16 : LIBXSMM_DATATYPE_I32) );
             if (l_is_compute_f16_gemm > 0 && LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc->datatype )) {
               /* Adjust mask for C handling */
@@ -1840,6 +1894,18 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kloop( libxsm
   /* a very simple k unrolling model */
   l_k_blocking = 4;
   l_k_threshold = 23;
+  if ( LIBXSMM_GENERATOR_GEMM_IS_U8S8_VNNI_A(i_xgemm_desc) ) {
+    libxsmm_i8_heuristic_k_blocking(
+        (unsigned int)i_xgemm_desc->m, (unsigned int)i_xgemm_desc->n,
+        (unsigned int)i_xgemm_desc->k, io_generated_code->arch,
+        &l_k_blocking, &l_k_threshold);
+  }
+  if ( LIBXSMM_GENERATOR_GEMM_IS_BF16_VNNI_A(i_xgemm_desc) ) {
+    libxsmm_bf16_heuristic_k_blocking(
+        (unsigned int)i_xgemm_desc->m, (unsigned int)i_xgemm_desc->n,
+        (unsigned int)i_xgemm_desc->k, io_generated_code->arch,
+        &l_k_blocking, &l_k_threshold);
+  }
 
   /* VNNI kernel should maintain the same amount of unrolled instructions */
   if ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == LIBXSMM_GEMM_FLAG_VNNI_A ) {
