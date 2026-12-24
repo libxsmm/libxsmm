@@ -28,11 +28,15 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_aarch64_rb_move_ptrs( libxsmm_gen
                                                                      unsigned int                       i_a_vnni_factor,
                                                                      int                                i_rows,
                                                                      int                                i_cols ) {
-  const long long l_ptr[3] = { (long long)i_rows * i_micro_kernel_config->datatype_size_in * i_a_vnni_factor,
-                               (long long)i_cols * i_xgemm_desc->ldb * i_micro_kernel_config->datatype_size_in,
-                               ((long long)i_rows + (long long)i_cols * i_xgemm_desc->ldc) * i_micro_kernel_config->datatype_size_out };
-  const unsigned int l_reg[3] = { i_gp_reg_mapping->gp_reg_a, i_gp_reg_mapping->gp_reg_b, i_gp_reg_mapping->gp_reg_c };
+  long long l_ptr[3];
+  unsigned int l_reg[3];
   unsigned int l_i;
+  l_ptr[0] = (long long)i_rows * i_micro_kernel_config->datatype_size_in * i_a_vnni_factor;
+  l_ptr[1] = (long long)i_cols * i_xgemm_desc->ldb * i_micro_kernel_config->datatype_size_in;
+  l_ptr[2] = ((long long)i_rows + (long long)i_cols * i_xgemm_desc->ldc) * i_micro_kernel_config->datatype_size_out;
+  l_reg[0] = i_gp_reg_mapping->gp_reg_a;
+  l_reg[1] = i_gp_reg_mapping->gp_reg_b;
+  l_reg[2] = i_gp_reg_mapping->gp_reg_c;
   for ( l_i = 0; l_i < 3; ++l_i ) {
     if ( 0 != l_ptr[l_i] ) {
       libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, (0 < l_ptr[l_i]) ? LIBXSMM_AARCH64_INSTR_GP_META_ADD : LIBXSMM_AARCH64_INSTR_GP_META_SUB,
@@ -126,14 +130,13 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_aarch64_rb_get_kcaps( unsigned in
     o_kcaps->l_m = 1.0; o_kcaps->l_n = 1.0; o_kcaps->u_m = 1.0; o_kcaps->u_n = 1.0; o_kcaps->c_m = 1.0; o_kcaps->c_n = 1.0; \
     o_kcaps->i_m = 0.0; o_kcaps->i_n = 1.0; o_kcaps->ci_m = 0.0; \
   } while (0)
-/* BFMMLA/SMMLA (register map packed by the planner: B 0..2p-1, A pair, accumulators 2 per A register pair and column pair);
-   MMLAs, B zips and A loads/pointer updates do not overlap: V1 tiles (cycles per K step) fit 0.3 per accumulator,
-   0.45 per B column, 1.25 per A unit (sum, BF16 and I8) */
+/* BFMMLA/SMMLA (register map packed by the planner: B 0..2p-1, A pair, accumulators 2 per A register pair and column pair;
+   A and B addressed without increment chains); the tile time is the sum of per-core costs (uarch mmla_acc/m/n) */
 #define LIBXSMM_AARCH64_RB_MMLA_CAPS(KPACK) do { \
     o_kcaps->kind = LIBXSMM_AARCH64_RB_KIND_MMLA; o_kcaps->k_pack = (KPACK); o_kcaps->max_vecs = 4; o_kcaps->n_hard = 14; \
     o_kcaps->m_unit = ( (i_arch == LIBXSMM_AARCH64_SVE256) || (i_arch == LIBXSMM_AARCH64_NEOV1) ) ? 8 : 4; \
-    o_kcaps->l_m = 2.0; o_kcaps->l_n = 1.0; o_kcaps->u_m = 1.0; o_kcaps->u_n = 1.5; o_kcaps->c_m = 1.0; o_kcaps->c_n = 1.0; \
-    o_kcaps->u_mn = 0.5; o_kcaps->v_m = 2.1; o_kcaps->v_n = 0.77; \
+    o_kcaps->l_m = 2.0; o_kcaps->l_n = 1.0; o_kcaps->u_n = 1.5; \
+    o_kcaps->u_mn = 0.5; \
   } while (0)
   if ( ((LIBXSMM_DATATYPE_F32 == l_ab) || (LIBXSMM_DATATYPE_F64 == l_ab)) && (l_ab == l_c) &&
        (l_ab == (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc_opa->datatype )) && (0 == l_vnni_a) ) {
@@ -153,6 +156,10 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_aarch64_rb_get_kcaps( unsigned in
               ((LIBXSMM_DATATYPE_F32 == l_c) || (LIBXSMM_DATATYPE_BF16 == l_c)) ) {
     if ( 0 != i_use_mmla ) {
       LIBXSMM_AARCH64_RB_MMLA_CAPS( 4 );
+      if ( 0 == libxsmm_generator_gemm_aarch64_bfmmla_iaddr( i_arch ) ) {
+        /* historic pointer increments (Neoverse V2 r0p0, see the kernel); dropping their cost lost 11% (Grace) */
+        o_kcaps->u_m = 1.0; o_kcaps->c_m = 1.0; o_kcaps->c_n = 1.0;
+      }
     } else {
       /* BFDOT on VNNI2 A */
       LIBXSMM_AARCH64_RB_SVE_CAPS( 2 );
@@ -187,7 +194,10 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_aarch64_rb_get_uarch( unsigned in
   memset( o_uarch, 0, sizeof(*o_uarch) );
   /* Neoverse V2: 4x128-bit FMA, accumulator forwarding (2.25 cycles per dependent step), 2 loads per cycle, 64 KB L1 */
   o_uarch->fma_ipc = 4.0; o_uarch->fma_lat = 2.25; o_uarch->add_lat = 1.0; o_uarch->ld_ipc = 2.0; o_uarch->width = 5.0;
-  o_uarch->mmla_ipc = 2.0; o_uarch->mmla_lat = 5.0; o_uarch->ld_l2 = 1.0; o_uarch->l1_total = 65536.0;
+  /* MMLA tiles (cycles per K step, sum of MMLAs, B zips and A loads); Grace tile fits (BFMMLA 0.37 per accumulator,
+     4.4 cycles latency, 0.22 per column) chose 12+6 instead of 16+2 rows (BF16 18x15x68 0.83x): kept the V1-like set */
+  o_uarch->mmla_acc = 0.25; o_uarch->mmla_m = 1.05; o_uarch->mmla_n = 0.385; o_uarch->mmla_lat = 5.0;
+  o_uarch->ld_l2 = 1.0; o_uarch->l1_total = 65536.0;
   o_uarch->c_per_acc = 1.5; o_uarch->tile_const = 15.0; o_uarch->mask_ops = 2.0;
   o_uarch->l1_bytes = 49152.0; o_uarch->a_l2 = 4.0; o_uarch->br_const = 3.0; o_uarch->line = 64.0;
   if ( (i_model_arch == LIBXSMM_AARCH64_APPL_M1) || (i_model_arch == LIBXSMM_AARCH64_APPL_M4) ) {
@@ -199,7 +209,8 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_aarch64_rb_get_uarch( unsigned in
     /* Neoverse V1: 2x256-bit FMA, broadcast loads ~1.5 per cycle (0.7 from L2); A re-streamed from L2 per N block
        (F64 84x5x15 with 7-vector M blocks and two N blocks 0.6x) */
     o_uarch->fma_ipc = 2.0; o_uarch->fma_lat = 2.5; o_uarch->ld_ipc = 1.5; o_uarch->ld_l2 = 0.7; o_uarch->width = 5.0;
-    o_uarch->mmla_ipc = 1.7; o_uarch->mmla_lat = 3.0;
+    /* V1 MMLA tiles (BF16 and I8): 0.39 per accumulator, 0.85 per A unit, 0.33 per column */
+    o_uarch->mmla_acc = 0.39; o_uarch->mmla_m = 0.85; o_uarch->mmla_n = 0.33; o_uarch->mmla_lat = 3.0;
     o_uarch->a_l2 = 5.0;
   }
 }
@@ -235,8 +246,10 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_aarch64_rb_a_lines( const libxs
                                                                      unsigned int                    i_n ) {
   const double l_col = (double)i_xgemm_desc->lda * i_kcaps->a_bytes; /* bytes of A per microkernel step */
   const double l_bytes = (double)i_m_block * i_kcaps->a_bytes;
+  /* MMLA: no one-line floor (BF16 37x2x92: 32+5 rows 1.2x faster than 24+13) */
+  const double l_floor = ( (i_n > 1) && (LIBXSMM_AARCH64_RB_KIND_MMLA != i_kcaps->kind) ) ? 1.0 : 0.0;
   if ( l_col / (double)i_kcaps->k_pack * (double)i_xgemm_desc->k * libxsmm_generator_gemm_aarch64_rb_batches( i_xgemm_desc ) <= i_uarch->l1_bytes ) return 0.0;
-  return LIBXSMM_MIN( LIBXSMM_MAX( (i_n > 1) ? 1.0 : 0.0, l_bytes / i_uarch->line ), l_col / i_uarch->line );
+  return LIBXSMM_MIN( LIBXSMM_MAX( l_floor, l_bytes / i_uarch->line ), l_col / i_uarch->line );
 }
 
 
@@ -268,7 +281,7 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_aarch64_rb_tile_cost( const lib
                             i_kcaps->a_bytes / (double)i_kcaps->k_pack * l_batches;
   const double l_ld_b = ( (1 < i_m_tiles) && (l_ab_bytes > i_uarch->l1_total) ) ? i_uarch->ld_l2 : i_uarch->ld_ipc;
   double l_t = ( LIBXSMM_AARCH64_RB_KIND_MMLA == i_kcaps->kind )
-             ? (l_fma + i_kcaps->v_m * (double)l_m + i_kcaps->v_n * l_n) / i_uarch->mmla_ipc : l_fma / i_uarch->fma_ipc;
+             ? (i_uarch->mmla_acc * l_accs + i_uarch->mmla_m * (double)l_m + i_uarch->mmla_n * l_n) : l_fma / i_uarch->fma_ipc;
   l_t = LIBXSMM_MAX( l_t, i_kcaps->l_m * (double)l_m / i_uarch->ld_ipc + i_kcaps->l_n * l_n / l_ld_b );
   l_t = LIBXSMM_MAX( l_t, (LIBXSMM_AARCH64_RB_KIND_MMLA == i_kcaps->kind) ? i_uarch->mmla_lat : i_uarch->fma_lat );
   l_t = LIBXSMM_MAX( l_t, l_chain );

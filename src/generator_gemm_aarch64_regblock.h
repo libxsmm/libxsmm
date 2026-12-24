@@ -67,7 +67,6 @@ typedef struct libxsmm_aarch64_rb_kcaps {
   double c_m, c_n;        /* historic code: serial pointer increments per A unit, per B column (one chain per K step) */
   double i_m, i_n;        /* IADDR variant: other ops per A unit, per B column (instead of u_m, u_n) */
   double ci_m;            /* IADDR variant: serial pointer increments per A unit */
-  double v_m, v_n;        /* MMLA: vector pipe slots per A unit and per B column besides the MMLAs */
   double a_bytes;         /* bytes of A per row and microkernel step */
 } libxsmm_aarch64_rb_kcaps;
 
@@ -75,7 +74,7 @@ typedef struct libxsmm_aarch64_rb_kcaps {
 typedef struct libxsmm_aarch64_rb_uarch {
   double fma_ipc;     /* vector FMAs (dot, MMLA) per cycle */
   double fma_lat;     /* FMA latency */
-  double mmla_ipc;    /* MMLA instructions per cycle */
+  double mmla_acc, mmla_m, mmla_n; /* MMLA tile: cycles per K step per accumulator, A unit, B column (sum) */
   double mmla_lat;    /* MMLA latency (dependent accumulation) */
   double add_lat;     /* latency of a pointer increment (chains of the historic SVE/ADOT code) */
   double ld_ipc;      /* vector loads per cycle */
