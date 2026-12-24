@@ -7,7 +7,7 @@
 # Further information: https://github.com/libxsmm/libxsmm/                    #
 # SPDX-License-Identifier: BSD-3-Clause                                       #
 ###############################################################################
-"""Reports of br_sweep.sh results (<dir>/{F32,F64}/*.txt, lines "M N K count gf_base gf_new new/base jit_base
+"""Reports of br_sweep.sh results (<dir>/<prec>/*.txt, lines "M N K count gf_base gf_new new/base jit_base
 jit_new ok_base ok_new"; new/base > 1: new faster).
 
   report.py summary <dir>               geomean, error and threshold counts, where the slow shapes cluster, worst 30
@@ -19,6 +19,8 @@ import glob
 import math
 import os
 import sys
+
+PRECS = ("F32", "F64", "BF16", "U8I8", "F16", "F16V")
 
 
 def load(path, prec):
@@ -49,7 +51,7 @@ def bucket_k(k):
 
 
 def summary(path):
-    for prec in ("F32", "F64"):
+    for prec in PRECS:
         res = load(path, prec)
         if not res:
             continue
@@ -75,7 +77,7 @@ def summary(path):
 
 
 def compare(path_a, path_b):
-    for prec in ("F32", "F64"):
+    for prec in PRECS:
         a, b = load(path_a, prec), load(path_b, prec)
         keys = [s for s in a if s in b and a[s][1] and b[s][1]]
         if not keys:
@@ -92,7 +94,7 @@ def compare(path_a, path_b):
 
 
 def h2h(path, ref_path):
-    for prec in ("F32", "F64"):
+    for prec in PRECS:
         h, ref = load(path, prec), load(ref_path, prec)
         if not h:
             continue
