@@ -45,7 +45,9 @@ for K in ${KS}; do
 done
 run_tile() { # "m n k": one shape, forced plan
   local M=$1 N=$2 K=$3
-  echo "$((M * VL)) $((N * NB)) ${K}" | LIBXSMM_AARCH64_GEMM_RB_PLAN="$((M * VL))x${N}" "${TMP}/br_sweep" "${LIB}" "${LIB}" - \
+  # explicit NMAX/KMAX: list mode drops shapes above 100 (e.g., 14-column MMLA tiles with TS_NB=8)
+  echo "$((M * VL)) $((N * NB)) ${K}" | LIBXSMM_AARCH64_GEMM_RB_PLAN="$((M * VL))x${N}" \
+    "${TMP}/br_sweep" "${LIB}" "${LIB}" - "$((N * NB))" "${K}" \
     | awk -v m="${M}" -v n="${N}" 'NF == 11 { print m, n, $1, $2, $3, $6, $10 }'
 }
 export -f run_tile; export VL NB
