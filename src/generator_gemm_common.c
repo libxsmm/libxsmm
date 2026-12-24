@@ -6899,6 +6899,64 @@ void libxsmm_generator_gemm_store_C_ace( libxsmm_generated_code*             io_
     l_n_advance[3] = 48;
   }
 
+
+  int l_direct_ace2_vnni_c =
+    (io_generated_code->arch >= LIBXSMM_X86_AVX512_ACE2) &&
+    (libxsmm_generator_gemm_avx512_use_ace(io_generated_code, i_xgemm_desc) != 0) &&
+    (i_micro_kernel_config->vnni_format_C > 0) &&
+    ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BETA_0) != 0) &&
+    ((LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype)) ||
+     (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype))) &&
+    (i_xgemm_desc->m % 16 == 0) && (i_xgemm_desc->n % 16 == 0) &&
+    (l_fuse_colbias == 0) &&
+    (i_micro_kernel_config->fused_eltwise == 0) &&
+    (i_micro_kernel_config->fused_relu_nobitmask == 0) &&
+    (i_micro_kernel_config->fused_relu == 0) &&
+    (i_micro_kernel_config->fused_sigmoid == 0) &&
+    (libxsmm_generator_gemm_use_vnnild_unpck_A_bf16(io_generated_code, i_xgemm_desc) == 0) &&
+    (libxsmm_generator_gemm_use_vnnild_unpck_A_fp8(io_generated_code, i_xgemm_desc) == 0) &&
+    (libxsmm_generator_gemm_use_vnnild_unpck_B_bf16(io_generated_code, i_xgemm_desc) == 0) &&
+    (libxsmm_generator_gemm_use_vnnild_unpck_B_fp8(io_generated_code, i_xgemm_desc) == 0);
+
+  if (l_direct_ace2_vnni_c != 0) {
+    unsigned int l_n, l_m, l_row;
+    libxsmm_x86_instruction_alu_imm(io_generated_code, i_micro_kernel_config->alu_mov_instruction, i_gp_reg_mapping->gp_reg_help_1, 0);
+    for ( l_n = 0; l_n < (unsigned int)i_n_blocking / 16; ++l_n ) {
+      for ( l_row = 0; l_row < 16; l_row += 2 ) {
+        unsigned int l_pair_index = l_n * 8 + l_row / 2;
+        for ( l_m = 0; l_m < (unsigned int)i_m_blocking / 16; ++l_m ) {
+          unsigned int l_tmm = l_m + l_n * (i_m_blocking / 16);
+          unsigned int l_dtype_low =
+            (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype)) ?
+            LIBXSMM_X86_INSTR_TCVTROWPS2BF16L : LIBXSMM_X86_INSTR_TCVTROWPS2PHL;
+          unsigned int l_dtype_high =
+            (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype)) ?
+            LIBXSMM_X86_INSTR_TCVTROWPS2BF16H : LIBXSMM_X86_INSTR_TCVTROWPS2PHH;
+
+          libxsmm_x86_instruction_tile_extract(io_generated_code, io_generated_code->arch,
+            l_dtype_low, l_tmm, l_row, LIBXSMM_X86_GP_REG_UNDEF, 0);
+            libxsmm_x86_instruction_tile_extract(io_generated_code, io_generated_code->arch,
+              l_dtype_high, l_tmm, l_row + 1, LIBXSMM_X86_GP_REG_UNDEF, 1);
+            libxsmm_x86_instruction_vec_compute_2reg_imm8(io_generated_code, LIBXSMM_X86_INSTR_VEXTRACTI64X4, 'z', 1, 4, 0x1);
+          libxsmm_x86_instruction_vec_compute_3reg(io_generated_code,
+            LIBXSMM_X86_INSTR_VPINTERLEAVELW,
+            i_micro_kernel_config->vector_name, 4, 0, 2);
+          libxsmm_x86_instruction_vec_compute_3reg(io_generated_code,
+            LIBXSMM_X86_INSTR_VPINTERLEAVEHW,
+            i_micro_kernel_config->vector_name, 4, 0, 3);
+          libxsmm_x86_instruction_unified_vec_move(io_generated_code, LIBXSMM_X86_INSTR_VMOVDQU32,
+            i_gp_reg_mapping->gp_reg_c, i_gp_reg_mapping->gp_reg_help_1, 1,
+(long long)((l_pair_index * (unsigned int)i_xgemm_desc->ldc * 2 + l_m * 32) * i_micro_kernel_config->datatype_size_out),
+            'z', 2, 0, 0, 1);
+          }
+        }
+      }
+      libxsmm_x86_instruction_pop_reg(io_generated_code, i_gp_reg_mapping->gp_reg_nloop);
+      libxsmm_x86_instruction_pop_reg(io_generated_code, i_gp_reg_mapping->gp_reg_help_1);
+      return;
+  }
+
+
   for ( l_n = 0; l_n < l_n_blocking; l_n++ ) {
     char l_st_vec_name = ( (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) || (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) ) ? 'y' : 'z';
     unsigned int l_vec_reg_c = 0;
@@ -7060,9 +7118,17 @@ void libxsmm_generator_gemm_store_C_ace( libxsmm_generated_code*             io_
 
       /* down-convert FP32 to BF16 */
       if ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) {
-        libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTNEPS2BF16,
-                                                  i_micro_kernel_config->vector_name,
-                                                  l_vec_reg_c + l_m, l_vec_reg_c + l_m);
+        if ( (i_micro_kernel_config->use_masking_a_c == 0) && (l_m % 2 == 1) && (l_m < l_m_blocking) ) {
+          libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTNE2PS2BF16,
+                                                    i_micro_kernel_config->vector_name,
+                                                    l_vec_reg_c + l_m - 1, l_vec_reg_c + l_m, l_vec_reg_c + l_m);
+        } else if ( (i_micro_kernel_config->use_masking_a_c == 0) && (l_m % 2 == 0) && ((l_m + 1) < l_m_blocking) ) {
+          /* Converted together with the following adjacent tile. */
+        } else {
+          libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTNEPS2BF16,
+                                                    i_micro_kernel_config->vector_name,
+                                                    l_vec_reg_c + l_m, l_vec_reg_c + l_m);
+        }
       }
       /* down-convert FP32 to FP16 */
       if ( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) {
@@ -7194,13 +7260,23 @@ void libxsmm_generator_gemm_store_C_ace( libxsmm_generated_code*             io_
               (l_m == (l_m_blocking - 1)) ? i_micro_kernel_config->use_masking_a_c : 0, l_mask_reg_or_val, 1);
           }
         }
-      } else {
-        /* store into memory */
-        libxsmm_x86_instruction_unified_vec_move( io_generated_code, l_ld_st_instr,
-                                                  i_gp_reg_mapping->gp_reg_c, i_gp_reg_mapping->gp_reg_help_1, 1,
-                                                  ((l_n_advance[l_n] * i_xgemm_desc->ldc) + (l_m * (i_micro_kernel_config->vector_length))) * (i_micro_kernel_config->datatype_size_out),
-                                                  l_st_vec_name, l_vec_reg_c + l_m, ( l_m == (l_m_blocking - 1) ) ? i_micro_kernel_config->use_masking_a_c : 0, l_mask_reg_or_val, 1);
-      }
+        } else {
+          if ( (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype)) &&
+               (i_micro_kernel_config->use_masking_a_c == 0) && (l_m % 2 == 1) && (l_m < l_m_blocking) ) {
+            libxsmm_x86_instruction_unified_vec_move( io_generated_code, LIBXSMM_X86_INSTR_VMOVDQU16,
+                                                      i_gp_reg_mapping->gp_reg_c, i_gp_reg_mapping->gp_reg_help_1, 1,
+                                                      ((l_n_advance[l_n] * i_xgemm_desc->ldc) + ((l_m - 1) * 16)) * i_micro_kernel_config->datatype_size_out,
+                                                      'z', l_vec_reg_c + l_m, 0, l_mask_reg_or_val, 1 );
+          } else if ( (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype)) &&
+                      (i_micro_kernel_config->use_masking_a_c == 0) && (l_m % 2 == 0) && ((l_m + 1) < l_m_blocking) ) {
+            /* Already stored with the following adjacent pair. */
+          } else {
+            libxsmm_x86_instruction_unified_vec_move( io_generated_code, l_ld_st_instr,
+                                                      i_gp_reg_mapping->gp_reg_c, i_gp_reg_mapping->gp_reg_help_1, 1,
+                                                      ((l_n_advance[l_n] * i_xgemm_desc->ldc) + (l_m * (i_micro_kernel_config->vector_length))) * (i_micro_kernel_config->datatype_size_out),
+                                                      l_st_vec_name, l_vec_reg_c + l_m, ( l_m == (l_m_blocking - 1) ) ? i_micro_kernel_config->use_masking_a_c : 0, l_mask_reg_or_val, 1);
+          }
+        }
     }
 
     if ( (libxsmm_generator_gemm_use_vnnild_unpck_B_fp8(io_generated_code, i_xgemm_desc)  != 0) ||
