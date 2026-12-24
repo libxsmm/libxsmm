@@ -34,6 +34,7 @@
 #include "../src/generator_common_x86.c"
 #include "../src/generator_gemm.c"
 #include "../src/generator_gemm_aarch64.c"
+#include "../src/generator_gemm_aarch64_regblock.c"
 #include "../src/generator_gemm_amx.c"
 #include "../src/generator_gemm_amx_microkernel.c"
 #include "../src/generator_gemm_avx2_microkernel.c"

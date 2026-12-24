@@ -142,6 +142,27 @@ LIBXSMM_API int libxsmm_cpuid_arm_use_i8dot(void)
 #endif
 }
 
+LIBXSMM_API_INTERN unsigned int libxsmm_cpuid_arm_midr(void)
+{
+#if defined(LIBXSMM_PLATFORM_AARCH64) && defined(__linux__)
+  /* ~0U: not yet determined */
+  static unsigned int midr = ~0U;
+  unsigned int result = LIBXSMM_ATOMIC_LOAD(&midr, LIBXSMM_ATOMIC_RELAXED);
+  if (~0U == result) {
+    uint64_t value = 0;
+    /* HWCAP_CPUID: the kernel emulates MIDR_EL1 reads at EL0 */
+    if (0 != (getauxval(AT_HWCAP) & (1UL << 11))) {
+      LIBXSMM_ARM_MRS(value, MIDR_EL1);
+    }
+    result = (unsigned int)(0xFFFFFFFF & value);
+    LIBXSMM_ATOMIC_STORE(&midr, result, LIBXSMM_ATOMIC_RELAXED);
+  }
+  return result;
+#else
+  return 0;
+#endif
+}
+
 LIBXSMM_API int libxsmm_cpuid_arm_has_dotprod(void)
 {
 #if defined(LIBXSMM_PLATFORM_AARCH64)
