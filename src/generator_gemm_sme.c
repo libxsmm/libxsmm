@@ -263,6 +263,7 @@ typedef struct libxsmm_sme_op {    /* background instruction(s) for the list sch
 
 typedef struct libxsmm_sme_ctx {
   libxsmm_generated_code* code;
+  libxsmm_generated_code opcode;
   libxsmm_loop_label_tracker lt;
   libxsmm_sme_type t;
   /* the computed problem (TT: C^T = B A; m: rows of the current row group; int8: k in 32-bit elements) */
@@ -287,7 +288,6 @@ typedef struct libxsmm_sme_ctx {
   unsigned int ndeps, deps_cap;
   unsigned char* used_n;
   unsigned char* used_v;
-  libxsmm_generated_code opcode;
   /* ZA mode with batch-reduce: blocks loop over the batches of the group, op(A) / op(B) jump to the next batch
    * by br_ja / br_jb bytes after its k-loop */
   unsigned int br;
