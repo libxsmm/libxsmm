@@ -164,6 +164,68 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_greedy_n_cap( cons
 }
 
 
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_ace_m_n( const libxsmm_gemm_descriptor* i_xgemm_desc,
+                                                               unsigned int*                  o_m_blocking,
+                                                               unsigned int*                  o_n_blocking ) {
+  unsigned int l_m = (unsigned int)i_xgemm_desc->m;
+  unsigned int l_n = (unsigned int)i_xgemm_desc->n;
+  unsigned int l_best_m_tiles = 1;
+  unsigned int l_best_n_tiles = 1;
+  unsigned int l_best_area = 1;
+  unsigned int l_best_aspect = UINT_MAX;
+  unsigned int l_best_remainder = UINT_MAX;
+  unsigned int l_is_mx =
+    (LIBXSMM_DATATYPE_MXINT8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(i_xgemm_desc->datatype) ||
+     LIBXSMM_DATATYPE_MXBF8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(i_xgemm_desc->datatype) ||
+     LIBXSMM_DATATYPE_MXHF8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(i_xgemm_desc->datatype) ||
+     LIBXSMM_DATATYPE_MXBF6 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(i_xgemm_desc->datatype) ||
+     LIBXSMM_DATATYPE_MXHF6 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(i_xgemm_desc->datatype) ||
+     LIBXSMM_DATATYPE_MXFP4X2 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(i_xgemm_desc->datatype) ||
+     LIBXSMM_DATATYPE_NVFP4X2 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC(i_xgemm_desc->datatype) ||
+     libxsmm_x86_is_Amx8_Bmx8_gemm(i_xgemm_desc) != 0 ||
+     libxsmm_x86_is_Amx4_Bmx4_gemm(i_xgemm_desc) != 0 ||
+     libxsmm_x86_is_Amxfp6_Bmxfp6_gemm(i_xgemm_desc) != 0 ||
+     libxsmm_x86_is_Amxfp4_Bmxfp4_gemm(i_xgemm_desc) != 0);
+  unsigned int l_mt;
+  unsigned int l_nt;
+
+  for ( l_mt = 1; l_mt <= 4; ++l_mt ) {
+    for ( l_nt = 1; l_nt <= 4; ++l_nt ) {
+      unsigned int l_area = l_mt * l_nt;
+      unsigned int l_m_block = l_mt * 16;
+      unsigned int l_n_block = l_nt * 16;
+      unsigned int l_aspect;
+      unsigned int l_remainder;
+
+      if ( (l_is_mx != 0) && (l_mt > 4 || l_nt > 4) ) continue;
+      if ( l_area > 8 ) continue;
+      if ( (l_nt > 2) && (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) == 0) || ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_B) != 0)) ) continue;
+      if ( l_m_block > l_m || l_n_block > l_n ) continue;
+
+      l_aspect = (l_mt * l_n > l_nt * l_m) ?
+                 (l_mt * l_n - l_nt * l_m) :
+                 (l_nt * l_m - l_mt * l_n);
+      l_remainder = (l_m % l_m_block) + (l_n % l_n_block);
+
+      if ( (l_area > l_best_area) ||
+           ((l_area == l_best_area) && (l_aspect < l_best_aspect)) ||
+           ((l_area == l_best_area) && (l_aspect == l_best_aspect) && (l_remainder < l_best_remainder)) ||
+           ((l_area == l_best_area) && (l_aspect == l_best_aspect) &&
+            (l_remainder == l_best_remainder) && (l_mt > l_best_m_tiles)) ) {
+        l_best_m_tiles = l_mt;
+        l_best_n_tiles = l_nt;
+        l_best_area = l_area;
+        l_best_aspect = l_aspect;
+        l_best_remainder = l_remainder;
+      }
+    }
+  }
+
+  *o_m_blocking = l_best_m_tiles * 16;
+  *o_n_blocking = l_best_n_tiles * 16;
+}
+
+
 /* largest M block (rows) and the rows of an unmasked block of the greedy M blocking */
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_greedy_m( const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                                 const libxsmm_gemm_descriptor*     i_xgemm_desc,
@@ -243,12 +305,10 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_greedy_m( const libxsmm_mi
                  ( LIBXSMM_DATATYPE_MXFP4X2 == l_ab ) || ( LIBXSMM_DATATYPE_NVFP4X2 == l_ab ) ||
                  ( libxsmm_x86_is_Amxint4_Bmxint4_gemm( i_xgemm_desc ) != 0 ) ||
                  ( libxsmm_generator_gemm_use_ace_fp32_via_bf16( i_xgemm_desc ) != 0 ) ) ) {
-    if ( (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_A) != 0)) &&
-         (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_B) == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0)) ) {
-      LIBXSMM_X86_RB_M( 32, 16 );
-    } else {
-      LIBXSMM_X86_RB_M( 64, 16 );
-    }
+    unsigned int l_ace_m_blocking, l_ace_n_blocking;
+    libxsmm_generator_gemm_x86_rb_ace_m_n( i_xgemm_desc, &l_ace_m_blocking, &l_ace_n_blocking );
+    LIBXSMM_UNUSED( l_ace_n_blocking );
+    LIBXSMM_X86_RB_M( l_ace_m_blocking, 16 );
   } else if ( (i_arch == LIBXSMM_X86_AVX512_VL256_SKX) && ( (LIBXSMM_DATATYPE_I8 == l_ab) || (LIBXSMM_DATATYPE_I16 == l_ab) ) ) {
     LIBXSMM_X86_RB_M( 8, 8 );
   } else if ( (i_arch == LIBXSMM_X86_AVX512_SKX) && ( (LIBXSMM_DATATYPE_I8 == l_ab) || (LIBXSMM_DATATYPE_I16 == l_ab) ) ) {

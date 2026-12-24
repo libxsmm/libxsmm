@@ -144,6 +144,11 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_greedy_n( const li
                                                                         const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                                                         const libxsmm_gemm_descriptor*     i_xgemm_desc );
 
+/* joint M/N tile blocking of the ACE tile kernels (rows and columns of C, at most 8 tiles of 16x16) */
+LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_ace_m_n( const libxsmm_gemm_descriptor* i_xgemm_desc,
+                                                               unsigned int*                  o_m_blocking,
+                                                               unsigned int*                  o_n_blocking );
+
 /* applies the M-masking state of a segment (as get_m_blocking does) */
 LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_masking( libxsmm_micro_kernel_config* io_micro_kernel_config,
                                                                    unsigned int                 i_use_mask );

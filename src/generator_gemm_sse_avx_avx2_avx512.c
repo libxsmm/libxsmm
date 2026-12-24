@@ -566,11 +566,18 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
        ( libxsmm_generator_gemm_use_ace_fp32_via_bf16( i_xgemm_desc ) != 0 ) ) ) {
     const unsigned int init_m_blocking = ( 0 == l_rb_kcaps.m_max ) ? 0 : LIBXSMM_MIN( (unsigned int)l_xgemm_desc->m, l_rb_kcaps.m_max );
     libxsmm_generator_gemm_x86_rb_set_masking( &l_micro_kernel_config, ( (0 != init_m_blocking) && (0 != (init_m_blocking % l_rb_kcaps.m_nomask)) ) ? 1 : 0 );
-    l_max_n_blocking = ( (init_m_blocking <= 32) && (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_B) == 0) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0)) ) ? 64 : 32;
     if ( libxsmm_x86_is_ace_hpc_gemm( io_generated_code->arch, i_xgemm_desc ) != 0 ) {
       /* at most 8 tiles: a tile covers 16 columns of C and 16 (FP32) or 8 (FP64) rows */
-      const unsigned int l_m_tiles = LIBXSMM_UPDIV( init_m_blocking, l_micro_kernel_config.vector_length );
-      l_max_n_blocking = ( (l_m_tiles <= 2) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0) ) ? 64 : 32;
+      if ( LIBXSMM_DATATYPE_F64 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) ) {
+        l_max_n_blocking = ( init_m_blocking <= 32 ) ? 32 : 16;
+      } else {
+        l_max_n_blocking = ( (init_m_blocking <= 32) && ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) != 0) ) ? 64 : 32;
+      }
+    } else {
+      /* joint M/N tile blocking, the M part is applied by libxsmm_generator_gemm_x86_rb_greedy_m */
+      unsigned int l_ace_m_blocking;
+      libxsmm_generator_gemm_x86_rb_ace_m_n( i_xgemm_desc, &l_ace_m_blocking, &l_max_n_blocking );
+      LIBXSMM_UNUSED( l_ace_m_blocking );
     }
     if (i_xgemm_desc->n < l_max_n_blocking) {
       l_n_N[0] = i_xgemm_desc->n;
@@ -698,8 +705,27 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
   /* Setting up the stack frame */
   libxsmm_generator_gemm_setup_stack_frame( io_generated_code, l_xgemm_desc, i_gp_reg_mapping, &l_micro_kernel_config);
 
+    /* ACEv2 can fuse VNNI-C into the ACE tile store; fallback otherwise. */
+    int l_direct_ace2_vnni_c =
+      (io_generated_code->arch >= LIBXSMM_X86_AVX512_ACE2) &&
+      (libxsmm_generator_gemm_avx512_use_ace(io_generated_code, l_xgemm_desc) != 0) &&
+      (l_micro_kernel_config.vnni_format_C > 0) &&
+      ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BETA_0) != 0) &&
+      ((LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype)) ||
+       (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype))) &&
+      (i_xgemm_desc->m % 16 == 0) && (i_xgemm_desc->n % 16 == 0) &&
+      (l_micro_kernel_config.fused_eltwise == 0) &&
+      (l_micro_kernel_config.fused_relu_nobitmask == 0) &&
+      (l_micro_kernel_config.fused_relu == 0) &&
+      (l_micro_kernel_config.fused_sigmoid == 0) &&
+      (l_micro_kernel_config.fused_colbias == 0) &&
+      (libxsmm_generator_gemm_use_vnnild_unpck_A_bf16(io_generated_code, i_xgemm_desc) == 0) &&
+      (libxsmm_generator_gemm_use_vnnild_unpck_A_fp8(io_generated_code, i_xgemm_desc) == 0) &&
+      (libxsmm_generator_gemm_use_vnnild_unpck_B_bf16(io_generated_code, i_xgemm_desc) == 0) &&
+      (libxsmm_generator_gemm_use_vnnild_unpck_B_fp8(io_generated_code, i_xgemm_desc) == 0);
+
   /* In this case we store C to scratch */
-  if (l_micro_kernel_config.vnni_format_C > 0) {
+  if (l_micro_kernel_config.vnni_format_C > 0 && l_direct_ace2_vnni_c == 0) {
     libxsmm_generator_gemm_setval_stack_var( io_generated_code, &l_micro_kernel_config, LIBXSMM_GEMM_STACK_VAR_TRANS_EXT_BUF_C, i_gp_reg_mapping->gp_reg_c );
     libxsmm_generator_gemm_getval_stack_var( io_generated_code, &l_micro_kernel_config, LIBXSMM_GEMM_STACK_VAR_GEMM_SCRATCH_PTR, i_gp_reg_mapping->gp_reg_c );
     libxsmm_x86_instruction_alu_imm_i64( io_generated_code, LIBXSMM_X86_INSTR_MOVQ, i_gp_reg_mapping->gp_reg_help_1, 32LL * 64LL );
@@ -1787,7 +1813,22 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
   free( l_pf_labels );
 
   /* In this case we vnni-format C from scratch */
-  if (l_micro_kernel_config.vnni_format_C > 0) {
+    if (l_micro_kernel_config.vnni_format_C > 0 &&
+        !((io_generated_code->arch >= LIBXSMM_X86_AVX512_ACE2) &&
+          (libxsmm_generator_gemm_avx512_use_ace(io_generated_code, i_xgemm_desc) != 0) &&
+          ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_BETA_0) != 0) &&
+          ((LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype)) ||
+           (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC(i_xgemm_desc->datatype))) &&
+          (i_xgemm_desc->m % 16 == 0) && (i_xgemm_desc->n % 16 == 0) &&
+          (l_micro_kernel_config.fused_eltwise == 0) &&
+          (l_micro_kernel_config.fused_relu_nobitmask == 0) &&
+          (l_micro_kernel_config.fused_relu == 0) &&
+          (l_micro_kernel_config.fused_sigmoid == 0) &&
+            (l_micro_kernel_config.fused_colbias == 0) &&
+            (libxsmm_generator_gemm_use_vnnild_unpck_A_bf16(io_generated_code, i_xgemm_desc) == 0) &&
+            (libxsmm_generator_gemm_use_vnnild_unpck_A_fp8(io_generated_code, i_xgemm_desc) == 0) &&
+            (libxsmm_generator_gemm_use_vnnild_unpck_B_bf16(io_generated_code, i_xgemm_desc) == 0) &&
+            (libxsmm_generator_gemm_use_vnnild_unpck_B_fp8(io_generated_code, i_xgemm_desc) == 0))) {
     l_xgemm_desc->ldc = i_xgemm_desc->ldc;
     libxsmm_generator_gemm_vnni_store_C_from_scratch( io_generated_code, io_loop_label_tracker, i_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc);
   }
