@@ -28,8 +28,9 @@ unset $(env | grep -o '^LIBXSMM_[A-Za-z0-9_]*') || true
 export LIBXSMM_TARGET=${TGT} LIBXSMM_X86_GEMM_RB_VERBOSE=1 BRS_JIT_ONLY=1 TMP
 for T in A:"${A}" B:"${B}"; do
   export NAME=${T%%:*} LIB=${T#*:}/lib/libxsmm.so
-  seq 1 "${MMAX}" | xargs -P "${PRF_JOBS:-$(nproc)}" -I{} bash -c \
-    '"${TMP}/br_sweep" "${LIB}" "${LIB}" {} 2>&1 >/dev/null | sed -n "s/^LIBXSMM_X86_GEMM_RB: //p" > "${TMP}/${NAME}_{}.txt"'
+  seq 1 "${MMAX}" | xargs -P "${PRF_JOBS:-$(nproc)}" -I{} bash -c 'set -o pipefail; '\
+'"${TMP}/br_sweep" "${LIB}" "${LIB}" {} 2>&1 >/dev/null | sed -n "s/^LIBXSMM_X86_GEMM_RB: //p" > "${TMP}/${NAME}_{}.txt"' \
+    || { >&2 echo "ERROR: br_sweep failed for ${LIB}"; exit 1; }
   cat "${TMP}/${NAME}"_*.txt | sort > "${TMP}/${NAME}.all"
 done
 # kernels outside the planner's code path (e.g., AMX) print no plan; both builds must print the same set
