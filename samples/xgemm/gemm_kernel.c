@@ -4368,9 +4368,10 @@ int main(int argc, char* argv []) {
     {
       char *l_a, *l_b, *l_c, *l_c_perf, *l_c_gold, *l_a_aux = NULL, *l_c_init = NULL;
       char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL;
-      /* F16 compute with F32 C (split store): C rows >= M and bytes past C must stay untouched */
+      /* F16 compute with F32 or F16 C: C rows >= M and bytes past C must stay untouched */
       const int l_check_c_bounds = ( (l_gemm_def.a_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16) &&
-                                     (l_gemm_def.comp_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) && (l_vnni_c == 0) ) ? 1 : 0;
+                                     (l_gemm_def.comp_type == LIBXSMM_DATATYPE_F16) && (l_vnni_c == 0) &&
+                                     ((l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) || (l_gemm_def.c_type == LIBXSMM_DATATYPE_F16)) ) ? 1 : 0;
       const size_t l_c_size = (size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type);
       unsigned char *l_c_gold_scf_mxfp4 = NULL;
       unsigned char *l_c_gold_scf_mxfp8 = NULL;
@@ -4588,13 +4589,16 @@ int main(int argc, char* argv []) {
         init_garbage_matrix( l_gemm_def.c_type, l_c,      1, l_ldc, l_n );
         init_garbage_matrix( l_gemm_def.c_type, l_c_perf, 1, l_ldc, l_n );
         init_garbage_matrix( l_gemm_def.c_type, l_c_gold, 1, l_ldc, l_n );
-      } else if ( (l_gemm_def.a_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.comp_type == LIBXSMM_DATATYPE_F16) &&
-                  (l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) && (l_gemm_def.binary_postop == 0) ) {
+      } else if ( (l_check_c_bounds != 0) && (l_gemm_def.binary_postop == 0) ) {
         /* nonzero prior C, F16-exact since the F16-compute reference rounds C to F16 */
-        init_random_matrix( &l_gemm_def, LIBXSMM_DATATYPE_F16, l_c, 1, l_ldc, l_n, 0 );
-        libxsmm_convert_f16_f32( (const libxsmm_float16*)l_c, (float*)l_c_gold, (size_t)l_ldc * (size_t)l_n );
-        memcpy( l_c,      l_c_gold, (size_t)l_ldc * (size_t)l_n * sizeof(float) );
-        memcpy( l_c_perf, l_c_gold, (size_t)l_ldc * (size_t)l_n * sizeof(float) );
+        if (l_gemm_def.c_type == LIBXSMM_DATATYPE_F16) {
+          init_random_matrix( &l_gemm_def, LIBXSMM_DATATYPE_F16, l_c_gold, 1, l_ldc, l_n, 0 );
+        } else {
+          init_random_matrix( &l_gemm_def, LIBXSMM_DATATYPE_F16, l_c, 1, l_ldc, l_n, 0 );
+          libxsmm_convert_f16_f32( (const libxsmm_float16*)l_c, (float*)l_c_gold, (size_t)l_ldc * (size_t)l_n );
+        }
+        memcpy( l_c,      l_c_gold, l_c_size );
+        memcpy( l_c_perf, l_c_gold, l_c_size );
       } else {
         init_zero_matrix( l_gemm_def.c_type, l_c,      1, l_ldc, l_n );
         init_zero_matrix( l_gemm_def.c_type, l_c_perf, 1, l_ldc, l_n );
