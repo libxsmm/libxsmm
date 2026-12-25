@@ -16,16 +16,20 @@ for M in 5 8 12 16 17 31 37 48 63 72; do
   done
 done
 
+RESULT=0
 for UNARY_POSTOP in 1 2 3; do
   for BETA in 0 1; do
     for BR in "nobr 1" "strdbr 5"; do
       # shellcheck disable=SC2086
       ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel_fused" F16 F16 F16 F32 "${TESTFILE}" 1 ${BETA} 0 0 0 0 0 0 0 ${BR} 1 1 1 0 0 ${UNARY_POSTOP}
       RC=$?
-      if [ "0" != "${RC}" ]; then
+      if [ "254" = "${RC}" ]; then
+        RESULT=${RC}
+      elif [ "0" != "${RC}" ]; then
         echo "ERROR: uop=${UNARY_POSTOP} beta=${BETA} ${BR}: exit code ${RC}"
         exit ${RC}
       fi
     done
   done
 done
+exit ${RESULT}

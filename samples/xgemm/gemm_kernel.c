@@ -4579,6 +4579,13 @@ int main(int argc, char* argv []) {
         init_garbage_matrix( l_gemm_def.c_type, l_c,      1, l_ldc, l_n );
         init_garbage_matrix( l_gemm_def.c_type, l_c_perf, 1, l_ldc, l_n );
         init_garbage_matrix( l_gemm_def.c_type, l_c_gold, 1, l_ldc, l_n );
+      } else if ( (l_gemm_def.a_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.comp_type == LIBXSMM_DATATYPE_F16) &&
+                  (l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) && (l_gemm_def.binary_postop == 0) ) {
+        /* nonzero prior C, F16-exact since the F16-compute reference rounds C to F16 */
+        init_random_matrix( &l_gemm_def, LIBXSMM_DATATYPE_F16, l_c, 1, l_ldc, l_n, 0 );
+        libxsmm_convert_f16_f32( (const libxsmm_float16*)l_c, (float*)l_c_gold, (size_t)l_ldc * (size_t)l_n );
+        memcpy( l_c,      l_c_gold, (size_t)l_ldc * (size_t)l_n * sizeof(float) );
+        memcpy( l_c_perf, l_c_gold, (size_t)l_ldc * (size_t)l_n * sizeof(float) );
       } else {
         init_zero_matrix( l_gemm_def.c_type, l_c,      1, l_ldc, l_n );
         init_zero_matrix( l_gemm_def.c_type, l_c_perf, 1, l_ldc, l_n );
@@ -5582,9 +5589,8 @@ int main(int argc, char* argv []) {
           error_bitmask = check_matrix( LIBXSMM_DATATYPE_I8, l_relu_bitmask_gold, l_relu_bitmask, l_gemm_def.uop_ld, (l_m+7)/8, l_n );
           for (l_g = 0; l_g < RELU_BITMASK_GUARD; ++l_g) {
             if (RELU_BITMASK_GUARD_BYTE != l_guard[l_g]) {
-              printf("ERROR: relu bitmask written past its end (byte %i)\n", l_g);
-              error_bitmask = 1.0;
-              break;
+              fprintf(stderr, "ERROR: relu bitmask written past its end (byte %i)\n", l_g);
+              exit(EXIT_FAILURE);
             }
           }
         }
