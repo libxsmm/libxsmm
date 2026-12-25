@@ -12,7 +12,7 @@
 # Usage: [sbatch -p <partition>] br_sweep.sh <base tree> <new tree> <result dir>
 #   Full cube M x N x K = 1..BRS_MMAX x 1..100 x 1..100 (resumable per M; VNNI types step K by the pack), or only the
 #   shapes listed in BRS_SHAPES_<prec> ("M N K" lines, e.g., from plan_diff.sh; only listed precisions run).
-# Env: BRS_PRECS ("F32 F64"; also BF16 U8I8 F16 F16V, see br_sweep.c), BRS_WORKERS (cores, one per L2, default 8),
+# Env: BRS_PRECS (precisions with BRS_SHAPES_<prec>, else "F32 F64"; also BF16 U8I8 F16 F16V, see br_sweep.c), BRS_WORKERS (cores, one per L2, default 8),
 #      BRS_MMAX (100), BRS_TARGET_US (500), BRS_ROUNDS (5), BRS_SMALL,
 #      BRS_LIBXSMM_TARGET (LIBXSMM_TARGET of both builds, e.g., avx512_vl256).
 # Output: <result dir>/<partition|host>/<prec>/M<m>.txt (cube) or L<worker>.txt (lists), info.txt, summary.txt.
@@ -32,7 +32,11 @@ if [ "3" != "$#" ]; then
 fi
 BASE=$(cd "$1" && pwd -P); NEW=$(cd "$2" && pwd -P)
 OUT=$(prf_outdir "$(mkdir -p "$3" && cd "$3" && pwd -P)")
-WORKERS=${BRS_WORKERS:-8}; MMAX=${BRS_MMAX:-100}; PRECS=${BRS_PRECS:-F32 F64}
+WORKERS=${BRS_WORKERS:-8}; MMAX=${BRS_MMAX:-100}; PRECS=${BRS_PRECS}
+if [ -z "${PRECS}" ]; then # precisions with a shape list, else F32 F64
+  for X in F32 F64 BF16 U8I8 F16 F16V; do L=BRS_SHAPES_${X}; if [ "${!L}" ]; then PRECS="${PRECS:+${PRECS} }${X}"; fi; done
+  PRECS=${PRECS:-F32 F64}
+fi
 export BRS_TARGET_US=${BRS_TARGET_US:-500} BRS_ROUNDS=${BRS_ROUNDS:-5}
 mkdir -p "${OUT}/bin"
 for X in ${PRECS}; do mkdir -p "${OUT}/${X}"; done

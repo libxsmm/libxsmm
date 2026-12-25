@@ -219,7 +219,10 @@ int main(int argc, char* argv[]) {
       const libxsmm_gemm_shape shape = lib[1].shape(m, n, k, m, k, m, DT_A, DT_B, DT_C, DT_COMP);
       const libxsmm_gemm_batch_reduce_config brcfg = lib[1].brcfg(LIBXSMM_GEMM_BATCH_REDUCE_STRIDE,
         (libxsmm_blasint)(sizeof(TA) * m * k), (libxsmm_blasint)(sizeof(TB) * k * n), 0);
-      if (NULL == lib[1].dispatch(shape, flags, LIBXSMM_GEMM_PREFETCH_NONE, brcfg)) printf("%d %d %d JIT-ERROR\n", m, n, k);
+      if (NULL == lib[1].dispatch(shape, flags, LIBXSMM_GEMM_PREFETCH_NONE, brcfg)) {
+        fprintf(stderr, "%d %d %d JIT-ERROR\n", m, n, k);
+        return EXIT_FAILURE;
+      }
       continue;
     }
     {
