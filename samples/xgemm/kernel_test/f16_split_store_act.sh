@@ -17,23 +17,33 @@ for M in 5 8 12 16 17 31 37 48 63 72; do
 done
 
 RESULT=0
+# usage: run <zero_a> <prec_c> <bop> <uop> <beta> <br_type> <br_count>
+run() {
+  # shellcheck disable=SC2086
+  GEMM_KERNEL_ZERO_A=$1 ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel_fused" F16 F16 F16 $2 "${TESTFILE}" 1 $5 0 0 0 0 0 0 0 $6 $7 1 1 1 0 $3 $4
+  RC=$?
+  if [ "254" = "${RC}" ]; then
+    RESULT=${RC}
+  elif [ "0" != "${RC}" ]; then
+    echo "ERROR: zero_a=$1 C=$2 bop=$3 uop=$4 beta=$5 $6 $7: exit code ${RC}"
+    exit ${RC}
+  fi
+}
+
 for PREC_C in F32 F16; do
   for BINARY_POSTOP in 0 1; do
     for UNARY_POSTOP in 0 1 2 3; do
       if [ "0" = "${BINARY_POSTOP}" ] && [ "0" = "${UNARY_POSTOP}" ]; then continue; fi
       for BETA in 0 1; do
-        for BR in "nobr 1" "strdbr 5"; do
-          # shellcheck disable=SC2086
-          ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel_fused" F16 F16 F16 ${PREC_C} "${TESTFILE}" 1 ${BETA} 0 0 0 0 0 0 0 ${BR} 1 1 1 0 ${BINARY_POSTOP} ${UNARY_POSTOP}
-          RC=$?
-          if [ "254" = "${RC}" ]; then
-            RESULT=${RC}
-          elif [ "0" != "${RC}" ]; then
-            echo "ERROR: C=${PREC_C} bop=${BINARY_POSTOP} uop=${UNARY_POSTOP} beta=${BETA} ${BR}: exit code ${RC}"
-            exit ${RC}
-          fi
-        done
+        run 0 ${PREC_C} ${BINARY_POSTOP} ${UNARY_POSTOP} ${BETA} nobr 1
+        run 0 ${PREC_C} ${BINARY_POSTOP} ${UNARY_POSTOP} ${BETA} strdbr 5
       done
+    done
+  done
+  # A = 0: (beta*C +) bias must be exact, e.g. an F32 bias must reach F32 C without rounding to F16
+  for UNARY_POSTOP in 0 1; do
+    for BETA in 0 1; do
+      run 1 ${PREC_C} 1 ${UNARY_POSTOP} ${BETA} nobr 1
     done
   done
 done

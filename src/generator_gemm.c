@@ -691,6 +691,22 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
     return;
   }
+  /* x86 F16 compute fuses only a column bias of the C type, and activations only into flat C: others use the reference code */
+  if ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( l_xgemm_desc_mod.datatype )) &&
+       (io_generated_code->arch > LIBXSMM_TARGET_ARCH_GENERIC) && (io_generated_code->arch <= LIBXSMM_X86_ALLFEAT) &&
+       ((LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI & l_xgemm_desc_mod.flags) == LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI) ) {
+    const unsigned int l_colbias = ( (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( &l_xgemm_desc_mod )) &&
+                                     (LIBXSMM_MELTW_TYPE_BINARY_ADD == libxsmm_gemm_descriptor_get_meltw_param( &l_xgemm_desc_mod )) &&
+                                     ((l_xgemm_desc_mod.meltw_flags & (LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0 | LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_1)) != 0) ) ? 1 : 0;
+    const unsigned int l_act = ( (LIBXSMM_MELTW_OPERATION_UNARY == l_xgemm_desc_mod.eltw_cp_op) &&
+                                 ((LIBXSMM_MELTW_TYPE_UNARY_RELU == l_xgemm_desc_mod.eltw_cp_param) || (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID == l_xgemm_desc_mod.eltw_cp_param) ||
+                                  (LIBXSMM_MELTW_TYPE_UNARY_RELU_INV == l_xgemm_desc_mod.eltw_cp_param)) ) ? 1 : 0;
+    if ( ((l_colbias != 0) && ((unsigned int)LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc_mod.datatype ) != (unsigned int)l_xgemm_desc_mod.meltw_datatype_aux)) ||
+         ((l_act != 0) && ((l_xgemm_desc_mod.flags & LIBXSMM_GEMM_FLAG_VNNI_C) != 0)) ) {
+      LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
+      return;
+    }
+  }
 
   /* determining vector length depending on architecture and precision */
   if ( io_generated_code->arch <= LIBXSMM_TARGET_ARCH_GENERIC ) {

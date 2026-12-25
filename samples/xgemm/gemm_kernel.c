@@ -2414,8 +2414,11 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
         }
         if ( i_gemm_def->beta == 1 ) {
           c_tmp_f32 = f32_c[(l_j * ldc) + l_i];
-          libxsmm_rne_convert_fp32_f16(&c_tmp_f32, &c_tmp, 1);
-          libxsmm_convert_f16_f32( &c_tmp, &c_tmp_f32, 1 );
+          /* F16 compute adds the F32 C (and a folded F32 bias) in F32 */
+          if (i_gemm_def->comp_type != LIBXSMM_DATATYPE_F16) {
+            libxsmm_rne_convert_fp32_f16(&c_tmp_f32, &c_tmp, 1);
+            libxsmm_convert_f16_f32( &c_tmp, &c_tmp_f32, 1 );
+          }
           ftmp += c_tmp_f32;
         }
         f32_c[(l_j * ldc) + l_i] = ftmp;
@@ -3519,6 +3522,9 @@ int main(int argc, char* argv []) {
   int l_n_threads = 1;
   unsigned int l_keep_going = 0;
   unsigned int l_retry_case = 0;
+  /* A = 0: C is only (beta*C +) bias and must match the reference exactly, e.g. no premature rounding */
+  const char *const l_env_zero_a = getenv("GEMM_KERNEL_ZERO_A");
+  const int l_zero_a = ( (NULL != l_env_zero_a) && ('\0' != *l_env_zero_a) && ('0' != *l_env_zero_a) ) ? 1 : 0;
   float l_spfrac = 0.4f;
   int l_divider = 32;
   double l_dtype_a_size = 0.0;
@@ -4574,6 +4580,9 @@ int main(int argc, char* argv []) {
           init_identity_matrix( l_gemm_def.vnni_a, l_gemm_def.a_type, l_a, l_br, l_lda, l_m );
         }
       }
+      if (l_zero_a != 0) {
+        init_zero_matrix( l_gemm_def.a_type, l_a, l_br, l_lda, (l_gemm_def.trans_a == 0) ? l_k : l_m );
+      }
       if (l_gemm_def.trans_b == 0) {
         init_random_matrix( &l_gemm_def, l_gemm_def.b_type, l_b, l_br, l_ldb, l_n, (l_gemm_def.unary_postop == RELU_BITMASK) ? 1 : l_gemm_def.unsigned_b );
         if (l_gemm_def.unary_postop == RELU_BITMASK) {
@@ -4590,7 +4599,7 @@ int main(int argc, char* argv []) {
         init_garbage_matrix( l_gemm_def.c_type, l_c_perf, 1, l_ldc, l_n );
         init_garbage_matrix( l_gemm_def.c_type, l_c_gold, 1, l_ldc, l_n );
       } else if ( (l_check_c_bounds != 0) && (l_gemm_def.binary_postop == 0) ) {
-        /* nonzero prior C, F16-exact since the F16-compute reference rounds C to F16 */
+        /* nonzero prior C, F16-exact (F16 C, and the F16C emulation adds C in F16) */
         if (l_gemm_def.c_type == LIBXSMM_DATATYPE_F16) {
           init_random_matrix( &l_gemm_def, LIBXSMM_DATATYPE_F16, l_c_gold, 1, l_ldc, l_n, 0 );
         } else {
@@ -5794,6 +5803,10 @@ int main(int argc, char* argv []) {
 
     if ( (l_total_max_error < error) && (l_run_check == 1) && (l_retry_case == 0) ) {
       l_total_max_error = error;
+    }
+    if ( (l_zero_a != 0) && (l_run_check == 1) && ((0.0 != error) || (0.0 != error_bitmask)) ) {
+      fprintf(stderr, "ERROR: GEMM_KERNEL_ZERO_A requires an exact result (error %g, bitmask error %g)\n", error, error_bitmask);
+      exit(EXIT_FAILURE);
     }
     if (l_gemm_def.unary_postop == RELU_BITMASK) {
       /* F16-B fails on any bitmask error: signs are set per column, so a retry must not discard it */
