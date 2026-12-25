@@ -6095,6 +6095,8 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
       for ( l_n = 0; l_n < i_n_blocking; l_n++ ) {
         for ( l_m = 0; l_m < l_m_blocking; l_m++ ) {
           const unsigned int l_masked = ( (i_micro_kernel_config->use_masking_a_c != 0) && (l_m == (l_m_blocking - 1)) ) ? 1 : 0;
+          /* a tail within the lower half leaves nothing to store (or to write into the ReLU bitmask) for the upper half */
+          const unsigned int l_n_halves = ( (l_masked != 0) && ((i_m_blocking % i_micro_kernel_config->vector_length) <= l_half_vlen) ) ? 1 : 2;
           /* the sigmoid constants overlay the upper registers, keep the halves in the lowest ones */
           const unsigned int l_tmp_vreg = (l_fused_sigmoid != 0) ? 1 : l_vec_reg_acc_start - 1;
           const unsigned int l_c_vreg = (l_fused_sigmoid != 0) ? 2 : l_vec_reg_acc_start - 2;
@@ -6108,10 +6110,12 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
           }
 
           /* Exctract */
-          libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, (vname_cvt == 'z') ? LIBXSMM_X86_INSTR_VEXTRACTI64X4 : LIBXSMM_X86_INSTR_VEXTRACTI32X4,
-                                                         vname_cvt, reg_X, l_tmp_vreg, 0x1 );
+          if (l_n_halves > 1) {
+            libxsmm_x86_instruction_vec_compute_2reg_imm8( io_generated_code, (vname_cvt == 'z') ? LIBXSMM_X86_INSTR_VEXTRACTI64X4 : LIBXSMM_X86_INSTR_VEXTRACTI32X4,
+                                                           vname_cvt, reg_X, l_tmp_vreg, 0x1 );
+          }
 
-          for ( l_h = 0; l_h < 2; l_h++ ) {
+          for ( l_h = 0; l_h < l_n_halves; l_h++ ) {
             const unsigned int l_vreg = (0 == l_h) ? reg_X : l_tmp_vreg;
             const unsigned int l_half = 2*l_m + l_h;
             const unsigned int l_offset = ((l_n * i_xgemm_desc->ldc) + (l_half * l_half_vlen)) * (i_micro_kernel_config->datatype_size_out);
