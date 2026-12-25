@@ -454,8 +454,10 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_lp_caps( libxsmm_generated
                           !((LIBXSMM_DATATYPE_F16 == l_a) && (LIBXSMM_DATATYPE_F16 == l_b)) &&
                           !((LIBXSMM_DATATYPE_BF8 == l_a) && (LIBXSMM_DATATYPE_F16 == l_b)) && (LIBXSMM_DATATYPE_BF8 != l_ab) &&
                           (0 == l_bf16_vnni_nobcst) && (libxsmm_is_runtime_set_ld_gemm( i_xgemm_desc ) == 0) ) ? 1 : 0;
-    /* nofsdbcst kernel without extra vector registers (VL256 already has M=8 kernels) */
+    /* nofsdbcst kernel without extra vector registers (VL256 already has M=8 kernels); SKX I8/I16 emulate VNNI in the
+       one-vector fsdbcst kernel only (nofsdbcst emits VPDPBUSD/VPDPWSSD) */
     l_m8 = ( (l_arch >= LIBXSMM_X86_AVX512_SKX) && (0 == l_is_quant) && (0 == l_f16c) && (0 == l_bf16_emu) && (0 == l_i8_emu) &&
+             ((LIBXSMM_X86_AVX512_SKX != l_arch) || ((LIBXSMM_DATATYPE_I8 != l_ab) && (LIBXSMM_DATATYPE_I16 != l_ab))) &&
              (0 == l_is_Ai8_Bf16) && !((LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) &&
                                        (l_arch < LIBXSMM_X86_AVX512_SPR)) ) ? 1 : 0;
   }
