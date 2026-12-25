@@ -38,6 +38,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_amx_flat_gemm ( const libxsmm
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_f32acc_desc ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc );
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_vnni_f32acc_emu_gemm ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc );
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_vnni_f32acc_gemm ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc );
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_has_f16_arith ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc );
 
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Amxfp4_Bmxfp4_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc );
 
