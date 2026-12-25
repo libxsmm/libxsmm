@@ -113,6 +113,7 @@ typedef struct libxsmm_x86_rb_kcaps {
   unsigned int max_vecs;    /* largest M block in vectors */
   unsigned int n_hard;      /* largest N block */
   unsigned int n_avx2;      /* N limit of the AVX2 FMA/dot kernel: 7 for one vector, 3 for four (streamed A), else (16-m)/(m+1) */
+  unsigned int native_f16;  /* native FP16 GEMM uses the Zen 6 tile cost */
   unsigned int fsdbcst;     /* AVX-512: single-vector blocks use the broadcast-operand kernel (N up to 28) */
   unsigned int k_pack;      /* K elements per microkernel step */
   unsigned int a_den;       /* packed A elements per byte of the type size (INT4 2, INT2 4, INT1 8; as the K rewind of advance_m) */

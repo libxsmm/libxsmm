@@ -289,6 +289,10 @@ LIBXSMM_API int libxsmm_cpuid_x86(libxsmm_cpuid_info* info)
                     LIBXSMM_CPUID_X86(7, 1/*ecx*/, eax, ebx, ecx2, edx2);
                     if (LIBXSMM_CPUID_CHECK(eax, 0x00000020)) { /* BF16 */
                       feature_cpu = LIBXSMM_X86_AVX512_CPX;
+                      /* AVX512-FP16 (CPUID.(EAX=07H,ECX=0):EDX[23]) without AMX: Zen6; superseded by AVX10.2 and AMX below */
+                      if (LIBXSMM_CPUID_CHECK(edx, 0x00800000)) {
+                        feature_cpu = LIBXSMM_X86_AVX512_ZEN6;
+                      }
                       /* AVX10(CPUID.(EAX=07H,ECX=1):EDX[19]), version: CPUID.(EAX=24H,ECX=0):EBX[7:0] */
                       if (LIBXSMM_CPUID_CHECK(edx2, 0x00080000) && 0x24 <= maxleaf) {
                         unsigned int eax3, ebx3, ecx3, edx3;
@@ -505,6 +509,9 @@ LIBXSMM_API const char* libxsmm_cpuid_name(int id)
     case LIBXSMM_X86_AVX512_NVL: {
       target_arch = "nvl";
     } break;
+    case LIBXSMM_X86_AVX512_ZEN6: {
+      target_arch = "zen6";
+    } break;
     case LIBXSMM_X86_AVX512_CPX: {
       target_arch = "cpx";
     } break;
@@ -646,6 +653,9 @@ LIBXSMM_API int libxsmm_cpuid_id(const char* arch)
   }
   else if (strcmp(arch, "nvl") == 0) {
     target_archid = LIBXSMM_X86_AVX512_NVL;
+  }
+  else if (strcmp(arch, "zen6") == 0) {
+    target_archid = LIBXSMM_X86_AVX512_ZEN6;
   }
   else if (strcmp(arch, "cpx") == 0) {
     target_archid = LIBXSMM_X86_AVX512_CPX;

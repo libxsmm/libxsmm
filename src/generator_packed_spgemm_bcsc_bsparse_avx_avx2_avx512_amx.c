@@ -308,7 +308,7 @@ void libxsmm_generator_packed_spgemm_bcsc_bsparse_avx_avx2_avx512_amx( libxsmm_g
       LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_VNNI_B );
       return;
     }
-    if ((io_generated_code->arch == LIBXSMM_X86_AVX512_CPX) || (io_generated_code->arch == LIBXSMM_X86_AVX512_NVL)) {
+    if ((io_generated_code->arch == LIBXSMM_X86_AVX512_CPX) || (io_generated_code->arch == LIBXSMM_X86_AVX512_ZEN6) || (io_generated_code->arch == LIBXSMM_X86_AVX512_NVL)) {
       l_simd_packed_width = 16;
       l_is_amx_kernel = 0;
       if (i_bk % 2 != 0) {
