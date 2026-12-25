@@ -37,13 +37,14 @@
 #define LIBXSMM_X86_AVX512_SKX        1101
 #define LIBXSMM_X86_AVX512_CLX        1102
 #define LIBXSMM_X86_AVX512_CPX        1103
-#define LIBXSMM_X86_AVX512_NVL        1104 /* AVX10.2 (no AMX) */
-#define LIBXSMM_X86_AVX512_SPR        1105
-#define LIBXSMM_X86_AVX512_GNR        1106
-#define LIBXSMM_X86_AVX512_DMR        1107
-#define LIBXSMM_X86_AVX512_ACE1       1108
-#define LIBXSMM_X86_AVX512_ACE2       1109
-#define LIBXSMM_X86_AVX512_ACE2_HPC   1110 /* ACE v2 plus FP32/FP64 outer products (TOP1PS/TOP1PD) */
+#define LIBXSMM_X86_AVX512_ZEN6       1104 /* CPX plus AVX512-FP16 (no AMX) */
+#define LIBXSMM_X86_AVX512_NVL        1105 /* AVX10.2 (no AMX) */
+#define LIBXSMM_X86_AVX512_SPR        1106
+#define LIBXSMM_X86_AVX512_GNR        1107
+#define LIBXSMM_X86_AVX512_DMR        1108
+#define LIBXSMM_X86_AVX512_ACE1       1109
+#define LIBXSMM_X86_AVX512_ACE2       1110
+#define LIBXSMM_X86_AVX512_ACE2_HPC   1111 /* ACE v2 plus FP32/FP64 outer products (TOP1PS/TOP1PD) */
 #define LIBXSMM_X86_ALLFEAT           1999
 #define LIBXSMM_AARCH64_V81           2001 /* Baseline */
 #define LIBXSMM_AARCH64_V82           2002 /* A64FX minus SVE */
