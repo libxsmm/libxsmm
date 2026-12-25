@@ -26,6 +26,8 @@
 
 #define RELU_BITMASK_GUARD 64
 #define RELU_BITMASK_GUARD_BYTE 0xA5
+#define C_GUARD 64
+#define C_GUARD_BYTE 0x5A
 
 #define REFERENCE_TEST_LIMIT 10
 
@@ -4364,8 +4366,12 @@ int main(int argc, char* argv []) {
 #   pragma omp parallel reduction(+:l_runtime_libxsmm)
 #endif
     {
-      char *l_a, *l_b, *l_c, *l_c_perf, *l_c_gold, *l_a_aux = NULL;
+      char *l_a, *l_b, *l_c, *l_c_perf, *l_c_gold, *l_a_aux = NULL, *l_c_init = NULL;
       char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL;
+      /* F16 compute with F32 C (split store): C rows >= M and bytes past C must stay untouched */
+      const int l_check_c_bounds = ( (l_gemm_def.a_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16) &&
+                                     (l_gemm_def.comp_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) && (l_vnni_c == 0) ) ? 1 : 0;
+      const size_t l_c_size = (size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type);
       unsigned char *l_c_gold_scf_mxfp4 = NULL;
       unsigned char *l_c_gold_scf_mxfp8 = NULL;
       fusion_args fusion_arguments;
@@ -4384,7 +4390,10 @@ int main(int argc, char* argv []) {
       } else {
         l_b      = (char*)libxsmm_aligned_malloc((size_t)l_ldb * (size_t)l_k * (size_t)l_br * LIBXSMM_TYPESIZE(l_gemm_def.b_type), 64);
       }
-      l_c      = (char*)libxsmm_aligned_malloc((size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type), 64);
+      l_c      = (char*)libxsmm_aligned_malloc(l_c_size + C_GUARD, 64);
+      if (l_check_c_bounds != 0) {
+        l_c_init = (char*)libxsmm_aligned_malloc(l_c_size, 64);
+      }
       l_c_perf = (char*)libxsmm_aligned_malloc((size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type), 64);
       l_c_gold = (char*)libxsmm_aligned_malloc((size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type), 64);
 
@@ -4590,6 +4599,10 @@ int main(int argc, char* argv []) {
         init_zero_matrix( l_gemm_def.c_type, l_c,      1, l_ldc, l_n );
         init_zero_matrix( l_gemm_def.c_type, l_c_perf, 1, l_ldc, l_n );
         init_zero_matrix( l_gemm_def.c_type, l_c_gold, 1, l_ldc, l_n );
+      }
+      memset( l_c + l_c_size, C_GUARD_BYTE, C_GUARD );
+      if (l_check_c_bounds != 0) {
+        memcpy( l_c_init, l_c, l_c_size );
       }
 
       /* run gold solution */
@@ -5583,6 +5596,24 @@ int main(int argc, char* argv []) {
         } else {
           error = check_matrix( l_gemm_def.c_type, l_c_gold, l_c, l_ldc, l_m, l_n );
         }
+        if (l_check_c_bounds != 0) {
+          const size_t l_tsize = LIBXSMM_TYPESIZE(l_gemm_def.c_type);
+          libxsmm_blasint l_cn;
+          int l_g;
+          for (l_cn = 0; l_cn < l_n; ++l_cn) {
+            const size_t l_off = ((size_t)l_cn * (size_t)l_ldc + (size_t)l_m) * l_tsize;
+            if (0 != memcmp(l_c + l_off, l_c_init + l_off, (size_t)(l_ldc - l_m) * l_tsize)) {
+              fprintf(stderr, "ERROR: C written beyond row %i in column %i\n", (int)l_m, (int)l_cn);
+              exit(EXIT_FAILURE);
+            }
+          }
+          for (l_g = 0; l_g < C_GUARD; ++l_g) {
+            if (C_GUARD_BYTE != (unsigned char)l_c[l_c_size + l_g]) {
+              fprintf(stderr, "ERROR: C written past its end (byte %i)\n", l_g);
+              exit(EXIT_FAILURE);
+            }
+          }
+        }
         if (l_unary_postop == RELU_BITMASK) {
           const unsigned char *const l_guard = (const unsigned char*)l_relu_bitmask + ((size_t)l_gemm_def.uop_ld) * (size_t)l_n;
           int l_g;
@@ -5641,6 +5672,9 @@ int main(int argc, char* argv []) {
       libxsmm_free(l_a);
       libxsmm_free(l_b);
       libxsmm_free(l_c);
+      if (l_c_init != NULL) {
+        libxsmm_free(l_c_init);
+      }
       libxsmm_free(l_c_perf);
       libxsmm_free(l_c_gold);
       if (l_gemm_def.binary_postop == COLBIAS_ADD) {
@@ -5758,7 +5792,8 @@ int main(int argc, char* argv []) {
       l_total_max_error = error;
     }
     if (l_gemm_def.unary_postop == RELU_BITMASK) {
-      if ( (l_total_max_error_bitmask < error_bitmask) && (l_run_check == 1) && (l_retry_case == 0) ) {
+      /* F16-B fails on any bitmask error: signs are set per column, so a retry must not discard it */
+      if ( (l_total_max_error_bitmask < error_bitmask) && (l_run_check == 1) && ((l_retry_case == 0) || (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16)) ) {
         l_total_max_error_bitmask = error_bitmask;
       }
     }
