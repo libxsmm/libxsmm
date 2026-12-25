@@ -534,6 +534,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_get_kcaps( libxsmm_generat
   if ( (LIBXSMM_DATATYPE_F32 == (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc_orig->datatype )) ||
        (LIBXSMM_DATATYPE_F64 == (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_ABC_COMMON_PREC( i_xgemm_desc_orig->datatype )) ) {
     o_kcaps->kind = LIBXSMM_X86_RB_KIND_FP;
+    o_kcaps->max_vecs = ( l_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) ? 8 : 7;
   } else {
     libxsmm_generator_gemm_x86_rb_lp_caps( io_generated_code, i_micro_kernel_config, i_xgemm_desc, i_xgemm_desc_orig, o_kcaps );
   }
@@ -554,7 +555,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_avx2_params( libxsmm_x
 LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_arch, libxsmm_x86_rb_uarch o_uarch[LIBXSMM_X86_RB_MAX_UARCH] ) {
   unsigned int l_n = 1;
   libxsmm_x86_rb_uarch* l_u = &o_uarch[0];
-  l_u->isa = LIBXSMM_X86_RB_ISA_AVX2; l_u->max_vecs = 7; l_u->max_layout = LIBXSMM_X86_RB_LAYOUT_AREG;
+  l_u->isa = LIBXSMM_X86_RB_ISA_AVX2; l_u->max_layout = LIBXSMM_X86_RB_LAYOUT_AREG;
   l_u->areg_max_vecs = 7; l_u->mask_uops = 1.0;
   /* P-core (Raptor Cove fit), also used for Haswell..Skylake client */
   libxsmm_generator_gemm_x86_rb_set_avx2_params( l_u, 1.5, 4.6, 2.5, 3.1, 0.05, -0.44, -0.1 );
@@ -582,7 +583,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigne
     o_uarch->a_l2 = 2.5; o_uarch->br_const = 3.0;
     /* AVX-512 microkernels have a single (historic) layout per vector length; masking is free */
     o_uarch->isa = ( i_arch < LIBXSMM_X86_AVX512_SKX ) ? LIBXSMM_X86_RB_ISA_VL256 : LIBXSMM_X86_RB_ISA_VL512;
-    o_uarch->max_vecs = 8; o_uarch->max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; o_uarch->mask_uops = 0.0;
+    o_uarch->max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; o_uarch->mask_uops = 0.0;
     if ( i_arch >= LIBXSMM_X86_AVX512_SPR ) {
       o_uarch->width = 6.0;
     }
@@ -602,7 +603,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_n_max( const libxs
       return 28;
     }
     return libxsmm_generator_gemm_x86_rb_regs_n( &(l_kc->reg_plan), i_m_vecs, l_kc->n_hard );
-  } else if ( (i_m_vecs == 0) || (i_m_vecs > i_uarch->max_vecs) || (i_layout > i_uarch->max_layout) ) {
+  } else if ( (i_m_vecs == 0) || (NULL == i_uarch->kcaps) || (i_m_vecs > i_uarch->kcaps->max_vecs) || (i_layout > i_uarch->max_layout) ) {
     return 0;
   } else if ( i_uarch->isa == LIBXSMM_X86_RB_ISA_SSE ) {
     /* n B + A (one vector) or one A/product temporary (A reloaded per column) + m*n accumulators */
@@ -969,10 +970,10 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_plan_create( libxs
     l_uarchs[l_u].kcaps = i_kcaps;
     /* the low-precision microkernels have no AREG layout and no ACCK sets */
     if ( LIBXSMM_X86_RB_KIND_LP == i_kcaps->kind ) {
-      l_uarchs[l_u].max_vecs = i_kcaps->max_vecs; l_uarchs[l_u].max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; l_uarchs[l_u].areg_max_vecs = 0;
+      l_uarchs[l_u].max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; l_uarchs[l_u].areg_max_vecs = 0;
     }
   }
-  l_max_vecs = l_uarch->max_vecs;
+  l_max_vecs = i_kcaps->max_vecs;
   if ( (LIBXSMM_X86_RB_ISA_SSE == l_uarch->isa) && (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ) {
     for ( l_u = 0; l_u < l_n_uarch; ++l_u ) l_uarchs[l_u].b_shuf = 1.0;
   }

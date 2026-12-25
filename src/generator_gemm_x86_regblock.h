@@ -65,7 +65,6 @@ typedef struct libxsmm_x86_rb_plan {
 /* ISA and throughput/latency parameters of a core, in cycles and instructions per cycle (vector width of the ISA) */
 typedef struct libxsmm_x86_rb_uarch {
   unsigned int isa;
-  unsigned int max_vecs;    /* largest M block in vectors */
   unsigned int max_layout;  /* layouts 0..max_layout are available */
   unsigned int areg_max_vecs; /* largest M block in vectors for the AREG layout */
   double fma_ipc;     /* FMAs per cycle */
@@ -108,9 +107,9 @@ typedef struct libxsmm_x86_rb_kcaps {
   unsigned int n_fit;       /* greedy N blocking: n_cap is reduced by reg_greedy for the first M block */
   libxsmm_x86_rb_regs reg_greedy;
   unsigned int kind;        /* LIBXSMM_X86_RB_KIND_* */
+  unsigned int max_vecs;    /* largest M block in vectors */
   /* LP kind: planner limits and cost per microkernel step (one VNNI pack of K) */
   libxsmm_x86_rb_regs reg_plan;
-  unsigned int max_vecs;    /* largest M block in vectors */
   unsigned int n_hard;      /* largest N block */
   unsigned int n_avx2;      /* N limit of the AVX2 FMA/dot kernel: 7 for one vector, 3 for four (streamed A), else (16-m)/(m+1) */
   unsigned int fsdbcst;     /* AVX-512: single-vector blocks use the broadcast-operand kernel (N up to 28) */
