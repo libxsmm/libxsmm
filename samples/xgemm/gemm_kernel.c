@@ -4581,6 +4581,11 @@ int main(int argc, char* argv []) {
         }
       }
       if (l_zero_a != 0) {
+        /* mixed-precision A (e.g., BF8/HF8 with F16 B) is converted from a separate buffer that is not zeroed */
+        if ( (l_gemm_def.a_type != LIBXSMM_DATATYPE_F16) || (l_gemm_def.b_type != LIBXSMM_DATATYPE_F16) ) {
+          fprintf(stderr, "ERROR: GEMM_KERNEL_ZERO_A requires F16 A and B\n");
+          exit(EXIT_FAILURE);
+        }
         init_zero_matrix( l_gemm_def.a_type, l_a, l_br, l_lda, (l_gemm_def.trans_a == 0) ? l_k : l_m );
       }
       if (l_gemm_def.trans_b == 0) {
@@ -4598,13 +4603,19 @@ int main(int argc, char* argv []) {
         init_garbage_matrix( l_gemm_def.c_type, l_c,      1, l_ldc, l_n );
         init_garbage_matrix( l_gemm_def.c_type, l_c_perf, 1, l_ldc, l_n );
         init_garbage_matrix( l_gemm_def.c_type, l_c_gold, 1, l_ldc, l_n );
-      } else if ( (l_check_c_bounds != 0) && (l_gemm_def.binary_postop == 0) ) {
-        /* nonzero prior C, F16-exact (F16 C, and the F16C emulation adds C in F16) */
+      } else if ( (l_check_c_bounds != 0) && ((l_gemm_def.binary_postop == 0) || (l_zero_a != 0)) ) {
+        /* nonzero prior C, F16-exact (F16 C); with A = 0, F32 C exceeds the F16 range (C must be added in F32) */
         if (l_gemm_def.c_type == LIBXSMM_DATATYPE_F16) {
           init_random_matrix( &l_gemm_def, LIBXSMM_DATATYPE_F16, l_c_gold, 1, l_ldc, l_n, 0 );
         } else {
           init_random_matrix( &l_gemm_def, LIBXSMM_DATATYPE_F16, l_c, 1, l_ldc, l_n, 0 );
           libxsmm_convert_f16_f32( (const libxsmm_float16*)l_c, (float*)l_c_gold, (size_t)l_ldc * (size_t)l_n );
+          if (l_zero_a != 0) {
+            size_t l_i;
+            for (l_i = 0; l_i < (size_t)l_ldc * (size_t)l_n; ++l_i) {
+              ((float*)l_c_gold)[l_i] *= 131072.0f;
+            }
+          }
         }
         memcpy( l_c,      l_c_gold, l_c_size );
         memcpy( l_c_perf, l_c_gold, l_c_size );

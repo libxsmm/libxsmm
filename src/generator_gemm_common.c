@@ -5082,7 +5082,8 @@ void libxsmm_generator_gemm_add_C_late( libxsmm_generated_code*             io_g
     const libxsmm_micro_kernel_config* i_micro_kernel_config,
     const libxsmm_gemm_descriptor*     i_xgemm_desc,
     const unsigned int                 i_m_blocking,
-    const unsigned int                 i_n_blocking ) {
+    const unsigned int                 i_n_blocking,
+    const unsigned int                 i_f16_acc_promoted ) {
   const unsigned int l_is_Amxfp4_Bbf16_gemm = libxsmm_x86_is_Amxfp4_Bbf16_gemm(i_xgemm_desc);
   const unsigned int l_is_Amxfp4_Bfp32_gemm = libxsmm_x86_is_Amxfp4_Bfp32_gemm(i_xgemm_desc);
   const unsigned int l_is_Amxfp4_Bi8_gemm = libxsmm_x86_is_Amxfp4_Bi8_gemm(i_xgemm_desc);
@@ -5245,12 +5246,12 @@ void libxsmm_generator_gemm_add_C_late( libxsmm_generated_code*             io_g
         /* C is added after the F16 -> F32 conversion in libxsmm_generator_gemm_store_C */
       } else {
         const unsigned int l_c_is_f16 = (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype)) ? 1 : 0;
-        const unsigned int l_comp_is_f16 = (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype)) ? 1 : 0;
-        const unsigned int l_comp_is_f32 = (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype)) ? 1 : 0;
+        const unsigned int l_comp_is_f16 = ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype)) && (i_f16_acc_promoted == 0) ) ? 1 : 0;
+        const unsigned int l_comp_is_f32 = ( (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype)) || (i_f16_acc_promoted != 0) ) ? 1 : 0;
         /* pre-SPR F16 compute keeps F16 accumulators that are added in F32 */
         const unsigned int l_emu_f16_acc = ( (l_comp_is_f16 != 0) && (libxsmm_x86_has_f16_arith( io_generated_code->arch, i_xgemm_desc ) == 0) ) ? 1 : 0;
         const unsigned int l_vadd = ( (l_comp_is_f16 != 0) && (l_emu_f16_acc == 0) ) ? LIBXSMM_X86_INSTR_VADDPH :
-                                    ( ( (l_c_is_f16 != 0) && (l_comp_is_f32 != 0) ) || (l_emu_f16_acc != 0) ) ? LIBXSMM_X86_INSTR_VADDPS : i_micro_kernel_config->vadd_instruction;
+                                    ( ( (l_c_is_f16 != 0) && (l_comp_is_f32 != 0) ) || (l_emu_f16_acc != 0) || (i_f16_acc_promoted != 0) ) ? LIBXSMM_X86_INSTR_VADDPS : i_micro_kernel_config->vadd_instruction;
 
         /* in case of AVX/AVX2 we need to load the mask into an ymm */
         if ( (0 != l_avx_mask_vreg) && (i_micro_kernel_config->use_masking_a_c != 0) ) {
@@ -5346,14 +5347,15 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
   /* the split store adds an F32 column bias to each converted half (an F16 bias is added to the F16 accumulators) */
   const unsigned int l_f16_split_f32_bias = ( (l_f16_split != 0) && (i_micro_kernel_config->fused_colbias == 1) &&
                                               (LIBXSMM_DATATYPE_F32 == i_micro_kernel_config->colbias_dtype) ) ? 1 : 0;
-  /* AVX-512 F16C emulation keeps F16 accumulators: promote them to F32 before column bias and activation */
+  /* AVX-512 F16C emulation keeps F16 accumulators: promote them to F32 before adding C (F32 C) or fusing bias/activation (F16 C) */
   const unsigned int l_f16_emu_promote = ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) &&
       (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) && (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) &&
       (libxsmm_x86_has_f16_arith( io_generated_code->arch, i_xgemm_desc ) == 0) &&
       (i_micro_kernel_config->instruction_set >= LIBXSMM_X86_AVX512_VL256_SKX) && (i_micro_kernel_config->instruction_set <= LIBXSMM_X86_ALLFEAT) &&
-      ((l_c_is_f16 != 0) || (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ))) && (i_micro_kernel_config->vnni_format_C == 0) &&
-      ((i_micro_kernel_config->fused_colbias == 1) || (i_micro_kernel_config->fused_relu == 1) ||
-       (i_micro_kernel_config->fused_relu_nobitmask == 1) || (i_micro_kernel_config->fused_sigmoid == 1)) ) ? 1 : 0;
+      ( (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) ||
+        ( (l_c_is_f16 != 0) && (i_micro_kernel_config->vnni_format_C == 0) &&
+          ((i_micro_kernel_config->fused_colbias == 1) || (i_micro_kernel_config->fused_relu == 1) ||
+           (i_micro_kernel_config->fused_relu_nobitmask == 1) || (i_micro_kernel_config->fused_sigmoid == 1)) ) ) ) ? 1 : 0;
   /* register blocking counter in n- and m-direction */
   unsigned int l_n = 0, l_m = 0;
   libxsmm_micro_kernel_config l_micro_kernel_config_mod;
@@ -5531,7 +5533,6 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
     }
   } else {
     /* C late: the accumulators hold A*B only; add C (beta=1) and the column bias before fusion and down-conversion */
-    libxsmm_generator_gemm_add_C_late( io_generated_code, i_gp_reg_mapping, i_micro_kernel_config, i_xgemm_desc, i_m_blocking, i_n_blocking );
     if ( l_f16_emu_promote != 0 ) {
       for ( l_n = 0; l_n < i_n_blocking; l_n++ ) {
         for ( l_m = 0; l_m < l_m_blocking; l_m++ ) {
@@ -5540,6 +5541,7 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
         }
       }
     }
+    libxsmm_generator_gemm_add_C_late( io_generated_code, i_gp_reg_mapping, i_micro_kernel_config, i_xgemm_desc, i_m_blocking, i_n_blocking, l_f16_emu_promote );
     /* I8 -> F32 adds the bias after the scaled conversion below */
     if ( (i_micro_kernel_config->fused_colbias == 1) && (l_is_i8_f32_gemm == 0) && (l_f16_split_f32_bias == 0) ) {
       libxsmm_generator_gemm_add_colbias_to_2D_block( io_generated_code, i_gp_reg_mapping, i_micro_kernel_config,

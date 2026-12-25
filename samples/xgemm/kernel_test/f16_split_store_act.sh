@@ -40,10 +40,13 @@ for PREC_C in F32 F16; do
       done
     done
   done
-  # A = 0: (beta*C +) bias must be exact, e.g. an F32 bias must reach F32 C without rounding to F16
-  for UNARY_POSTOP in 0 1; do
-    for BETA in 0 1; do
-      run 1 ${PREC_C} 1 ${UNARY_POSTOP} ${BETA} nobr 1
+  # A = 0: (beta*C +) bias must be exact, e.g. an F32 bias must reach F32 C without rounding to F16,
+  # and F32 C (seeded beyond the F16 range) must be added in F32
+  for BINARY_POSTOP in 0 1; do
+    for UNARY_POSTOP in 0 1; do
+      for BETA in 0 1; do
+        run 1 ${PREC_C} ${BINARY_POSTOP} ${UNARY_POSTOP} ${BETA} nobr 1
+      done
     done
   done
 done

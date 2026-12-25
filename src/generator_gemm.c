@@ -692,7 +692,12 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     return;
   }
   /* x86 F16 compute fuses only a column bias of the C type, and activations only into flat C: others use the reference code */
-  if ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( l_xgemm_desc_mod.datatype )) &&
+  if ( ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( l_xgemm_desc_mod.datatype )) ||
+         /* implicit F16 compute resolves to F16 on SPR and later, except for the ACE tile ops (as in the SIMD driver) */
+         ( (LIBXSMM_DATATYPE_IMPLICIT == LIBXSMM_GEMM_GETENUM_COMP_PREC( l_xgemm_desc_mod.datatype )) &&
+           (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( l_xgemm_desc_mod.datatype )) &&
+           (io_generated_code->arch >= LIBXSMM_X86_AVX512_SPR) &&
+           (libxsmm_generator_gemm_avx512_use_ace( io_generated_code, &l_xgemm_desc_mod ) == 0) ) ) &&
        (io_generated_code->arch > LIBXSMM_TARGET_ARCH_GENERIC) && (io_generated_code->arch <= LIBXSMM_X86_ALLFEAT) &&
        ((LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI & l_xgemm_desc_mod.flags) == LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI) ) {
     const unsigned int l_colbias = ( (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( &l_xgemm_desc_mod )) &&
