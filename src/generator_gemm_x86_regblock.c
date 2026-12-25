@@ -257,8 +257,12 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_greedy_m( const libxsmm_mi
               ( ((LIBXSMM_DATATYPE_F16 == l_c) || (LIBXSMM_DATATYPE_F32 == l_c)) && (LIBXSMM_DATATYPE_F16 == l_b) &&
                 ((LIBXSMM_DATATYPE_I8 == l_a) || (LIBXSMM_DATATYPE_BF8 == l_a)) ) || (0 != l_is_Ai4_Bf16) ) {
     if ( LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype ) ) {
-      if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SPR ) ) {
-        LIBXSMM_X86_RB_M( 128, 32 );
+      if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( libxsmm_x86_has_f16_arith( i_arch, i_xgemm_desc ) != 0 ) ) {
+        if ( LIBXSMM_X86_AVX512_VL256_NVL == i_arch ) {
+          LIBXSMM_X86_RB_M( 64, 16 );
+        } else {
+          LIBXSMM_X86_RB_M( 128, 32 );
+        }
       } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_SKX ) ) {
         LIBXSMM_X86_RB_M( 64, 16 );
       } else if ( ( i_arch <= LIBXSMM_X86_ALLFEAT ) && ( i_arch >= LIBXSMM_X86_AVX512_VL256_SKX ) ) {
