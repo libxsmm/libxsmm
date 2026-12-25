@@ -21,7 +21,7 @@ Environment: `LIBXSMM_X86_GEMM_REGBLOCK=0` (historic greedy blocking, all ISAs a
 
 ## Kernel kinds
 
-`_get_kcaps` classifies the microkernel the driver will call: GREEDY (historic blocking only), FP (F32/F64; fitted model below, AREG/ACCK layouts), LP (all other SIMD kernels: native low precision and emulation on SSE/AVX2/AVX-512). LP plans use the legacy layout only, N up to the microkernel's register formula `r_mn*m*n + r_m*m + r_n*n + r_c <= r_total` (`reg_plan`; the AVX2 emulation kernels check the same formula instead of the former N <= 3), M up to the greedy M block, and a cost per microkernel step (one VNNI pack of K):
+`_get_kcaps` classifies the microkernel the driver will call: GREEDY (historic blocking only), FP (F32/F64; fitted model below, AREG/ACCK layouts), LP (all other SIMD kernels: native low precision and emulation on SSE/AVX2/AVX-512). LP plans use the legacy layout only, N up to the microkernel's register formula `r_mn*m*n + r_m*m + r_n*n + r_c <= r_total` (`reg_plan`; the AVX2 emulation kernels check the same formula instead of the former N <= 3), M up to the greedy M block or 8 vectors for kernels without extra vector registers (`l_m8`: AVX-512 VL512 nofsdbcst BF16/U8xI8 VNNI and F16 compute on SPR+, AVX2 FMA/dot and NE-CONVERT BF16; not: emulation (incl. SKX U8xI8/I16: one-vector fsdbcst, nofsdbcst emits VNNI), quantized, F16C, AVX2 F16 VNNI), and a cost per microkernel step (one VNNI pack of K):
 
 `t = max(ops/fma_ipc, loads/ld_ipc, p_m*m + p_n*n, passes*fma_lat/acc_sets, (ops+loads+2)/width, a_lines*a_l2)` with `ops = u_mn*m*n + u_m*m + u_n*n` and `loads = l_mn*m*n + l_m*m + l_n*n`; masked AVX2 kernels that reload/convert the last vector per column (`mask_col`) pay `u_m`, `l_m` and a mask load per extra column. The uarch parameters are the FP ones; A streaming (`_rb_a_lines`) counts the bytes of one VNNI pack of K per step. Per kernel (from the generated code, then fitted to tile sweeps):
 
@@ -51,7 +51,7 @@ Per K step of a tile with `m` vectors and `n` columns: `t_k = max(m*n/fma_ipc, l
 * A streaming (`_rb_a_lines`): when A (all batches) exceeds L1 (AVX2 32 KB; AVX-512 40 KB of the 48 KB L1), each tile streams its rows of A per K step from L2: lines = (bytes + 64 - column alignment)/64, at least one line per column for tiles of several columns, at most lda*size/64 (contiguous columns).
 * Batch-reduce (strided): count is a runtime value, assumed 16. AVX2/SSE/AVX models scale the K loop by 16 and add `br_const` per batch and tile; the AVX-512 model ranks plans per batch (scaling it lost 9% on EMR).
 * Candidates: per core model and `mv` = 1..max_vecs, strips via `_make_strips`, per strip the cheapest layout and N cap (`_strip_best_n`; AREG only if the N block exceeds the legacy limit). Score = max over core models of cost/legacy cost (hybrid ADL/SRF code runs on P and E cores); accepted if < 0.95, else the legacy plan.
-* Rules: K=1 on AVX-512 never splits M > VL into single-vector strips (B loaded per FMA; Zen5 0.74x).
+* Rules: K=1 on AVX-512 never splits M > VL into single-vector strips (B loaded per FMA; Zen5 0.74x). AVX2 AREG tiles of more than 4 vectors (at most 2 columns) only if one N block covers N.
 * K-loop options (`_plan_kopts`): ACCK for single-vector AVX-512 segments if K > 23; C prefetch: K > 23 this tile, 16 <= K <= 23 next M tile, else none. C is always added after the K loop (C late, not a planner option anymore).
 
 Parameters (`_get_uarch`; AVX2 values fitted with `fit_model.py`, others hand-set):
@@ -110,6 +110,20 @@ AVX-512 kernels change little: the greedy blocking already fills the register fi
 
 Address/offset batch-reduce (F32/F64 `lp` set, 16 batches, `PRF_BR`): EMR addrbr SP/DP 1.053/1.017, offsbr 1.060/1.020; Zen5 addrbr 1.037/1.022, offsbr 1.040/1.023; CWF addrbr 1.104/1.062, offsbr 1.103/1.062; RPL P/E addrbr SP 1.161/1.089, DP 1.085/1.065, offsbr SP 1.172/1.093, DP P 1.092.
 
+LP M blocks of up to 8 vectors and the AVX2 wide-AREG rule (strided batch-reduce, `plan_diff.sh` main vs. new over M 1-128 (F16 compute 1-256) x N, K 1-100, then `br_sweep.sh` on the changed shapes only; geomean new/main over the changed shapes, number of changed shapes; 0 errors):
+
+| node, target | F32 | F64 | BF16 VNNI | U8xI8 VNNI | F16 compute (M 129-256) |
+|---|---|---|---|---|---|
+| zen5, cpx | unchanged | unchanged | 1.210 (16k) | 1.133 (8.4k) | |
+| emr, spr | unchanged | unchanged | AMX | AMX | 1.272 (60k) |
+| emr, cpx | | | 1.047 (16k) | 1.125 (8.4k) | |
+| gnrap, gnr | unchanged | unchanged | AMX | AMX | 1.245 (60k) |
+| arl P, srf | 1.159 (2.3k) | 1.106 (0.9k) | 1.080 (211k) | 1.217 (2.2k) | |
+| cwf, srf | 1.071 (2.3k) | 1.028 (0.9k) | 1.003 (211k) | 1.047 (2.2k) | |
+| rpl P, adl | 0.977 (78) | 0.982 (43) | unchanged | 1.258 (2.2k) | |
+
+N <= 2 gains most (1.2-1.4x, single shapes ~2x); the cube geomean (M <= 100) moves +0.03-0.4%, ARL BF16 +3.1% (35% of its cube changes).
+
 Correctness: `check_sde.sh` with `PRF_VSREF=1` (100 shapes, beta 0/1) natively for hsw/adl/srf (all LP types and F32/F64, nobr/addrbr/offsbr/strdbr) and under SDE for skx/clx/cpx/spr/avx512_vl256(_clx/_cpx)/nvl/avx512_vl256_nvl (16 type tuples) plus addr/offs BR on skx/cpx/avx512_vl256_cpx/nvl: 0 errors; `kernel_test.sh -n 10` (490 tasks) passes; `codegen_check.sh` with the planner off is IDENTICAL to main.
 
 SSE/AVX (planner vs historic, before they became default): SSE +1-4% on P cores and servers, F64 small_mnk ~0.99 with ~55 shapes < 0.9 on E cores; AVX +3-14% on P cores/servers (ARL-P small_mnk SP 1.14, EMR 1.13), E cores 0.98-1.03 with 50-67 shapes < 0.9.
@@ -135,6 +149,11 @@ SSE/AVX (planner vs historic, before they became default): SSE +1-4% on P cores 
   * A plan flag that differs from the kernel's own selection is a correctness bug, not a cost problem (VL256 CPX BF16 VNNI is not fsdbcst).
   * ACCK for LP fsdbcst kernels (typed add of the sets): EMR CPX BF16 VNNI +3%, I16 +5-7%, Zen5 BF16 +2%.
   * LNL-P single-shape timings vary by ~10% (code placement); re-measure with forced plans before acting.
+* LP M blocks beyond 4 vectors (method: build-time cap of 4 vs. 8 vectors for all kinds, plan_diff + head to head on all partitions, `tiles.py`-style grouping of the ratios by the tile of the new vs. the old plan):
+  * FP already used up to 8 (AVX-512) / 7 (AVX2) vectors; versus a 4-vector cap that is worth 1.10-1.21x on the changed F32/F64 shapes.
+  * LP 4 -> 8 vectors: AVX-512 BF16/U8xI8 VNNI 1.05-1.21x, F16 compute (M > 128) 1.24-1.27x, AVX2 U8xI8 1.04-1.26x, SRF BF16 ARL 1.08x / CWF 1.00x. SRF F16 VNNI lost (CWF 0.955x, 97x3x26 0.48x: single-port broadcast conversions) and stays at 4.
+  * AVX2 FP 5x2 AREG tiles lost against 3x4/3x3 AREG on N > 2 (ARL-P 0.66-0.85x, CWF 0.8x at K <= 23), but won 1.2-1.5x against 4x2/3x2 on N <= 2. Tile sweeps (A in L1) run 5x2, 3x4 and 4x3 at the same speed on ARL-P and CWF: the loss is A re-read from L2 per N block (BR16, A > L1).
+  * Failed model fixes: a factor on AREG tiles > 4 vectors (also flips the N <= 2 wins: ARL 0.83-0.86x), a longer Lion Cove FMA latency 8.8 (4x3 legacy over 2x5 AREG, 0.83x), Lion Cove a_l2 5.0 (changes 100k+ plans, CWF F64 0.98x). Kept: wide AREG only with a single N block.
 
 ## Open issues
 
@@ -148,3 +167,4 @@ SSE/AVX (planner vs historic, before they became default): SSE +1-4% on P cores 
 * LP parameters are fitted on LNL-P (AVX2) and checked on the cluster; AVX-512 tile sweeps of the LP kernels are missing. Mixed-strip plans of large emulation kernels (ADL I8 uu/ss, K=64) vary 0.8-1.0x with code placement.
 * ADL BF16 emulation on Gracemont (RPL-E): one-vector tiles peak at 3 columns and slow down beyond (sweep 1x3 33.4, 1x7 26.9 GFLOPS; P-core 59.5 vs 100), M=32/64 with N=4 prefers 4x2 over 2x4 (0.88x). The E model (F32 fit, fma_ipc 1.43) does not see it, so the BF16 rows lose ~1% on RPL-E while RPL-P gains 3-6.5%. A Gracemont LP model (ymm FMA 1/cycle, superlinear per-column cost ~0.1 n^2 cycles, no per-vector cost) would follow the worst-core policy of the FP planner but gives up the P-core gains of 1xN tiles (1.4-1.7x); decide the hybrid policy (worst core vs. geomean) before changing it. Sweeps: `rb_lp/sweeps/rpl_adl`, `cwf_srf` on the cluster (forced plans `rows x 8n x 64`).
 * AVX2 I8xF16/I8xBF16 have no JIT kernel (reference fallback, exit 254), so they are not covered.
+* LP 8-vector blocks: CWF BF16 VNNI M 97-128 0.96x (ARL 1.04x on the same srf code; 5x2 vs 4x3 legacy tiles); AVX-512 LP N = 1, M ~ 120, K = 14-28 0.72-0.8x on Zen5/EMR (a few hundred shapes); RPL F32/F64 121 shapes ~0.98x from the wide-AREG rule (adl target); validated with strided batch-reduce only (plain GEMM, beta = 0, address/offset batch-reduce not separately exercised).

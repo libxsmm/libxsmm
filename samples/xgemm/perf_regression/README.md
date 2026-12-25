@@ -11,7 +11,7 @@ Tools to measure JIT GEMM kernels of this tree against a baseline tree (e.g., `m
 | `common.sh` | Sourced helpers: repository root, `PRF_BASE`, P/E core selection (CPUID leaf 0x1A), one CPU per L2, link flags |
 | `bench.sh` | Shape set (`shapes/*.txt`), baseline vs. this tree via `gemm_kernel` (hot caches), validated, geomean; any type tuple `A,B,COMP,C[,VNNI_A]`, batch-reduce via `PRF_BR`/`PRF_BRCOUNT` |
 | `br_sweep.c` | Driver: loads two `libxsmm.so` into one process (`dlopen`), strided BRGEMM per shape, interleaved best-of timing, bit-exact validation; list mode and code generation only mode |
-| `br_sweep.sh` | Full cube M, N, K = 1..100 (F32, F64) or listed shapes, 8 workers (one per L2), resumable, Slurm or local |
+| `br_sweep.sh` | Full cube M, N, K = 1..100 (F32, F64; `BRS_PRECS` adds BF16, U8I8, F16, F16V) or listed shapes, 8 workers (one per L2), resumable, Slurm or local |
 | `plan_diff.sh` | Planner decisions of all cube shapes for any `LIBXSMM_TARGET` (no execution), lists shapes whose plan differs between two builds |
 | `report.py` | `summary` (one sweep), `compare` (two sweeps, same base), `h2h` (two builds on a list, split by a reference sweep) |
 | `tile_sweep.sh`, `fit_model.py` | Per-tile GFLOPS via forced plans; least-squares fit of the AVX2 tile cost model |
@@ -45,7 +45,7 @@ After rebuilding the library, also rebuild `samples/xgemm/gemm_kernel`, otherwis
 
 **3. Shape sets**: `PRF_CPU=2 ./bench.sh small_mnk SP` (also `DP`, `mrem`, `square`, `largek`; any `A,B,COMP,C[,VNNI_A]` type tuple of `gemm_kernel`, e.g. `./bench.sh lp BF16,BF16,F32,F32,1`; `PRF_BR=addrbr|offsbr|strdbr` for batch-reduce kernels). On hybrid parts measure a P core and an E core (`job.sh bench` does it). Planner vs. greedy blocking of the same tree: `PRF_BASE=$PWD/../../.. PRF_ENV_BASE=LIBXSMM_X86_GEMM_REGBLOCK=0`.
 
-**4. Full cube** (strided batch-reduce, count 16 if M\*N\*K <= 1e5 else 8, beta=1, minimal LDs; 2 x 1M kernels, ~22 minutes with 8 cores): `sbatch -p <partition> br_sweep.sh $PRF_BASE . <results>`; with `BRS_LIBXSMM_TARGET=avx512_vl256` (etc.) for other code paths of the same machine. Then `report.py summary <results>/<partition>`.
+**4. Full cube** (strided batch-reduce, count 16 if M\*N\*K <= 1e5 else 8, beta=1, minimal LDs; 2 x 1M kernels, ~22 minutes with 8 cores): `sbatch -p <partition> br_sweep.sh $PRF_BASE . <results>`; with `BRS_LIBXSMM_TARGET=avx512_vl256` (etc.) for other code paths of the same machine, `BRS_PRECS="BF16 U8I8"` (etc.) for low precision (VNNI A, K in steps of the pack factor). Then `report.py summary <results>/<partition>`.
 
 **5. Iterating on the cost model**: change the model, build into a new tree (keep the previous one), then:
 1. `./plan_diff.sh <prev> <new> <target> F32 /tmp/f32.lst` (and F64; targets: `spr` = SPR/EMR, `gnr`, `cpx` = also Zen4/5 AVX-512, `srf` = CWF/LNL, `adl`, `hsw`, `avx512_vl256`, `snb`, `wsm`). Only these shapes can change.
