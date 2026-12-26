@@ -305,7 +305,7 @@ void libxsmm_generator_br_vsx_microkernel( libxsmm_generated_code        *io_gen
   libxsmm_datatype l_comptype = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype );
   unsigned int l_v_len = i_blocking->vector_len_comp;
   unsigned int l_n_k_blocks = ( i_xgemm_desc->k + i_blocking->block_k - 1 ) / i_blocking->block_k;
-  unsigned int l_a, l_b, l_a_last, l_b_last, l_a_pipe[2], l_b_pipe[2];
+  unsigned int l_a, l_b, l_a_last = i_a, l_b_last = i_b, l_a_pipe[2], l_b_pipe[2];
   unsigned int l_a_reg[LIBXSMM_PPC64LE_VSR_NMAX], l_b_reg[LIBXSMM_PPC64LE_VSR_NMAX];
   unsigned int l_i, l_k_block;
 
@@ -411,7 +411,7 @@ void libxsmm_generator_vsx_microkernel( libxsmm_generated_code        *io_genera
   unsigned int l_beta_zero = ( i_xgemm_desc->flags & 0x0004 ) >> 2;
   unsigned int l_v_len = i_blocking->vector_len_comp;
   unsigned int l_n_k_blocks = ( i_xgemm_desc->k + i_blocking->block_k - 1 ) / i_blocking->block_k;
-  unsigned int l_a, l_b, l_a_last, l_b_last, l_a_pipe[2], l_b_pipe[2];
+  unsigned int l_a, l_b, l_a_last = i_a, l_b_last = i_b, l_a_pipe[2], l_b_pipe[2];
   unsigned int l_a_reg[LIBXSMM_PPC64LE_VSR_NMAX], l_b_reg[LIBXSMM_PPC64LE_VSR_NMAX], l_c_reg[LIBXSMM_PPC64LE_VSR_NMAX];
   unsigned int l_i, l_k_block;
 

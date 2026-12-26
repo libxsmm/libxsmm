@@ -1758,8 +1758,10 @@ void libxsmm_generator_spgemm_csr_asparse_reg_aarch64_sve( libxsmm_generated_cod
   libxsmm_asparse_reg_free_data( l_unique_values, l_unique_pos, l_unique_sgn, l_ops );
 }
 
+#if defined(__GNUC__)
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-but-set-variable"
+#endif
 LIBXSMM_API_INTERN
 void libxsmm_generator_spgemm_csr_asparse_reg_ppc64le_vsx( libxsmm_generated_code*         io_generated_code,
                                                            const libxsmm_gemm_descriptor*  i_xgemm_desc,
@@ -2055,7 +2057,6 @@ void libxsmm_generator_spgemm_csr_asparse_reg_ppc64le_vsx( libxsmm_generated_cod
         unsigned int l_acc_idx = op.acc_idxs[l_i];
         unsigned int l_u = op.src_vals[l_i];
 
-        unsigned int l_uneg = op.src_sgns[l_i] == -1;
         unsigned int l_rva = (l_unique > l_breg_unique) ? ~0U : l_bcast_base_reg + l_u;
         unsigned int l_rvc = l_c_base_reg + l_n_blocking*l_acc_idx + l_n;
         int l_c_disp = op.c_disps[l_i]*i_xgemm_desc->ldc*l_fbytes;
