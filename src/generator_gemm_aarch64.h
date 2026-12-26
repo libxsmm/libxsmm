@@ -77,6 +77,30 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
                                                           const unsigned int                 i_n_blocking,
                                                           const unsigned int                 i_k_index );
 
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_aarch64_mmla_load_b_col( libxsmm_generated_code* io_generated_code,
+                                                     unsigned int            i_instr,
+                                                     unsigned int            i_gp_reg_b,
+                                                     unsigned int            i_gp_reg_tmp,
+                                                     long long               i_offset,
+                                                     unsigned int            i_vec_reg );
+
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_aarch64_mmla_load_b_iaddr( libxsmm_generated_code*       io_generated_code,
+                                                       const libxsmm_gp_reg_mapping* i_gp_reg_mapping,
+                                                       unsigned int                  i_n_blocking,
+                                                       unsigned int                  i_k_blocks,
+                                                       long long                     i_b_stride,
+                                                       const unsigned int*           i_vr_b,
+                                                       const unsigned int*           i_vr_tmp );
+
+/* MIDR_EL1 of the host (lower 32 bits), 0 if unknown */
+LIBXSMM_API_INTERN unsigned int libxsmm_cpuid_arm_midr(void);
+
+/* BFMMLA kernel with direct A/B addressing: SVE256, or SVE128 on a known host other than Neoverse V2 r0p0 */
+LIBXSMM_API_INTERN
+unsigned int libxsmm_generator_gemm_aarch64_bfmmla_iaddr( unsigned int i_arch );
+
 /* ASIMD int8 mixed-sign emulation on DotProd-only targets: 0 none, 1 flip A (A unsigned), 2 flip B (B unsigned) */
 LIBXSMM_API_INTERN
 unsigned int libxsmm_generator_gemm_aarch64_asimd_i8dot_emu( const unsigned int             i_arch,
