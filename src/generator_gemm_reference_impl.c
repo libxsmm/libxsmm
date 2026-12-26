@@ -3143,17 +3143,21 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
       return 0;
     }
   }
-  /* libxsmm_setup_gemm_def decodes ReLU and sigmoid only: any other C epilogue (e.g., inverse ReLU, VNNI transform) would be dropped */
+  /* libxsmm_setup_gemm_def decodes ReLU and sigmoid only: any other C epilogue (e.g., inverse ReLU, VNNI transform) would be dropped;
+     a flag-free identity without a separate Cp is a no-op */
   if ( (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_cp_op) &&
        ( (LIBXSMM_MELTW_OPERATION_UNARY != i_xgemm_desc->eltw_cp_op) ||
-         ((LIBXSMM_MELTW_TYPE_UNARY_RELU != i_xgemm_desc->eltw_cp_param) && (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID != i_xgemm_desc->eltw_cp_param)) ) ) {
+         ((LIBXSMM_MELTW_TYPE_UNARY_RELU != i_xgemm_desc->eltw_cp_param) && (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID != i_xgemm_desc->eltw_cp_param) &&
+          !((LIBXSMM_MELTW_TYPE_UNARY_IDENTITY == i_xgemm_desc->eltw_cp_param) && (LIBXSMM_MELTW_FLAG_UNARY_NONE == i_xgemm_desc->eltw_cp_flags) &&
+            (0 == (i_xgemm_desc->internal_flags_2 & 0x4)))) ) ) {
     return 0;
   }
-  /* VNNI packing of C writes whole N pairs (16-bit C) or quads (8-bit C) */
+  /* VNNI packing of C: 16-bit C in N pairs, 8-bit C in N quads; other C types have no packer */
   if ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_C) != 0 ) {
     const libxsmm_datatype l_c = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
-    const unsigned int l_pack = ( (LIBXSMM_DATATYPE_BF16 == l_c) || (LIBXSMM_DATATYPE_F16 == l_c) ) ? 2 : 4;
-    if ( 0 != (i_xgemm_desc->n % l_pack) ) {
+    const unsigned int l_pack = ( (LIBXSMM_DATATYPE_BF16 == l_c) || (LIBXSMM_DATATYPE_F16 == l_c) ) ? 2 :
+                                ( (LIBXSMM_DATATYPE_BF8 == l_c) || (LIBXSMM_DATATYPE_HF8 == l_c) ) ? 4 : 0;
+    if ( (0 == l_pack) || (0 != (i_xgemm_desc->n % l_pack)) ) {
       return 0;
     }
   }
