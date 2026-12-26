@@ -5346,8 +5346,11 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
     ? i_micro_kernel_config->c_vmove_nts_instruction : i_micro_kernel_config->c_vmove_instruction;
   const unsigned int l_c_is_f16 = (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) ? 1 : 0;
   const unsigned int l_f16_split = libxsmm_x86_is_f16_split_store( io_generated_code->arch, i_xgemm_desc );
+  /* the split store fuses bias and activation for F16xF16 only (mixed inputs as before) */
+  const unsigned int l_f16_split_fuse = ( (l_f16_split != 0) &&
+      (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) && (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) ) ? 1 : 0;
   /* the split store adds an F32 column bias to each converted half (an F16 bias is added to the F16 accumulators) */
-  const unsigned int l_f16_split_f32_bias = ( (l_f16_split != 0) && (i_micro_kernel_config->fused_colbias == 1) &&
+  const unsigned int l_f16_split_f32_bias = ( (l_f16_split_fuse != 0) && (i_micro_kernel_config->fused_colbias == 1) &&
                                               (LIBXSMM_DATATYPE_F32 == i_micro_kernel_config->colbias_dtype) ) ? 1 : 0;
   /* AVX-512 F16C emulation keeps F16 accumulators: promote them to F32 before adding C (F32 C) or fusing bias/activation (F16 C) */
   const unsigned int l_f16_emu_promote = ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) &&
@@ -6126,8 +6129,9 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
 
     /* In this case we have to split store C in 2 chunks of vlen/2 each  */
     if ( l_f16_split != 0 ) {
-      const unsigned int l_fused_relu = ((i_micro_kernel_config->fused_relu_nobitmask == 1) || (i_micro_kernel_config->fused_relu == 1)) ? 1 : 0;
-      const unsigned int l_fused_sigmoid = ((l_fused_relu == 0) && (i_micro_kernel_config->fused_sigmoid == 1)) ? 1 : 0;
+      const unsigned int l_fused_relu = ( (l_f16_split_fuse != 0) &&
+          ((i_micro_kernel_config->fused_relu_nobitmask == 1) || (i_micro_kernel_config->fused_relu == 1)) ) ? 1 : 0;
+      const unsigned int l_fused_sigmoid = ((l_f16_split_fuse != 0) && (l_fused_relu == 0) && (i_micro_kernel_config->fused_sigmoid == 1)) ? 1 : 0;
       /* F16 C is added to the F16 accumulators by libxsmm_generator_gemm_add_C_late */
       const unsigned int l_beta1 = ( (0 == (LIBXSMM_GEMM_FLAG_BETA_0 & i_xgemm_desc->flags)) && (l_c_is_f16 == 0) ) ? 1 : 0;
       const unsigned int l_rt_ldc = (libxsmm_is_runtime_set_ldc_gemm( i_xgemm_desc ) != 0) ? 1 : 0;
