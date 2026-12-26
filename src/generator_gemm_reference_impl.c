@@ -402,33 +402,26 @@ LIBXSMM_API_INTERN
 void libxsmm_ref_apply_postop(libxsmm_gemm_def* i_gemm_def, void *param, const libxsmm_gemm_descriptor *i_xgemm_desc) {
   libxsmm_gemm_ext_param *gemm_param = (libxsmm_gemm_ext_param*)param;
   if (i_gemm_def->fuse_relu > 0) {
-    /* the reference derives the bitmask stride from ldo: ReLU into an ldcp-strided buffer if that differs from C */
     const libxsmm_datatype l_c_type = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
+    const libxsmm_blasint l_ldc = (libxsmm_blasint)i_xgemm_desc->ldc;
     const libxsmm_blasint l_ldm = (libxsmm_blasint)i_xgemm_desc->ldcp;
-    const int l_mask_tmp = ( (i_gemm_def->fuse_relu_bitmask > 0) && (l_ldm >= (libxsmm_blasint)i_xgemm_desc->m) &&
-                             (LIBXSMM_UPDIV((libxsmm_blasint)i_xgemm_desc->ldc, 16) * 16 != l_ldm) ) ? 1 : 0;
-    const libxsmm_blasint l_ldo = (0 != l_mask_tmp) ? l_ldm : (libxsmm_blasint)i_xgemm_desc->ldc;
-    void *const l_out = (0 != l_mask_tmp) ? malloc((size_t)l_ldm * i_xgemm_desc->n * LIBXSMM_TYPESIZE(l_c_type)) : gemm_param->c.primary;
+    /* the reference derives the bitmask stride from ldc: if ldcp differs, apply ReLU column by column */
+    const int l_mask_cols = ( (i_gemm_def->fuse_relu_bitmask > 0) && (l_ldm >= (libxsmm_blasint)i_xgemm_desc->m) &&
+                              (LIBXSMM_UPDIV(l_ldc, 16) * 16 != l_ldm) ) ? 1 : 0;
+    const libxsmm_blasint l_ncols = (0 != l_mask_cols) ? (libxsmm_blasint)i_xgemm_desc->n : 1;
+    libxsmm_blasint l_j;
     /* Setup unary desc and call refence kernel*/
     libxsmm_meltw_unary_param unary_param;
     libxsmm_descriptor_blob blob;
-    const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, l_c_type, i_xgemm_desc->m, i_xgemm_desc->n,
-        i_xgemm_desc->ldc, l_ldo, 0, 0, (unsigned short) ((i_gemm_def->fuse_relu_bitmask > 0) ? LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT: LIBXSMM_MELTW_FLAG_UNARY_NONE), (unsigned short)LIBXSMM_MELTW_TYPE_UNARY_RELU, LIBXSMM_MELTW_OPERATION_UNARY);
-    unary_param.in.primary  = (void*)i_gemm_def->c_scratch;
-    unary_param.out.primary = l_out;
-    if (i_gemm_def->fuse_relu_bitmask > 0) {
-      unary_param.out.secondary = (void*)gemm_param->c.secondary;
-    }
-    libxsmm_reference_unary_elementwise(&unary_param, desc);
-    if (0 != l_mask_tmp) {
-      libxsmm_meltw_unary_param copy_param;
-      libxsmm_descriptor_blob copy_blob;
-      const libxsmm_meltw_descriptor *const copy_desc = libxsmm_meltw_descriptor_init2(&copy_blob, l_c_type, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, l_c_type, i_xgemm_desc->m, i_xgemm_desc->n,
-          l_ldm, i_xgemm_desc->ldc, 0, 0, (unsigned short)LIBXSMM_MELTW_FLAG_UNARY_NONE, (unsigned short)LIBXSMM_MELTW_TYPE_UNARY_IDENTITY, LIBXSMM_MELTW_OPERATION_UNARY);
-      copy_param.in.primary  = l_out;
-      copy_param.out.primary = (void*)gemm_param->c.primary;
-      libxsmm_reference_unary_elementwise(&copy_param, copy_desc);
-      free(l_out);
+    const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, l_c_type, i_xgemm_desc->m,
+        (0 != l_mask_cols) ? 1 : i_xgemm_desc->n, l_ldc, l_ldc, 0, 0, (unsigned short) ((i_gemm_def->fuse_relu_bitmask > 0) ? LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT: LIBXSMM_MELTW_FLAG_UNARY_NONE), (unsigned short)LIBXSMM_MELTW_TYPE_UNARY_RELU, LIBXSMM_MELTW_OPERATION_UNARY);
+    for (l_j = 0; l_j < l_ncols; ++l_j) {
+      unary_param.in.primary  = (void*)((float*)i_gemm_def->c_scratch + (size_t)l_j * l_ldc);
+      unary_param.out.primary = (void*)((char*)gemm_param->c.primary + (size_t)l_j * l_ldc * LIBXSMM_TYPESIZE(l_c_type));
+      if (i_gemm_def->fuse_relu_bitmask > 0) {
+        unary_param.out.secondary = (void*)((char*)gemm_param->c.secondary + (size_t)l_j * (l_ldm / 8));
+      }
+      libxsmm_reference_unary_elementwise(&unary_param, desc);
     }
   } else if (i_gemm_def->fuse_sigmoid > 0) {
     /* Setup unary desc and call refence kernel*/
@@ -3155,6 +3148,16 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
   /* libxsmm_setup_gemm_def decodes ReLU and sigmoid only: an inverse ReLU would be dropped */
   if ( (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) && (LIBXSMM_MELTW_TYPE_UNARY_RELU_INV == i_xgemm_desc->eltw_cp_param) ) {
     return 0;
+  }
+  /* libxsmm_ref_apply_preop reads a column bias as F32/F16/BF16/BF8/HF8, otherwise as C (F64 = unset) */
+  if ( (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) &&
+       (LIBXSMM_MELTW_TYPE_BINARY_ADD == libxsmm_gemm_descriptor_get_meltw_param( i_xgemm_desc )) ) {
+    const libxsmm_datatype l_aux = (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux;
+    if ( (LIBXSMM_DATATYPE_F64 != l_aux) && (LIBXSMM_DATATYPE_F32 != l_aux) && (LIBXSMM_DATATYPE_F16 != l_aux) && (LIBXSMM_DATATYPE_BF16 != l_aux) &&
+         (LIBXSMM_DATATYPE_BF8 != l_aux) && (LIBXSMM_DATATYPE_HF8 != l_aux) &&
+         ((int)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) != (int)l_aux) ) {
+      return 0;
+    }
   }
   return 1;
 }
