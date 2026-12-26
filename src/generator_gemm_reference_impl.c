@@ -3143,13 +3143,12 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
       return 0;
     }
   }
-  /* libxsmm_setup_gemm_def decodes ReLU and sigmoid only: any other C epilogue (e.g., inverse ReLU, VNNI transform) would be dropped;
-     a flag-free identity without a separate Cp is a no-op */
+  /* libxsmm_setup_gemm_def decodes ReLU and sigmoid only, written to C (no separate Cp): any other C epilogue (e.g., inverse ReLU,
+     VNNI transform) would be dropped; a flag-free identity without a separate Cp is a no-op */
   if ( (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_cp_op) &&
-       ( (LIBXSMM_MELTW_OPERATION_UNARY != i_xgemm_desc->eltw_cp_op) ||
+       ( (LIBXSMM_MELTW_OPERATION_UNARY != i_xgemm_desc->eltw_cp_op) || (0 != (i_xgemm_desc->internal_flags_2 & 0x4)) ||
          ((LIBXSMM_MELTW_TYPE_UNARY_RELU != i_xgemm_desc->eltw_cp_param) && (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID != i_xgemm_desc->eltw_cp_param) &&
-          !((LIBXSMM_MELTW_TYPE_UNARY_IDENTITY == i_xgemm_desc->eltw_cp_param) && (LIBXSMM_MELTW_FLAG_UNARY_NONE == i_xgemm_desc->eltw_cp_flags) &&
-            (0 == (i_xgemm_desc->internal_flags_2 & 0x4)))) ) ) {
+          !((LIBXSMM_MELTW_TYPE_UNARY_IDENTITY == i_xgemm_desc->eltw_cp_param) && (LIBXSMM_MELTW_FLAG_UNARY_NONE == i_xgemm_desc->eltw_cp_flags))) ) ) {
     return 0;
   }
   /* VNNI packing of C: 16-bit C in N pairs, 8-bit C in N quads; other C types have no packer */
