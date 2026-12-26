@@ -3143,20 +3143,22 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
       return 0;
     }
   }
-  /* libxsmm_setup_gemm_def decodes ReLU and sigmoid only, written to C (no separate Cp): any other C epilogue (e.g., inverse ReLU,
-     VNNI transform) would be dropped; a flag-free identity without a separate Cp is a no-op */
+  /* libxsmm_setup_gemm_def decodes ReLU (optional bitmask) and flag-free sigmoid only, written to C (no separate Cp): any other
+     C epilogue or flag (e.g., inverse ReLU, VNNI transform, broadcast) would be dropped; a flag-free identity is a no-op */
   if ( (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_cp_op) &&
        ( (LIBXSMM_MELTW_OPERATION_UNARY != i_xgemm_desc->eltw_cp_op) || (0 != (i_xgemm_desc->internal_flags_2 & 0x4)) ||
-         ((LIBXSMM_MELTW_TYPE_UNARY_RELU != i_xgemm_desc->eltw_cp_param) && (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID != i_xgemm_desc->eltw_cp_param) &&
-          !((LIBXSMM_MELTW_TYPE_UNARY_IDENTITY == i_xgemm_desc->eltw_cp_param) && (LIBXSMM_MELTW_FLAG_UNARY_NONE == i_xgemm_desc->eltw_cp_flags))) ) ) {
+         !( ((LIBXSMM_MELTW_TYPE_UNARY_RELU == i_xgemm_desc->eltw_cp_param) &&
+             (0 == (i_xgemm_desc->eltw_cp_flags & ~LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT))) ||
+            (((LIBXSMM_MELTW_TYPE_UNARY_SIGMOID == i_xgemm_desc->eltw_cp_param) || (LIBXSMM_MELTW_TYPE_UNARY_IDENTITY == i_xgemm_desc->eltw_cp_param)) &&
+             (LIBXSMM_MELTW_FLAG_UNARY_NONE == i_xgemm_desc->eltw_cp_flags)) ) ) ) {
     return 0;
   }
-  /* VNNI packing of C: 16-bit C in N pairs, 8-bit C in N quads; other C types have no packer */
+  /* VNNI packing of C: 16-bit C in N pairs, 8-bit C in N quads; other C types have no packer; the packer uses the descriptor's ldc */
   if ( (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_C) != 0 ) {
     const libxsmm_datatype l_c = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
     const unsigned int l_pack = ( (LIBXSMM_DATATYPE_BF16 == l_c) || (LIBXSMM_DATATYPE_F16 == l_c) ) ? 2 :
                                 ( (LIBXSMM_DATATYPE_BF8 == l_c) || (LIBXSMM_DATATYPE_HF8 == l_c) ) ? 4 : 0;
-    if ( (0 == l_pack) || (0 != (i_xgemm_desc->n % l_pack)) ) {
+    if ( (0 == l_pack) || (0 != (i_xgemm_desc->n % l_pack)) || (0 != libxsmm_is_runtime_set_ldc_gemm( i_xgemm_desc )) ) {
       return 0;
     }
   }

@@ -6193,7 +6193,7 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
             }
 
             if (l_fused_relu != 0) {
-              const unsigned int l_bitmask_offset = (l_n * i_xgemm_desc->ldcp)/8 + (l_half * l_half_vlen)/8;
+              const unsigned int l_bitmask_offset = (unsigned int)(((unsigned long long)l_n * i_xgemm_desc->ldcp)/8 + (l_half * l_half_vlen)/8);
               libxsmm_generator_gemm_apply_relu_to_vreg( io_generated_code, i_micro_kernel_config,
                   zero_vreg, l_vreg, i_micro_kernel_config->fused_relu, relu_bitmask_gpr, l_bitmask_offset, 1, sse_scratch_gpr, aux_gpr, aux_vreg,
                   (l_masked != 0) ? 2 + l_h : 0, 0 );

@@ -463,7 +463,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_lp_caps( libxsmm_generated
     l_m8 = ( (l_arch >= LIBXSMM_X86_AVX512_SKX) && (0 == l_is_quant) && (0 == l_f16c) && (0 == l_bf16_emu) && (0 == l_i8_emu) &&
              ((LIBXSMM_X86_AVX512_SKX != l_arch) || ((LIBXSMM_DATATYPE_I8 != l_ab) && (LIBXSMM_DATATYPE_I16 != l_ab))) &&
              (0 == l_is_Ai8_Bf16) && !((LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) &&
-                                       (l_arch < LIBXSMM_X86_AVX512_SPR)) ) ? 1 : 0;
+                                       (libxsmm_x86_has_f16_arith( l_arch, i_xgemm_desc ) == 0)) ) ? 1 : 0;
   }
   if ( 0 != l_m8 ) io_kcaps->max_vecs = LIBXSMM_MAX( io_kcaps->max_vecs, 8 );
 }
