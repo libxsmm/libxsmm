@@ -162,6 +162,7 @@
     <ClCompile Include="..\src\generator_gemm_aarch64.c" />
     <ClCompile Include="..\src\generator_gemm_amx.c" />
     <ClCompile Include="..\src\generator_gemm_amx_microkernel.c" />
+    <ClCompile Include="..\src\generator_gemm_mma_microkernel.c" />
     <ClCompile Include="..\src\generator_gemm_common_aarch64.c" />
     <ClCompile Include="..\src\generator_gemm_reference_impl.c" />
     <ClCompile Include="..\src\generator_gemm_sme.c" />
@@ -237,6 +238,10 @@
     <ClCompile Include="..\src\generator_spgemm_csr_asparse.c" />
     <ClCompile Include="..\src\generator_spgemm_csr_asparse_reg.c" />
     <ClCompile Include="..\src\generator_spgemm_csr_reader.c" />
+    <ClCompile Include="..\src\generator_gemm_ppc64le.c" />
+    <ClCompile Include="..\src\generator_gemm_vsx_microkernel.c" />
+    <ClCompile Include="..\src\generator_ppc64le_instructions.c" />
+    <ClCompile Include="..\src\generator_ppc64le_reference.c" />
     <ClCompile Include="..\src\generator_common_rv64.c" />
     <ClCompile Include="..\src\generator_gemm_common_rv64.c" />
     <ClCompile Include="..\src\generator_gemm_rv64.c" />
@@ -307,7 +312,7 @@
     <ConfigurationType>StaticLibrary</ConfigurationType>
     <ProfileGuidedOptimization>Disabled</ProfileGuidedOptimization>
     <CodeCoverageOperations>Disabled</CodeCoverageOperations>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <VCToolsVersion />
     <InstrumentIntelTBB>true</InstrumentIntelTBB>
   </PropertyGroup>
@@ -317,7 +322,7 @@
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <ProfileGuidedOptimization>Disabled</ProfileGuidedOptimization>
     <CodeCoverageOperations>Disabled</CodeCoverageOperations>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <VCToolsVersion />
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='symbols|Win32'" Label="Configuration">
@@ -325,7 +330,7 @@
     <InterproceduralOptimization>true</InterproceduralOptimization>
     <ProfileGuidedOptimization>Disabled</ProfileGuidedOptimization>
     <CodeCoverageOperations>Disabled</CodeCoverageOperations>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <VCToolsVersion />
     <InstrumentIntelTBB>true</InstrumentIntelTBB>
   </PropertyGroup>
@@ -333,7 +338,7 @@
     <ConfigurationType>StaticLibrary</ConfigurationType>
     <ProfileGuidedOptimization>Disabled</ProfileGuidedOptimization>
     <CodeCoverageOperations>Disabled</CodeCoverageOperations>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <VCToolsVersion />
     <InstrumentIntelTBB>true</InstrumentIntelTBB>
   </PropertyGroup>
@@ -341,7 +346,7 @@
     <ConfigurationType>StaticLibrary</ConfigurationType>
     <ProfileGuidedOptimization>Disabled</ProfileGuidedOptimization>
     <CodeCoverageOperations>Disabled</CodeCoverageOperations>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <VCToolsVersion />
     <InstrumentIntelTBB>true</InstrumentIntelTBB>
   </PropertyGroup>
@@ -351,7 +356,7 @@
     <InterproceduralOptimization>true</InterproceduralOptimization>
     <ProfileGuidedOptimization>Disabled</ProfileGuidedOptimization>
     <CodeCoverageOperations>Disabled</CodeCoverageOperations>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <VCToolsVersion />
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='release|ARM64'" Label="Configuration">
@@ -360,7 +365,7 @@
     <InterproceduralOptimization>true</InterproceduralOptimization>
     <ProfileGuidedOptimization>Disabled</ProfileGuidedOptimization>
     <CodeCoverageOperations>Disabled</CodeCoverageOperations>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <VCToolsVersion />
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='symbols|x64'" Label="Configuration">
@@ -369,7 +374,7 @@
     <ProfileGuidedOptimization>Disabled</ProfileGuidedOptimization>
     <CodeCoverageOperations>Disabled</CodeCoverageOperations>
     <InstrumentIntelTBB>true</InstrumentIntelTBB>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <VCToolsVersion />
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='symbols|ARM64'" Label="Configuration">
@@ -378,7 +383,7 @@
     <ProfileGuidedOptimization>Disabled</ProfileGuidedOptimization>
     <CodeCoverageOperations>Disabled</CodeCoverageOperations>
     <InstrumentIntelTBB>true</InstrumentIntelTBB>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <VCToolsVersion />
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
@@ -490,7 +495,7 @@
       <FlushDenormalResultsToZero>true</FlushDenormalResultsToZero>
       <EnableAnsiAliasing>true</EnableAnsiAliasing>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
-      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820</DisableSpecificWarnings>
+      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820;5045;4574;4255</DisableSpecificWarnings>
       <InterproceduralOptimization>SingleFile</InterproceduralOptimization>
       <DisableSpecificDiagnostics>177,3948,10373,10382</DisableSpecificDiagnostics>
       <UseProcessorExtensions>SSE42</UseProcessorExtensions>
@@ -530,7 +535,7 @@
       <FlushDenormalResultsToZero>true</FlushDenormalResultsToZero>
       <EnableAnsiAliasing>true</EnableAnsiAliasing>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
-      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820</DisableSpecificWarnings>
+      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820;5045;4574;4255</DisableSpecificWarnings>
       <OffloadConstructs>None</OffloadConstructs>
       <InterproceduralOptimization>SingleFile</InterproceduralOptimization>
       <DisableSpecificDiagnostics>177,3948,10373,10382</DisableSpecificDiagnostics>
@@ -575,7 +580,7 @@
       <FlushDenormalResultsToZero>true</FlushDenormalResultsToZero>
       <EnableAnsiAliasing>true</EnableAnsiAliasing>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
-      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820</DisableSpecificWarnings>
+      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820;5045;4574;4255</DisableSpecificWarnings>
       <InterproceduralOptimization>SingleFile</InterproceduralOptimization>
       <DisableSpecificDiagnostics>177,3948,10373,10382</DisableSpecificDiagnostics>
       <UseProcessorExtensions>SSE42</UseProcessorExtensions>
@@ -615,7 +620,7 @@
       <FlushDenormalResultsToZero>true</FlushDenormalResultsToZero>
       <EnableAnsiAliasing>true</EnableAnsiAliasing>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
-      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820</DisableSpecificWarnings>
+      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820;5045;4574;4255</DisableSpecificWarnings>
       <InterproceduralOptimization>SingleFile</InterproceduralOptimization>
       <DisableSpecificDiagnostics>177,3948,10373,10382</DisableSpecificDiagnostics>
       <UseProcessorExtensions>SSE42</UseProcessorExtensions>
@@ -657,7 +662,7 @@
       <FlushDenormalResultsToZero>true</FlushDenormalResultsToZero>
       <EnableAnsiAliasing>true</EnableAnsiAliasing>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
-      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820</DisableSpecificWarnings>
+      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820;5045;4574;4255</DisableSpecificWarnings>
       <OffloadConstructs>None</OffloadConstructs>
       <InterproceduralOptimization>SingleFile</InterproceduralOptimization>
       <DisableSpecificDiagnostics>177,3948,10373,10382</DisableSpecificDiagnostics>
@@ -699,7 +704,7 @@
       <FlushDenormalResultsToZero>true</FlushDenormalResultsToZero>
       <EnableAnsiAliasing>true</EnableAnsiAliasing>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
-      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820</DisableSpecificWarnings>
+      <DisableSpecificWarnings>4018;4100;4146;4244;4245;4305;4710;4711;4752;4820;5045;4574;4255</DisableSpecificWarnings>
       <OffloadConstructs>None</OffloadConstructs>
       <InterproceduralOptimization>SingleFile</InterproceduralOptimization>
       <DisableSpecificDiagnostics>177,3948,10373,10382</DisableSpecificDiagnostics>
@@ -734,7 +739,7 @@
       <PreprocessorDefinitions>__SUPPRESS_FOR_PRODUCT;_CRT_SECURE_CPP_OVERLOAD_STANDARD_NAMES;_CRT_SECURE_NO_DEPRECATE;_SCL_SECURE_NO_DEPRECATE;_USE_MATH_DEFINES;WIN32_LEAN_AND_MEAN;NOMINMAX;LIBXSMM_BUILD;_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
-      <DisableSpecificWarnings>4018;4100;4101;4146;4244;4245;4305;4710;4711;4752;4820;6011;26451</DisableSpecificWarnings>
+      <DisableSpecificWarnings>4018;4100;4101;4146;4244;4245;4305;4710;4711;4752;4820;6011;26451;5045;4574;4255</DisableSpecificWarnings>
       <OffloadConstructs>None</OffloadConstructs>
       <DisableSpecificDiagnostics>177,3948,10373,10382</DisableSpecificDiagnostics>
       <UseProcessorExtensions>SSE42</UseProcessorExtensions>
@@ -772,7 +777,7 @@
       <PreprocessorDefinitions>__SUPPRESS_FOR_PRODUCT;_CRT_SECURE_CPP_OVERLOAD_STANDARD_NAMES;_CRT_SECURE_NO_DEPRECATE;_SCL_SECURE_NO_DEPRECATE;_USE_MATH_DEFINES;WIN32_LEAN_AND_MEAN;NOMINMAX;LIBXSMM_BUILD;_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
-      <DisableSpecificWarnings>4018;4100;4101;4146;4244;4245;4305;4710;4711;4752;4820;6011;26451</DisableSpecificWarnings>
+      <DisableSpecificWarnings>4018;4100;4101;4146;4244;4245;4305;4710;4711;4752;4820;6011;26451;5045;4574;4255</DisableSpecificWarnings>
       <OffloadConstructs>None</OffloadConstructs>
       <DisableSpecificDiagnostics>177,3948,10373,10382</DisableSpecificDiagnostics>
       <UseProcessorExtensions>SSE42</UseProcessorExtensions>
@@ -807,7 +812,7 @@
       <PreprocessorDefinitions>__SUPPRESS_FOR_PRODUCT;_CRT_SECURE_CPP_OVERLOAD_STANDARD_NAMES;_CRT_SECURE_NO_DEPRECATE;_SCL_SECURE_NO_DEPRECATE;_USE_MATH_DEFINES;WIN32_LEAN_AND_MEAN;NOMINMAX;LIBXSMM_BUILD;_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <RuntimeLibrary>MultiThreadedDebugDLL</RuntimeLibrary>
       <RuntimeTypeInfo>false</RuntimeTypeInfo>
-      <DisableSpecificWarnings>4018;4100;4101;4146;4244;4245;4305;4710;4711;4752;4820;6011;26451</DisableSpecificWarnings>
+      <DisableSpecificWarnings>4018;4100;4101;4146;4244;4245;4305;4710;4711;4752;4820;6011;26451;5045;4574;4255</DisableSpecificWarnings>
       <OffloadConstructs>None</OffloadConstructs>
       <DisableSpecificDiagnostics>177,3948,10373,10382</DisableSpecificDiagnostics>
       <UseProcessorExtensions>SSE42</UseProcessorExtensions>
