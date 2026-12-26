@@ -693,31 +693,31 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm
     LIBXSMM_UNUSED( i_layout );
     return l_batches * (l_steps * l_t + ((l_batches > 1.0) ? i_uarch->br_const : 0.0) + i_br_ptr) + i_uarch->c_per_acc * l_mn + i_uarch->tile_const;
   } else {
-  const double l_fma = (double)(i_m_vecs * i_n);
-  /* SSE multiplies in place, so with more than one vector all but the last A vector are reloaded per column */
-  const double l_ld = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_SSE) && (i_m_vecs > 1) ) ? (double)((i_m_vecs - 1) * i_n + 1 + i_n) : (double)(i_m_vecs + i_n);
-  const unsigned int l_avx512 = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256) ) ? 1 : 0;
-  /* the AVX-512 model (hand-set C costs) ranks plans of batch-reduce kernels best per batch (EMR: per-call scaling 0.91x) */
-  const double l_batches = ( 0 != l_avx512 ) ? 1.0 : i_batches;
-  const double l_uops = l_fma * i_uarch->fp_uops + l_ld + (double)i_n * i_uarch->b_shuf + 2.0 + ((i_mask != 0) ? i_uarch->mask_uops : 0.0);
-  /* the AVX-512 single-vector kernel rotates over extra accumulator sets to hide the FMA latency; in a K loop
-     the sets are reduced at the end of every unrolled body, which serializes again (measured on EMR), unless ACCK
-     keeps them across the whole K loop */
-  const double l_acc_sets = ( (0 != l_avx512) && (i_m_vecs == 1) &&
-                              ((i_k <= 23) || (0 != i_uarch->acck) || (LIBXSMM_X86_RB_LAYOUT_ACCK == i_layout)) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
-  double l_t_k = l_fma / i_uarch->fma_ipc;
-  l_t_k = LIBXSMM_MAX( l_t_k, l_ld / i_uarch->ld_ipc );
-  l_t_k = LIBXSMM_MAX( l_t_k, (double)i_n * i_uarch->b_shuf );
-  l_t_k = LIBXSMM_MAX( l_t_k, i_uarch->fma_lat / LIBXSMM_MIN( l_acc_sets, (double)LIBXSMM_MAX( i_k, 1 ) ) );
-  l_t_k = LIBXSMM_MAX( l_t_k, l_uops / i_uarch->width );
-  l_t_k = LIBXSMM_MAX( l_t_k, i_a_lines * i_uarch->a_l2 );
-  if ( i_layout == LIBXSMM_X86_RB_LAYOUT_AREG ) {
-    l_t_k += i_uarch->areg_k;
-    if ( i_m_vecs >= 2 ) l_t_k *= i_uarch->areg_f;
-  } else if ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX2) && (i_m_vecs == 4) ) {
-    l_t_k += i_uarch->strm_k;
-  }
-  return l_batches * ((double)i_k * l_t_k + ((l_batches > 1.0) ? i_uarch->br_const : 0.0) + i_br_ptr) + i_uarch->c_per_acc * l_fma + i_uarch->tile_const;
+    const double l_fma = (double)(i_m_vecs * i_n);
+    /* SSE multiplies in place, so with more than one vector all but the last A vector are reloaded per column */
+    const double l_ld = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_SSE) && (i_m_vecs > 1) ) ? (double)((i_m_vecs - 1) * i_n + 1 + i_n) : (double)(i_m_vecs + i_n);
+    const unsigned int l_avx512 = ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL512) || (i_uarch->isa == LIBXSMM_X86_RB_ISA_VL256) ) ? 1 : 0;
+    /* the AVX-512 model (hand-set C costs) ranks plans of batch-reduce kernels best per batch (EMR: per-call scaling 0.91x) */
+    const double l_batches = ( 0 != l_avx512 ) ? 1.0 : i_batches;
+    const double l_uops = l_fma * i_uarch->fp_uops + l_ld + (double)i_n * i_uarch->b_shuf + 2.0 + ((i_mask != 0) ? i_uarch->mask_uops : 0.0);
+    /* the AVX-512 single-vector kernel rotates over extra accumulator sets to hide the FMA latency; in a K loop
+       the sets are reduced at the end of every unrolled body, which serializes again (measured on EMR), unless ACCK
+       keeps them across the whole K loop */
+    const double l_acc_sets = ( (0 != l_avx512) && (i_m_vecs == 1) &&
+                                ((i_k <= 23) || (0 != i_uarch->acck) || (LIBXSMM_X86_RB_LAYOUT_ACCK == i_layout)) ) ? ( (i_n >= 12) ? 1.0 : ( (i_n >= 6) ? 2.0 : 4.0 ) ) : 1.0;
+    double l_t_k = l_fma / i_uarch->fma_ipc;
+    l_t_k = LIBXSMM_MAX( l_t_k, l_ld / i_uarch->ld_ipc );
+    l_t_k = LIBXSMM_MAX( l_t_k, (double)i_n * i_uarch->b_shuf );
+    l_t_k = LIBXSMM_MAX( l_t_k, i_uarch->fma_lat / LIBXSMM_MIN( l_acc_sets, (double)LIBXSMM_MAX( i_k, 1 ) ) );
+    l_t_k = LIBXSMM_MAX( l_t_k, l_uops / i_uarch->width );
+    l_t_k = LIBXSMM_MAX( l_t_k, i_a_lines * i_uarch->a_l2 );
+    if ( i_layout == LIBXSMM_X86_RB_LAYOUT_AREG ) {
+      l_t_k += i_uarch->areg_k;
+      if ( i_m_vecs >= 2 ) l_t_k *= i_uarch->areg_f;
+    } else if ( (i_uarch->isa == LIBXSMM_X86_RB_ISA_AVX2) && (i_m_vecs == 4) ) {
+      l_t_k += i_uarch->strm_k;
+    }
+    return l_batches * ((double)i_k * l_t_k + ((l_batches > 1.0) ? i_uarch->br_const : 0.0) + i_br_ptr) + i_uarch->c_per_acc * l_fma + i_uarch->tile_const;
   }
 }
 
