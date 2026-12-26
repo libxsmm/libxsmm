@@ -7,14 +7,15 @@
 # Further information: https://github.com/libxsmm/libxsmm/                    #
 # SPDX-License-Identifier: BSD-3-Clause                                       #
 ###############################################################################
-# Strided BRGEMM sweep (br_sweep.c) of two builds of libxsmm.so (make STATIC=0): F32/F64, NN, beta=1, minimal LDs,
+# Strided BRGEMM sweep (br_sweep.c) of two builds of libxsmm.so (make STATIC=0): F32/F64 (or BRS_PRECS), NN, beta=1, minimal LDs,
 # count 16 (M*N*K <= BRS_SMALL) or 8; base and new run interleaved in one process per core, results validated exactly.
 # Usage: [sbatch -p <partition>] br_sweep.sh <base tree> <new tree> <result dir>
-#   Full cube M x N x K = 1..BRS_MMAX x 1..100 x 1..100 (resumable per M), or only the shapes listed in
-#   BRS_SHAPES_F32 / BRS_SHAPES_F64 ("M N K" lines, e.g., from plan_diff.sh; only listed precisions run).
-# Env: BRS_WORKERS (cores, one per L2, default 8), BRS_MMAX (100), BRS_TARGET_US (500), BRS_ROUNDS (5), BRS_SMALL,
+#   Full cube M x N x K = 1..BRS_MMAX x 1..100 x 1..100 (resumable per M; VNNI types step K by the pack), or only the
+#   shapes listed in BRS_SHAPES_<prec> ("M N K" lines, e.g., from plan_diff.sh; only listed precisions run).
+# Env: BRS_PRECS (precisions with BRS_SHAPES_<prec>, else "F32 F64"; also BF16 U8I8 F16 F16V, see br_sweep.c), BRS_WORKERS (cores, one per L2, default 8),
+#      BRS_MMAX (100), BRS_TARGET_US (500), BRS_ROUNDS (5), BRS_SMALL,
 #      BRS_LIBXSMM_TARGET (LIBXSMM_TARGET of both builds, e.g., avx512_vl256).
-# Output: <result dir>/<partition|host>/{F32,F64}/M<m>.txt (cube) or L<worker>.txt (lists), info.txt, summary.txt.
+# Output: <result dir>/<partition|host>/<prec>/M<m>.txt (cube) or L<worker>.txt (lists), info.txt, summary.txt.
 #SBATCH -N 1
 #SBATCH --exclusive
 #SBATCH -t 12:00:00
@@ -31,9 +32,14 @@ if [ "3" != "$#" ]; then
 fi
 BASE=$(cd "$1" && pwd -P); NEW=$(cd "$2" && pwd -P)
 OUT=$(prf_outdir "$(mkdir -p "$3" && cd "$3" && pwd -P)")
-WORKERS=${BRS_WORKERS:-8}; MMAX=${BRS_MMAX:-100}
+WORKERS=${BRS_WORKERS:-8}; MMAX=${BRS_MMAX:-100}; PRECS=${BRS_PRECS}
+if [ -z "${PRECS}" ]; then # precisions with a shape list, else F32 F64
+  for X in F32 F64 BF16 U8I8 F16 F16V; do L=BRS_SHAPES_${X}; if [ "${!L}" ]; then PRECS="${PRECS:+${PRECS} }${X}"; fi; done
+  PRECS=${PRECS:-F32 F64}
+fi
 export BRS_TARGET_US=${BRS_TARGET_US:-500} BRS_ROUNDS=${BRS_ROUNDS:-5}
-mkdir -p "${OUT}/bin" "${OUT}/F32" "${OUT}/F64"
+mkdir -p "${OUT}/bin"
+for X in ${PRECS}; do mkdir -p "${OUT}/${X}"; done
 unset $(env | grep -o '^LIBXSMM_[A-Za-z0-9_]*') || true
 export LIBXSMM_VERBOSE=0
 if [ "${BRS_LIBXSMM_TARGET}" ]; then export LIBXSMM_TARGET=${BRS_LIBXSMM_TARGET}; fi
@@ -41,22 +47,25 @@ for T in "${BASE}" "${NEW}"; do
   if [ ! -e "${T}/lib/libxsmm.so" ]; then >&2 echo "ERROR: ${T}/lib/libxsmm.so missing (make STATIC=0)"; exit 1; fi
 done
 
-gcc -O2 -DREAL=float -I"${NEW}/include" "${HERE}/br_sweep.c" -ldl -o "${OUT}/bin/br_sweep_F32"
-gcc -O2 -DREAL=double -I"${NEW}/include" "${HERE}/br_sweep.c" -ldl -o "${OUT}/bin/br_sweep_F64"
+for X in ${PRECS}; do
+  gcc -O2 -DBRS_${X} -I"${NEW}/include" "${HERE}/br_sweep.c" -ldl -lm -o "${OUT}/bin/br_sweep_${X}"
+done
 
 CPUS=$(prf_l2_cpus "${WORKERS}")
 { hostname; lscpu | grep -E 'Model name|^CPU\(s\)'; echo "cpus:" ${CPUS}
   for T in base:"${BASE}" new:"${NEW}"; do # COMMIT file: trees copied with git archive
     echo "${T%%:*}: ${T#*:} $(git -C "${T#*:}" rev-parse HEAD 2>/dev/null || cat "${T#*:}/COMMIT" 2>/dev/null)"; done
-  echo "BRS_TARGET_US=${BRS_TARGET_US} BRS_ROUNDS=${BRS_ROUNDS} LIBXSMM_TARGET=${LIBXSMM_TARGET:-auto}"
-  echo "shapes: ${BRS_SHAPES_F32:+F32 ${BRS_SHAPES_F32} }${BRS_SHAPES_F64:+F64 ${BRS_SHAPES_F64}}"; date; } > "${OUT}/info.txt"
+  echo "BRS_TARGET_US=${BRS_TARGET_US} BRS_ROUNDS=${BRS_ROUNDS} LIBXSMM_TARGET=${LIBXSMM_TARGET:-auto} PRECS=${PRECS} MMAX=${MMAX}"
+  for X in ${PRECS}; do L=BRS_SHAPES_${X}; if [ "${!L}" ]; then echo "shapes: ${X} ${!L}"; fi; done; date; } > "${OUT}/info.txt"
 LIBS="${BASE}/lib/libxsmm.so ${NEW}/lib/libxsmm.so"
 NW=$(wc -w <<< "${CPUS}")
+LISTS=""
+for X in ${PRECS}; do L=BRS_SHAPES_${X}; LISTS=${LISTS}${!L}; done
 
-if [ "${BRS_SHAPES_F32}${BRS_SHAPES_F64}" ]; then
+if [ "${LISTS}" ]; then
   worker() { # $1: worker index, $2: CPU; every NW-th listed shape
     local X L
-    for X in F32 F64; do
+    for X in ${PRECS}; do
       L=BRS_SHAPES_${X}; L=${!L}
       if [ "${L}" ]; then
         awk -v w="$1" -v nw="${NW}" 'NF >= 3 && (NR - 1) % nw == w { print $1, $2, $3 }' "${L}" \
@@ -66,7 +75,7 @@ if [ "${BRS_SHAPES_F32}${BRS_SHAPES_F64}" ]; then
   }
 else
   TASKS=""
-  for M in $(seq "${MMAX}" -1 1); do TASKS="${TASKS} F32:${M} F64:${M}"; done
+  for M in $(seq "${MMAX}" -1 1); do for X in ${PRECS}; do TASKS="${TASKS} ${X}:${M}"; done; done
   worker() { # $1: worker index, $2: CPU; every NW-th (precision, M) task, skipping finished ones
     local I=0 T X M F
     for T in ${TASKS}; do
