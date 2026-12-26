@@ -3176,6 +3176,16 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
       return 0;
     }
   }
+  /* libxsmm_ref_apply_preop adds D as a column-broadcast or a full matrix only: no other binary op, no row/scalar broadcast */
+  if ( LIBXSMM_MELTW_OPERATION_NONE != libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc ) ) {
+    const unsigned int l_unsup_bcast = LIBXSMM_MELTW_FLAG_BINARY_BCAST_ROW_IN_0 | LIBXSMM_MELTW_FLAG_BINARY_BCAST_ROW_IN_1 |
+                                       LIBXSMM_MELTW_FLAG_BINARY_BCAST_SCALAR_IN_0 | LIBXSMM_MELTW_FLAG_BINARY_BCAST_SCALAR_IN_1;
+    if ( (LIBXSMM_MELTW_OPERATION_BINARY != libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) ||
+         (LIBXSMM_MELTW_TYPE_BINARY_ADD != libxsmm_gemm_descriptor_get_meltw_param( i_xgemm_desc )) ||
+         (0 != (i_xgemm_desc->meltw_flags & l_unsup_bcast)) ) {
+      return 0;
+    }
+  }
   return 1;
 }
 
