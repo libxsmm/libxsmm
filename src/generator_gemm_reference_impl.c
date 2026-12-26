@@ -358,10 +358,13 @@ void libxsmm_ref_apply_preop(libxsmm_gemm_def* i_gemm_def, void *param, const li
   if (i_gemm_def->fuse_colbias_add > 0) {
     const unsigned int l_nobcast = i_gemm_def->fuse_bias_add_nobcast;
     const libxsmm_blasint l_ldd = (0 != l_nobcast) ? i_gemm_def->ldd : (libxsmm_blasint)i_xgemm_desc->m;
+    const libxsmm_datatype l_aux = (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux;
+    const libxsmm_datatype l_bias_type = ( (LIBXSMM_DATATYPE_F32 == l_aux) || (LIBXSMM_DATATYPE_F16 == l_aux) || (LIBXSMM_DATATYPE_BF16 == l_aux) ||
+                                           (LIBXSMM_DATATYPE_BF8 == l_aux) || (LIBXSMM_DATATYPE_HF8 == l_aux) ) ? l_aux : i_gemm_def->c_type;
     if ( i_gemm_def->beta == 0 ) {
       libxsmm_meltw_unary_param unary_param;
       libxsmm_descriptor_blob blob;
-      const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, i_gemm_def->c_type, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, i_xgemm_desc->m, i_xgemm_desc->n, l_ldd, i_xgemm_desc->ldc, 0, 0, (unsigned short)((0 != l_nobcast) ? LIBXSMM_MELTW_FLAG_UNARY_NONE : LIBXSMM_MELTW_FLAG_UNARY_BCAST_COL), (unsigned short)LIBXSMM_MELTW_TYPE_UNARY_IDENTITY, LIBXSMM_MELTW_OPERATION_UNARY);
+      const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, l_bias_type, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, i_xgemm_desc->m, i_xgemm_desc->n, l_ldd, i_xgemm_desc->ldc, 0, 0, (unsigned short)((0 != l_nobcast) ? LIBXSMM_MELTW_FLAG_UNARY_NONE : LIBXSMM_MELTW_FLAG_UNARY_BCAST_COL), (unsigned short)LIBXSMM_MELTW_TYPE_UNARY_IDENTITY, LIBXSMM_MELTW_OPERATION_UNARY);
       unary_param.in.primary  = (void*)gemm_param->d.primary;
       unary_param.out.primary = (void*)i_gemm_def->c_scratch;
       libxsmm_reference_unary_elementwise(&unary_param, desc);
@@ -371,7 +374,7 @@ void libxsmm_ref_apply_preop(libxsmm_gemm_def* i_gemm_def, void *param, const li
       /* Setup binary desc and call refence kernel*/
       libxsmm_meltw_binary_param binary_param;
       libxsmm_descriptor_blob blob;
-      const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, i_gemm_def->c_type, i_gemm_def->c_type, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, i_xgemm_desc->m, i_xgemm_desc->n,
+      const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, l_bias_type, i_gemm_def->c_type, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, i_xgemm_desc->m, i_xgemm_desc->n,
           l_ldd, i_xgemm_desc->ldc, i_xgemm_desc->ldc, 0, (unsigned short)((0 != l_nobcast) ? LIBXSMM_MELTW_FLAG_BINARY_NONE : LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0), (unsigned short)LIBXSMM_MELTW_TYPE_BINARY_ADD, LIBXSMM_MELTW_OPERATION_BINARY);
       binary_param.in0.primary = (void*)gemm_param->d.primary;
       binary_param.in1.primary = (void*)gemm_param->c.primary;
@@ -399,17 +402,27 @@ LIBXSMM_API_INTERN
 void libxsmm_ref_apply_postop(libxsmm_gemm_def* i_gemm_def, void *param, const libxsmm_gemm_descriptor *i_xgemm_desc) {
   libxsmm_gemm_ext_param *gemm_param = (libxsmm_gemm_ext_param*)param;
   if (i_gemm_def->fuse_relu > 0) {
+    const libxsmm_datatype l_c_type = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
+    const libxsmm_blasint l_ldc = (libxsmm_blasint)i_xgemm_desc->ldc;
+    const libxsmm_blasint l_ldm = (libxsmm_blasint)i_xgemm_desc->ldcp;
+    /* the reference derives the bitmask stride from ldc: if ldcp differs, apply ReLU column by column */
+    const int l_mask_cols = ( (i_gemm_def->fuse_relu_bitmask > 0) && (l_ldm >= (libxsmm_blasint)i_xgemm_desc->m) &&
+                              (LIBXSMM_UPDIV(l_ldc, 16) * 16 != l_ldm) ) ? 1 : 0;
+    const libxsmm_blasint l_ncols = (0 != l_mask_cols) ? (libxsmm_blasint)i_xgemm_desc->n : 1;
+    libxsmm_blasint l_j;
     /* Setup unary desc and call refence kernel*/
     libxsmm_meltw_unary_param unary_param;
     libxsmm_descriptor_blob blob;
-    const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ), i_xgemm_desc->m, i_xgemm_desc->n,
-        i_xgemm_desc->ldc, i_xgemm_desc->ldc, 0, 0, (unsigned short) ((i_gemm_def->fuse_relu_bitmask > 0) ? LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT: LIBXSMM_MELTW_FLAG_UNARY_NONE), (unsigned short)LIBXSMM_MELTW_TYPE_UNARY_RELU, LIBXSMM_MELTW_OPERATION_UNARY);
-    unary_param.in.primary  = (void*)i_gemm_def->c_scratch;
-    unary_param.out.primary = (void*)gemm_param->c.primary;
-    if (i_gemm_def->fuse_relu_bitmask > 0) {
-      unary_param.out.secondary = (void*)gemm_param->c.secondary;
+    const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, l_c_type, i_xgemm_desc->m,
+        (0 != l_mask_cols) ? 1 : i_xgemm_desc->n, l_ldc, l_ldc, 0, 0, (unsigned short) ((i_gemm_def->fuse_relu_bitmask > 0) ? LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT: LIBXSMM_MELTW_FLAG_UNARY_NONE), (unsigned short)LIBXSMM_MELTW_TYPE_UNARY_RELU, LIBXSMM_MELTW_OPERATION_UNARY);
+    for (l_j = 0; l_j < l_ncols; ++l_j) {
+      unary_param.in.primary  = (void*)((float*)i_gemm_def->c_scratch + (size_t)l_j * l_ldc);
+      unary_param.out.primary = (void*)((char*)gemm_param->c.primary + (size_t)l_j * l_ldc * LIBXSMM_TYPESIZE(l_c_type));
+      if (i_gemm_def->fuse_relu_bitmask > 0) {
+        unary_param.out.secondary = (void*)((char*)gemm_param->c.secondary + (size_t)l_j * (l_ldm / 8));
+      }
+      libxsmm_reference_unary_elementwise(&unary_param, desc);
     }
-    libxsmm_reference_unary_elementwise(&unary_param, desc);
   } else if (i_gemm_def->fuse_sigmoid > 0) {
     /* Setup unary desc and call refence kernel*/
     libxsmm_meltw_unary_param unary_param;
@@ -2353,8 +2366,11 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
         }
         if ( i_gemm_def->beta == 1 ) {
           c_tmp_f32 = f32_c[(l_j * ldc) + l_i];
-          c_tmp = libxsmm_convert_f32_to_f16(c_tmp_f32);
-          c_tmp_f32 = libxsmm_convert_f16_to_f32(c_tmp);
+          /* F16 compute adds the F32 C (and a folded F32 bias) in F32 */
+          if (i_gemm_def->comp_type != LIBXSMM_DATATYPE_F16) {
+            c_tmp = libxsmm_convert_f32_to_f16(c_tmp_f32);
+            c_tmp_f32 = libxsmm_convert_f16_to_f32(c_tmp);
+          }
           ftmp += c_tmp_f32;
         }
         f32_c[(l_j * ldc) + l_i] = ftmp;
@@ -3126,6 +3142,20 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
          (LIBXSMM_MELTW_OPERATION_NONE != libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) ||
          (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_ap_op) || (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_bp_op) ||
          (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_cp_op) ) {
+      return 0;
+    }
+  }
+  /* libxsmm_setup_gemm_def decodes ReLU and sigmoid only: an inverse ReLU would be dropped */
+  if ( (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) && (LIBXSMM_MELTW_TYPE_UNARY_RELU_INV == i_xgemm_desc->eltw_cp_param) ) {
+    return 0;
+  }
+  /* libxsmm_ref_apply_preop reads a column bias as F32/F16/BF16/BF8/HF8, otherwise as C (F64 = unset) */
+  if ( (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) &&
+       (LIBXSMM_MELTW_TYPE_BINARY_ADD == libxsmm_gemm_descriptor_get_meltw_param( i_xgemm_desc )) ) {
+    const libxsmm_datatype l_aux = (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux;
+    if ( (LIBXSMM_DATATYPE_F64 != l_aux) && (LIBXSMM_DATATYPE_F32 != l_aux) && (LIBXSMM_DATATYPE_F16 != l_aux) && (LIBXSMM_DATATYPE_BF16 != l_aux) &&
+         (LIBXSMM_DATATYPE_BF8 != l_aux) && (LIBXSMM_DATATYPE_HF8 != l_aux) &&
+         ((int)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) != (int)l_aux) ) {
       return 0;
     }
   }

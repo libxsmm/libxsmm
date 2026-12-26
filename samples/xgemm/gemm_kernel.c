@@ -24,6 +24,11 @@
 #define RELU_BITMASK    2
 #define SIGMOID         3
 
+#define RELU_BITMASK_GUARD 64
+#define RELU_BITMASK_GUARD_BYTE 0xA5
+#define C_GUARD 64
+#define C_GUARD_BYTE 0x5A
+
 #define REFERENCE_TEST_LIMIT 10
 
 int libxsmm_return_success_code(unsigned int i_used_reference_kernel) {
@@ -949,6 +954,7 @@ void negate_random_cols_rows ( const libxsmm_datatype dtype, void* data, const l
   double* d_data = (double*) data;
   float* f_data = (float*) data;
   libxsmm_bfloat16* bf16_data = (libxsmm_bfloat16*) data;
+  libxsmm_float16* f16_data = (libxsmm_float16*) data;
   libxsmm_bfloat8* bf8_data = (libxsmm_bfloat8*) data;
   libxsmm_hfloat8* hf8_data = (libxsmm_hfloat8*) data;
 
@@ -968,6 +974,8 @@ void negate_random_cols_rows ( const libxsmm_datatype dtype, void* data, const l
             tmp.i[1] = bf16_data[(l_r * ld * n) + (l_j * ld) + l_i];
             tmp.f *= (float)column_coeff;
             bf16_data[(l_r * ld * n) + (l_j * ld) + l_i] = tmp.i[1];
+          } else if ( dtype == LIBXSMM_DATATYPE_F16 ) {
+            if ( column_coeff < 0.0 ) f16_data[(l_r * ld * n) + (l_j * ld) + l_i] ^= 0x8000;
           } else if ( dtype == LIBXSMM_DATATYPE_BF8 ) {
             libxsmm_bfloat8_f16 tmp /*= { 0 }*/;
             float tmp_f = 0.0f;
@@ -1001,6 +1009,8 @@ void negate_random_cols_rows ( const libxsmm_datatype dtype, void* data, const l
             tmp.i[1] = bf16_data[(l_r * ld * n) + (l_j * ld) + l_i];
             tmp.f *= (float)row_coeff;
             bf16_data[(l_r * ld * n) + (l_j * ld) + l_i] = tmp.i[1];
+          } else if ( dtype == LIBXSMM_DATATYPE_F16 ) {
+            if ( row_coeff < 0.0 ) f16_data[(l_r * ld * n) + (l_j * ld) + l_i] ^= 0x8000;
           } else if ( dtype == LIBXSMM_DATATYPE_BF8 ) {
             libxsmm_bfloat8_f16 tmp /*= { 0 }*/;
             float tmp_f = 0.0f;
@@ -2404,8 +2414,11 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
         }
         if ( i_gemm_def->beta == 1 ) {
           c_tmp_f32 = f32_c[(l_j * ldc) + l_i];
-          libxsmm_rne_convert_fp32_f16(&c_tmp_f32, &c_tmp, 1);
-          libxsmm_convert_f16_f32( &c_tmp, &c_tmp_f32, 1 );
+          /* F16 compute adds the F32 C (and a folded F32 bias) in F32 */
+          if (i_gemm_def->comp_type != LIBXSMM_DATATYPE_F16) {
+            libxsmm_rne_convert_fp32_f16(&c_tmp_f32, &c_tmp, 1);
+            libxsmm_convert_f16_f32( &c_tmp, &c_tmp_f32, 1 );
+          }
           ftmp += c_tmp_f32;
         }
         f32_c[(l_j * ldc) + l_i] = ftmp;
@@ -3509,6 +3522,9 @@ int main(int argc, char* argv []) {
   int l_n_threads = 1;
   unsigned int l_keep_going = 0;
   unsigned int l_retry_case = 0;
+  /* A = 0: C is only (beta*C +) bias and must match the reference exactly, e.g. no premature rounding */
+  const char *const l_env_zero_a = getenv("GEMM_KERNEL_ZERO_A");
+  const int l_zero_a = ( (NULL != l_env_zero_a) && ('\0' != *l_env_zero_a) && ('0' != *l_env_zero_a) ) ? 1 : 0;
   float l_spfrac = 0.4f;
   int l_divider = 32;
   double l_dtype_a_size = 0.0;
@@ -4356,8 +4372,13 @@ int main(int argc, char* argv []) {
 #   pragma omp parallel reduction(+:l_runtime_libxsmm)
 #endif
     {
-      char *l_a, *l_b, *l_c, *l_c_perf, *l_c_gold, *l_a_aux = NULL;
+      char *l_a, *l_b, *l_c, *l_c_perf, *l_c_gold, *l_a_aux = NULL, *l_c_init = NULL;
       char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL;
+      /* F16 compute with F32 or F16 C: C rows >= M and bytes past C must stay untouched */
+      const int l_check_c_bounds = ( (l_gemm_def.a_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16) &&
+                                     (l_gemm_def.comp_type == LIBXSMM_DATATYPE_F16) && (l_vnni_c == 0) &&
+                                     ((l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) || (l_gemm_def.c_type == LIBXSMM_DATATYPE_F16)) ) ? 1 : 0;
+      const size_t l_c_size = (size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type);
       unsigned char *l_c_gold_scf_mxfp4 = NULL;
       unsigned char *l_c_gold_scf_mxfp8 = NULL;
       fusion_args fusion_arguments;
@@ -4376,7 +4397,10 @@ int main(int argc, char* argv []) {
       } else {
         l_b      = (char*)libxsmm_aligned_malloc((size_t)l_ldb * (size_t)l_k * (size_t)l_br * LIBXSMM_TYPESIZE(l_gemm_def.b_type), 64);
       }
-      l_c      = (char*)libxsmm_aligned_malloc((size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type), 64);
+      l_c      = (char*)libxsmm_aligned_malloc(l_c_size + C_GUARD, 64);
+      if (l_check_c_bounds != 0) {
+        l_c_init = (char*)libxsmm_aligned_malloc(l_c_size, 64);
+      }
       l_c_perf = (char*)libxsmm_aligned_malloc((size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type), 64);
       l_c_gold = (char*)libxsmm_aligned_malloc((size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type), 64);
 
@@ -4493,8 +4517,9 @@ int main(int argc, char* argv []) {
       if (l_gemm_def.unary_postop == RELU_BITMASK) {
         libxsmm_blasint mask_ld = LIBXSMM_UPDIV(l_ldc, 16)*2;
         l_gemm_def.uop_ld   = mask_ld;
-        l_relu_bitmask      = (char*)libxsmm_aligned_malloc(((size_t)mask_ld) * (size_t)l_n, 64);
+        l_relu_bitmask      = (char*)libxsmm_aligned_malloc(((size_t)mask_ld) * (size_t)l_n + RELU_BITMASK_GUARD, 64);
         l_relu_bitmask_gold = (char*)libxsmm_aligned_malloc(((size_t)mask_ld) * (size_t)l_n, 64);
+        memset(l_relu_bitmask + ((size_t)mask_ld) * (size_t)l_n, RELU_BITMASK_GUARD_BYTE, RELU_BITMASK_GUARD);
         init_zero_matrix( LIBXSMM_DATATYPE_I8, l_relu_bitmask, 1, mask_ld, l_n );
         memcpy(l_relu_bitmask_gold, l_relu_bitmask, sizeof(char) * mask_ld * l_n);
         fusion_arguments.relu_bitmask = l_relu_bitmask;
@@ -4555,6 +4580,14 @@ int main(int argc, char* argv []) {
           init_identity_matrix( l_gemm_def.vnni_a, l_gemm_def.a_type, l_a, l_br, l_lda, l_m );
         }
       }
+      if (l_zero_a != 0) {
+        /* mixed-precision A (e.g., BF8/HF8 with F16 B) is converted from a separate buffer that is not zeroed */
+        if ( (l_gemm_def.a_type != LIBXSMM_DATATYPE_F16) || (l_gemm_def.b_type != LIBXSMM_DATATYPE_F16) ) {
+          fprintf(stderr, "ERROR: GEMM_KERNEL_ZERO_A requires F16 A and B\n");
+          exit(EXIT_FAILURE);
+        }
+        init_zero_matrix( l_gemm_def.a_type, l_a, l_br, l_lda, (l_gemm_def.trans_a == 0) ? l_k : l_m );
+      }
       if (l_gemm_def.trans_b == 0) {
         init_random_matrix( &l_gemm_def, l_gemm_def.b_type, l_b, l_br, l_ldb, l_n, (l_gemm_def.unary_postop == RELU_BITMASK) ? 1 : l_gemm_def.unsigned_b );
         if (l_gemm_def.unary_postop == RELU_BITMASK) {
@@ -4570,10 +4603,30 @@ int main(int argc, char* argv []) {
         init_garbage_matrix( l_gemm_def.c_type, l_c,      1, l_ldc, l_n );
         init_garbage_matrix( l_gemm_def.c_type, l_c_perf, 1, l_ldc, l_n );
         init_garbage_matrix( l_gemm_def.c_type, l_c_gold, 1, l_ldc, l_n );
+      } else if ( (l_check_c_bounds != 0) && ((l_gemm_def.binary_postop == 0) || (l_zero_a != 0)) ) {
+        /* nonzero prior C, F16-exact (F16 C); with A = 0, F32 C exceeds the F16 range (C must be added in F32) */
+        if (l_gemm_def.c_type == LIBXSMM_DATATYPE_F16) {
+          init_random_matrix( &l_gemm_def, LIBXSMM_DATATYPE_F16, l_c_gold, 1, l_ldc, l_n, 0 );
+        } else {
+          init_random_matrix( &l_gemm_def, LIBXSMM_DATATYPE_F16, l_c, 1, l_ldc, l_n, 0 );
+          libxsmm_convert_f16_f32( (const libxsmm_float16*)l_c, (float*)l_c_gold, (size_t)l_ldc * (size_t)l_n );
+          if (l_zero_a != 0) {
+            size_t l_i;
+            for (l_i = 0; l_i < (size_t)l_ldc * (size_t)l_n; ++l_i) {
+              ((float*)l_c_gold)[l_i] *= 131072.0f;
+            }
+          }
+        }
+        memcpy( l_c,      l_c_gold, l_c_size );
+        memcpy( l_c_perf, l_c_gold, l_c_size );
       } else {
         init_zero_matrix( l_gemm_def.c_type, l_c,      1, l_ldc, l_n );
         init_zero_matrix( l_gemm_def.c_type, l_c_perf, 1, l_ldc, l_n );
         init_zero_matrix( l_gemm_def.c_type, l_c_gold, 1, l_ldc, l_n );
+      }
+      memset( l_c + l_c_size, C_GUARD_BYTE, C_GUARD );
+      if (l_check_c_bounds != 0) {
+        memcpy( l_c_init, l_c, l_c_size );
       }
 
       /* run gold solution */
@@ -5567,8 +5620,34 @@ int main(int argc, char* argv []) {
         } else {
           error = check_matrix( l_gemm_def.c_type, l_c_gold, l_c, l_ldc, l_m, l_n );
         }
+        if (l_check_c_bounds != 0) {
+          const size_t l_tsize = LIBXSMM_TYPESIZE(l_gemm_def.c_type);
+          libxsmm_blasint l_cn;
+          int l_g;
+          for (l_cn = 0; l_cn < l_n; ++l_cn) {
+            const size_t l_off = ((size_t)l_cn * (size_t)l_ldc + (size_t)l_m) * l_tsize;
+            if (0 != memcmp(l_c + l_off, l_c_init + l_off, (size_t)(l_ldc - l_m) * l_tsize)) {
+              fprintf(stderr, "ERROR: C written beyond row %i in column %i\n", (int)l_m, (int)l_cn);
+              exit(EXIT_FAILURE);
+            }
+          }
+          for (l_g = 0; l_g < C_GUARD; ++l_g) {
+            if (C_GUARD_BYTE != (unsigned char)l_c[l_c_size + l_g]) {
+              fprintf(stderr, "ERROR: C written past its end (byte %i)\n", l_g);
+              exit(EXIT_FAILURE);
+            }
+          }
+        }
         if (l_unary_postop == RELU_BITMASK) {
+          const unsigned char *const l_guard = (const unsigned char*)l_relu_bitmask + ((size_t)l_gemm_def.uop_ld) * (size_t)l_n;
+          int l_g;
           error_bitmask = check_matrix( LIBXSMM_DATATYPE_I8, l_relu_bitmask_gold, l_relu_bitmask, l_gemm_def.uop_ld, (l_m+7)/8, l_n );
+          for (l_g = 0; l_g < RELU_BITMASK_GUARD; ++l_g) {
+            if (RELU_BITMASK_GUARD_BYTE != l_guard[l_g]) {
+              fprintf(stderr, "ERROR: relu bitmask written past its end (byte %i)\n", l_g);
+              exit(EXIT_FAILURE);
+            }
+          }
         }
         if (l_gemm_def.is_Cmxfp4 > 0 && l_c_gold_scf_mxfp4 != NULL) {
           libxsmm_blasint l_scf_ld = l_ldc / 32;
@@ -5617,6 +5696,9 @@ int main(int argc, char* argv []) {
       libxsmm_free(l_a);
       libxsmm_free(l_b);
       libxsmm_free(l_c);
+      if (l_c_init != NULL) {
+        libxsmm_free(l_c_init);
+      }
       libxsmm_free(l_c_perf);
       libxsmm_free(l_c_gold);
       if (l_gemm_def.binary_postop == COLBIAS_ADD) {
@@ -5733,8 +5815,13 @@ int main(int argc, char* argv []) {
     if ( (l_total_max_error < error) && (l_run_check == 1) && (l_retry_case == 0) ) {
       l_total_max_error = error;
     }
+    if ( (l_zero_a != 0) && (l_run_check == 1) && ((0.0 != error) || (0.0 != error_bitmask)) ) {
+      fprintf(stderr, "ERROR: GEMM_KERNEL_ZERO_A requires an exact result (error %g, bitmask error %g)\n", error, error_bitmask);
+      exit(EXIT_FAILURE);
+    }
     if (l_gemm_def.unary_postop == RELU_BITMASK) {
-      if ( (l_total_max_error_bitmask < error_bitmask) && (l_run_check == 1) && (l_retry_case == 0) ) {
+      /* F16-B fails on any bitmask error: signs are set per column, so a retry must not discard it */
+      if ( (l_total_max_error_bitmask < error_bitmask) && (l_run_check == 1) && ((l_retry_case == 0) || (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16)) ) {
         l_total_max_error_bitmask = error_bitmask;
       }
     }
@@ -5789,7 +5876,7 @@ int main(int argc, char* argv []) {
       }
     }
   } else if ( l_gemm_def.b_type == LIBXSMM_DATATYPE_F16 ) {
-    if ( l_total_max_error >= 0.008 ) {
+    if ( l_total_max_error >= 0.008 || l_total_max_error_bitmask > 0.0 ) {
       return EXIT_FAILURE;
     } else {
       return libxsmm_return_success_code(is_reference_kernel);
