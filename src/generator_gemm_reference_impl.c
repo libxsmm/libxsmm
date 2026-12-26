@@ -3175,6 +3175,16 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
     if ( ((l_colbias != 0) || (l_act != 0)) && ((l_c_ok == 0) || ((l_colbias != 0) && (l_aux_ok == 0))) ) {
       return 0;
     }
+    /* the epilogue uses the descriptor's ldc and flat C */
+    if ( ((l_colbias != 0) || (l_act != 0)) &&
+         ((0 != libxsmm_is_runtime_set_ldc_gemm( i_xgemm_desc )) || (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_C))) ) {
+      return 0;
+    }
+    /* the ReLU bitmask stride ldcp is in bits and has to be a multiple of 16 (BITMASK_2BYTEMULT) */
+    if ( (l_act != 0) && (0 != (i_xgemm_desc->eltw_cp_flags & LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT)) &&
+         (0 != (i_xgemm_desc->ldcp % 16)) ) {
+      return 0;
+    }
   }
   /* libxsmm_ref_apply_preop adds D as a column-broadcast or a full matrix only: no other binary op, no row/scalar broadcast */
   if ( LIBXSMM_MELTW_OPERATION_NONE != libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc ) ) {

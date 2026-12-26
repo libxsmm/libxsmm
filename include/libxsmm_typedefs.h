@@ -791,7 +791,7 @@ LIBXSMM_EXTERN_C typedef struct libxsmm_gemm_ext_unary_argops {
   libxsmm_meltw_unary_type bp_unary_type;     /* op type for Bp = unary( B ) */
   libxsmm_bitfield bp_unary_flags;            /* flags for Bp = unary( B ) */
   libxsmm_blasint store_bp;                   /* nonzero for storing Bp */
-  libxsmm_blasint ldcp;                       /* leading dimensions of Cp */
+  libxsmm_blasint ldcp;                       /* leading dimensions of Cp (ReLU bitmask: in bits, multiple of 16) */
   libxsmm_meltw_unary_type cp_unary_type;     /* op type for Cp = unary( C ) */
   libxsmm_bitfield cp_unary_flags;           /* flags for Cp = unary( C ) */
   libxsmm_blasint store_cp;                   /* nonzero for storing Cp */
