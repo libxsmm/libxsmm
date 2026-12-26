@@ -2304,8 +2304,11 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
         }
         if ( i_gemm_def->beta == 1 ) {
           c_tmp_f32 = f32_c[(l_j * ldc) + l_i];
-          libxsmm_rne_convert_fp32_f16(&c_tmp_f32, &c_tmp, 1);
-          libxsmm_convert_f16_f32( &c_tmp, &c_tmp_f32, 1 );
+          /* F16 compute adds the F32 C (and a folded F32 bias) in F32 */
+          if (i_gemm_def->comp_type != LIBXSMM_DATATYPE_F16) {
+            libxsmm_rne_convert_fp32_f16(&c_tmp_f32, &c_tmp, 1);
+            libxsmm_convert_f16_f32( &c_tmp, &c_tmp_f32, 1 );
+          }
           ftmp += c_tmp_f32;
         }
         f32_c[(l_j * ldc) + l_i] = ftmp;
