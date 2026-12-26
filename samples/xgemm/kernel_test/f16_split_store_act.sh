@@ -20,12 +20,12 @@ RESULT=0
 # usage: run <zero_a> <prec_c> <bop> <uop> <beta> <br_type> <br_count>
 run() {
   # shellcheck disable=SC2086
-  GEMM_KERNEL_ZERO_A=$1 ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel_fused" F16 F16 F16 $2 "${TESTFILE}" 1 $5 0 0 0 0 0 0 0 $6 $7 1 1 1 0 $3 $4
+  GEMM_KERNEL_ZERO_A=$1 GEMM_KERNEL_MASK_LD_M=${MASK_LD_M:-0} ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel_fused" F16 F16 F16 $2 "${TESTFILE}" 1 $5 0 0 0 0 0 0 0 $6 $7 1 1 1 0 $3 $4
   RC=$?
   if [ "254" = "${RC}" ]; then
     RESULT=${RC}
   elif [ "0" != "${RC}" ]; then
-    echo "ERROR: zero_a=$1 C=$2 bop=$3 uop=$4 beta=$5 $6 $7: exit code ${RC}"
+    echo "ERROR: zero_a=$1 mask_ld_m=${MASK_LD_M:-0} C=$2 bop=$3 uop=$4 beta=$5 $6 $7: exit code ${RC}"
     exit ${RC}
   fi
 }
@@ -48,6 +48,10 @@ for PREC_C in F32 F16; do
         run 1 ${PREC_C} ${BINARY_POSTOP} ${UNARY_POSTOP} ${BETA} nobr 1
       done
     done
+  done
+  # ReLU bitmask stride (ldcp) from M, independent of ldc (shapes with ldc=100)
+  for BETA in 0 1; do
+    MASK_LD_M=1 run 0 ${PREC_C} 0 2 ${BETA} nobr 1
   done
 done
 exit ${RESULT}

@@ -3525,6 +3525,9 @@ int main(int argc, char* argv []) {
   /* A = 0: C is only (beta*C +) bias and must match the reference exactly, e.g. no premature rounding */
   const char *const l_env_zero_a = getenv("GEMM_KERNEL_ZERO_A");
   const int l_zero_a = ( (NULL != l_env_zero_a) && ('\0' != *l_env_zero_a) && ('0' != *l_env_zero_a) ) ? 1 : 0;
+  /* ReLU bitmask stride from M instead of ldc (ldcp independent of a padded C) */
+  const char *const l_env_mask_ld_m = getenv("GEMM_KERNEL_MASK_LD_M");
+  const int l_mask_ld_m = ( (NULL != l_env_mask_ld_m) && ('\0' != *l_env_mask_ld_m) && ('0' != *l_env_mask_ld_m) ) ? 1 : 0;
   float l_spfrac = 0.4f;
   int l_divider = 32;
   double l_dtype_a_size = 0.0;
@@ -4515,7 +4518,7 @@ int main(int argc, char* argv []) {
       }
 
       if (l_gemm_def.unary_postop == RELU_BITMASK) {
-        libxsmm_blasint mask_ld = LIBXSMM_UPDIV(l_ldc, 16)*2;
+        libxsmm_blasint mask_ld = LIBXSMM_UPDIV((0 != l_mask_ld_m) ? l_m : l_ldc, 16)*2;
         l_gemm_def.uop_ld   = mask_ld;
         l_relu_bitmask      = (char*)libxsmm_aligned_malloc(((size_t)mask_ld) * (size_t)l_n + RELU_BITMASK_GUARD, 64);
         l_relu_bitmask_gold = (char*)libxsmm_aligned_malloc(((size_t)mask_ld) * (size_t)l_n, 64);
