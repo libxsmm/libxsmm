@@ -3147,14 +3147,19 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
   if ( (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) && (LIBXSMM_MELTW_TYPE_UNARY_RELU_INV == i_xgemm_desc->eltw_cp_param) ) {
     return 0;
   }
-  /* libxsmm_ref_apply_preop reads a column bias as F32/F16/BF16/BF8/HF8, otherwise as C, and adds it in F32 (no F64) */
-  if ( (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) &&
-       (LIBXSMM_MELTW_TYPE_BINARY_ADD == libxsmm_gemm_descriptor_get_meltw_param( i_xgemm_desc )) ) {
+  /* the fused epilogue (bias, ReLU, sigmoid) reads and writes F32/F16/BF16/BF8/HF8 only */
+  {
+    const libxsmm_datatype l_c = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
     const libxsmm_datatype l_aux = (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux;
-    if ( (LIBXSMM_DATATYPE_F64 == l_aux) ||
-         ( (LIBXSMM_DATATYPE_F32 != l_aux) && (LIBXSMM_DATATYPE_F16 != l_aux) && (LIBXSMM_DATATYPE_BF16 != l_aux) &&
-           (LIBXSMM_DATATYPE_BF8 != l_aux) && (LIBXSMM_DATATYPE_HF8 != l_aux) &&
-           ((int)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) != (int)l_aux) ) ) {
+    const int l_colbias = ( (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) &&
+                            (LIBXSMM_MELTW_TYPE_BINARY_ADD == libxsmm_gemm_descriptor_get_meltw_param( i_xgemm_desc )) ) ? 1 : 0;
+    const int l_act = ( (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) &&
+                        ((LIBXSMM_MELTW_TYPE_UNARY_RELU == i_xgemm_desc->eltw_cp_param) || (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID == i_xgemm_desc->eltw_cp_param)) ) ? 1 : 0;
+    const int l_c_ok = ( (LIBXSMM_DATATYPE_F32 == l_c) || (LIBXSMM_DATATYPE_F16 == l_c) || (LIBXSMM_DATATYPE_BF16 == l_c) ||
+                         (LIBXSMM_DATATYPE_BF8 == l_c) || (LIBXSMM_DATATYPE_HF8 == l_c) ) ? 1 : 0;
+    const int l_aux_ok = ( (LIBXSMM_DATATYPE_F32 == l_aux) || (LIBXSMM_DATATYPE_F16 == l_aux) || (LIBXSMM_DATATYPE_BF16 == l_aux) ||
+                           (LIBXSMM_DATATYPE_BF8 == l_aux) || (LIBXSMM_DATATYPE_HF8 == l_aux) ) ? 1 : 0;
+    if ( ((l_colbias != 0) || (l_act != 0)) && ((l_c_ok == 0) || ((l_colbias != 0) && (l_aux_ok == 0))) ) {
       return 0;
     }
   }

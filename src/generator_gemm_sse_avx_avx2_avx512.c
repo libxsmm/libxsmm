@@ -416,6 +416,23 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
     }
   }
 
+  /* SIMD F16 compute fuses only a column bias of the C type, activations only into flat C, and no inverse ReLU */
+  if ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( l_xgemm_desc->datatype )) &&
+       ((LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI & l_xgemm_desc->flags) == LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI) ) {
+    const unsigned int l_colbias = ( (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( l_xgemm_desc )) &&
+                                     (LIBXSMM_MELTW_TYPE_BINARY_ADD == libxsmm_gemm_descriptor_get_meltw_param( l_xgemm_desc )) &&
+                                     ((l_xgemm_desc->meltw_flags & (LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0 | LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_1)) != 0) ) ? 1 : 0;
+    const unsigned int l_act = ( (LIBXSMM_MELTW_OPERATION_UNARY == l_xgemm_desc->eltw_cp_op) &&
+                                 ((LIBXSMM_MELTW_TYPE_UNARY_RELU == l_xgemm_desc->eltw_cp_param) || (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID == l_xgemm_desc->eltw_cp_param)) ) ? 1 : 0;
+    const unsigned int l_relu_inv = ( (LIBXSMM_MELTW_OPERATION_UNARY == l_xgemm_desc->eltw_cp_op) &&
+                                      (LIBXSMM_MELTW_TYPE_UNARY_RELU_INV == l_xgemm_desc->eltw_cp_param) ) ? 1 : 0;
+    if ( ((l_colbias != 0) && ((unsigned int)LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc->datatype ) != (unsigned int)l_xgemm_desc->meltw_datatype_aux)) ||
+         ((l_act != 0) && ((l_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_C) != 0)) || (l_relu_inv != 0) ) {
+      LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
+      return;
+    }
+  }
+
   /* in case of BF8/HFS we might need set different precisions */
   if ( ((LIBXSMM_DATATYPE_BF8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
         (LIBXSMM_DATATYPE_HF8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
