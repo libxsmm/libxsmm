@@ -115,6 +115,8 @@ The [service function domain (AUX)](documentation/libxsmm_aux.md) contains routi
 
 More information about the JIT-backend and the code generator can be found in a separate [document](documentation/libxsmm_be.md). The [encoder sample collection](https://github.com/libxsmm/libxsmm/tree/main/samples/encoder) can help to get started writing a kernel using LIBXSMM. Please note, LIBXSMM's stand-alone [generator-driver](documentation/libxsmm_be.md#generator-driver) is considered legacy (deprecated).
 
+**x86-64-v3**: since v2.0, LIBXSMM assumes the x86-64-v3 microarchitecture level (AVX2/FMA, VEX-encoded code), which is the default baseline of many Linux distributions. JIT-generated kernels may leave the upper halves of the YMM/ZMM registers dirty and do not execute `VZEROUPPER` before returning. Applications that mix LIBXSMM with legacy (non-VEX) SSE code, e.g., libraries built for a pre-x86-64-v3 baseline, are responsible for executing `VZEROUPPER` (`_mm256_zeroupper()` or `__builtin_ia32_vzeroupper()`) after calling LIBXSMM kernels to avoid AVX-SSE transition penalties (see [Compatibility](documentation/libxsmm_compat.md#x86-64)).
+
 ## Build Instructions
 
 ### Overview

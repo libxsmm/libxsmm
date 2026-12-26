@@ -14,6 +14,22 @@ For new developments prior to LIBXSMM 2.0 release, e.g., the integration of LIBX
 
 Version 2 remains feature wise compatible, i.e., equivalent but new API calls are necessary for v1.x functionality. For an existing integration with LIBXSMM v1.x it is recommended to transition to API v2. If such code base cannot easily control dependencies/users, or wishes to support APIv1 as well as APIv2, it is possible to distinct LIBXSMM's version at compile-time and to implement v1- and v2-codepaths.
 
+## x86-64
+
+Since version 2.0, LIBXSMM focuses on the x86-64-v3 microarchitecture level (AVX2, FMA, and VEX-encoded instructions), which is the default baseline of many Linux distributions. Older x86-64 CPUs are still supported, but code paths are tuned for and validated against x86-64-v3 and newer.
+
+JIT-generated kernels may leave the upper halves of the YMM/ZMM registers dirty, i.e., they do not execute `VZEROUPPER` before returning. On some CPUs, subsequent legacy (non-VEX) SSE code then runs significantly slower (AVX-SSE transition penalty). This affects applications that mix LIBXSMM with code built for a pre-x86-64-v3 baseline, e.g., a math library whose SSE code path is selected. In this case, the caller is responsible for executing `VZEROUPPER` after calling LIBXSMM kernels, for instance:
+
+```C
+/* GCC/Clang: AVX must be enabled for this function if the translation unit targets a pre-x86-64-v3 baseline */
+__attribute__((target("avx"))) static void zero_upper(void) { __builtin_ia32_vzeroupper(); }
+/* ... */
+kernel(&param);
+zero_upper(); /* with AVX enabled at compile-time: _mm256_zeroupper() */
+```
+
+Code compiled for x86-64-v3 (e.g., `-march=x86-64-v3`) does not need this, as compilers emit VEX-encoded instructions and insert `VZEROUPPER` as needed.
+
 ## Linux
 
 All Linux distributions are meant to be fully supported (please [report](https://github.com/libxsmm/libxsmm/issues/new) any compatibility issue). A shared library (`STATIC=0`) necessarily implies some performance hit when accessing thread-local memory (contended multicore execution). The GNU Compiler Collection prior to v5.1 may imply performance hits in some CPUID-dispatched code paths (non-JIT).
