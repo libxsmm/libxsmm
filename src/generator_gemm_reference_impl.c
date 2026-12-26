@@ -3180,9 +3180,9 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
          ((0 != libxsmm_is_runtime_set_ldc_gemm( i_xgemm_desc )) || (0 != (i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_C))) ) {
       return 0;
     }
-    /* the ReLU bitmask stride ldcp is in bits and has to be a multiple of 16 (BITMASK_2BYTEMULT) */
+    /* the ReLU bitmask stride ldcp is in bits: a multiple of 16 (BITMASK_2BYTEMULT) that holds M bits */
     if ( (l_act != 0) && (0 != (i_xgemm_desc->eltw_cp_flags & LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT)) &&
-         (0 != (i_xgemm_desc->ldcp % 16)) ) {
+         ((0 != (i_xgemm_desc->ldcp % 16)) || (i_xgemm_desc->ldcp < i_xgemm_desc->m)) ) {
       return 0;
     }
   }
