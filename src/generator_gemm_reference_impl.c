@@ -3147,13 +3147,14 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
   if ( (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) && (LIBXSMM_MELTW_TYPE_UNARY_RELU_INV == i_xgemm_desc->eltw_cp_param) ) {
     return 0;
   }
-  /* libxsmm_ref_apply_preop reads a column bias as F32/F16/BF16/BF8/HF8, otherwise as C (F64 = unset) */
+  /* libxsmm_ref_apply_preop reads a column bias as F32/F16/BF16/BF8/HF8, otherwise as C, and adds it in F32 (no F64) */
   if ( (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) &&
        (LIBXSMM_MELTW_TYPE_BINARY_ADD == libxsmm_gemm_descriptor_get_meltw_param( i_xgemm_desc )) ) {
     const libxsmm_datatype l_aux = (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux;
-    if ( (LIBXSMM_DATATYPE_F64 != l_aux) && (LIBXSMM_DATATYPE_F32 != l_aux) && (LIBXSMM_DATATYPE_F16 != l_aux) && (LIBXSMM_DATATYPE_BF16 != l_aux) &&
-         (LIBXSMM_DATATYPE_BF8 != l_aux) && (LIBXSMM_DATATYPE_HF8 != l_aux) &&
-         ((int)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) != (int)l_aux) ) {
+    if ( (LIBXSMM_DATATYPE_F64 == l_aux) ||
+         ( (LIBXSMM_DATATYPE_F32 != l_aux) && (LIBXSMM_DATATYPE_F16 != l_aux) && (LIBXSMM_DATATYPE_BF16 != l_aux) &&
+           (LIBXSMM_DATATYPE_BF8 != l_aux) && (LIBXSMM_DATATYPE_HF8 != l_aux) &&
+           ((int)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) != (int)l_aux) ) ) {
       return 0;
     }
   }
