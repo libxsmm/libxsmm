@@ -12,12 +12,14 @@
 #   macmini.sh cleanup           : remove this run's worktree
 # Environment: MACMINI_RUNID, MACMINI_SHA (required); MACMINI_HOST,
 #              MACMINI_PROXY (SOCKS5 host:port, empty for direct connection),
+#              MACMINI_HTTP_PROXY (remote HTTP(S) proxy URL, empty for none),
 #              MACMINI_REPO (remote clone used as object store), MACMINI_ROOT.
 ###############################################################################
 set -o pipefail
 
 HOST=${MACMINI_HOST:-buildkite@pcl-macminim1.sc.intel.com}
 PROXY=${MACMINI_PROXY-}
+HTTP_PROXY_URL=${MACMINI_HTTP_PROXY-http://proxy-us.intel.com:912}
 REPO=${MACMINI_REPO:-libxsmm}
 ROOT=${MACMINI_ROOT:-libxsmm-ci}
 
@@ -27,12 +29,16 @@ if [ ! "${MACMINI_RUNID}" ] || [ ! "${MACMINI_SHA}" ] || [ ! "$1" ]; then
 fi
 ACTION=$1; shift
 
-# executed remotely (bash -s); positional args: action repo root runid sha cmd...
+# executed remotely (bash -s); positional args: action repo root runid sha httpproxy cmd...
 read -r -d '' REMOTE <<'EOF'
 set -eo pipefail
-ACTION=$1; REPO=$2; ROOT=$3; RUNID=$4; SHA=$5; shift 5
+ACTION=$1; REPO=$2; ROOT=$3; RUNID=$4; SHA=$5; HTTPPROXY=$6; shift 6
 # non-login shell: Homebrew (GNU tools, recent Bash) is not on the PATH
 export PATH=/opt/homebrew/bin:/usr/local/bin:${PATH}
+if [ "${HTTPPROXY}" ]; then
+  export http_proxy=${HTTPPROXY} https_proxy=${HTTPPROXY} HTTP_PROXY=${HTTPPROXY} HTTPS_PROXY=${HTTPPROXY}
+  export no_proxy=localhost,127.0.0.1,.intel.com NO_PROXY=localhost,127.0.0.1,.intel.com
+fi
 cd "${HOME}"; mkdir -p "${ROOT}"
 ROOT=$(cd "${ROOT}" && pwd -P); WT=${ROOT}/${RUNID}
 # serializes all runs (small host); also guards the shared clone and worktrees
@@ -58,7 +64,7 @@ if [ "cleanup" = "${ACTION}" ]; then
   git -C "${REPO}" worktree remove --force "${WT}" 2>/dev/null || rm -rf "${WT}"
   # drop worktrees of runs that were cancelled before their cleanup job
   find "${ROOT}" -mindepth 1 -maxdepth 1 ! -name .run.lock -mtime +2 -exec rm -rf {} +
-  git -C "${REPO}" worktree prune
+  if [ -d "${REPO}" ]; then git -C "${REPO}" worktree prune; fi
   exit 0
 fi
 if [ ! -d "${REPO}" ]; then
@@ -74,7 +80,7 @@ cd "${WT}"
 eval "$*"
 EOF
 
-ARGS=$(printf '%q ' "${ACTION}" "${REPO}" "${ROOT}" "${MACMINI_RUNID}" "${MACMINI_SHA}" "$@")
+ARGS=$(printf '%q ' "${ACTION}" "${REPO}" "${ROOT}" "${MACMINI_RUNID}" "${MACMINI_SHA}" "${HTTP_PROXY_URL}" "$@")
 SSHOPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new)
 if [ "${PROXY}" ]; then
   # runners differ: nmap's ncat (also installed as nc) or OpenBSD nc
