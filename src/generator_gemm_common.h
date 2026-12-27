@@ -37,6 +37,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_amx_flat_gemm ( const libxsmm
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_f32acc_desc ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc );
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_vnni_f32acc_emu_gemm ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc );
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_vnni_f32acc_gemm ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc );
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_has_f16_arith ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc );
+LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_split_store ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc );
 
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Amxfp4_Bmxfp4_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc );
 
@@ -423,7 +425,8 @@ void libxsmm_generator_gemm_add_C_late( libxsmm_generated_code*             io_g
                                         const libxsmm_micro_kernel_config* i_micro_kernel_config,
                                         const libxsmm_gemm_descriptor*     i_xgemm_desc,
                                         const unsigned int                 i_m_blocking,
-                                        const unsigned int                 i_n_blocking );
+                                        const unsigned int                 i_n_blocking,
+                                        const unsigned int                 i_f16_acc_promoted );
 
 LIBXSMM_API_INTERN
 void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_generated_code,
