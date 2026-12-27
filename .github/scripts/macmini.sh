@@ -75,7 +75,7 @@ eval "$*"
 EOF
 
 ARGS=$(printf '%q ' "${ACTION}" "${REPO}" "${ROOT}" "${MACMINI_RUNID}" "${MACMINI_SHA}" "$@")
-SSHOPTS=(-o BatchMode=yes)
+SSHOPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new)
 if [ "${PROXY}" ]; then
   # runners differ: nmap's ncat (also installed as nc) or OpenBSD nc
   if command -v ncat >/dev/null; then
