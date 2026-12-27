@@ -1,0 +1,59 @@
+name: LIBXSMM Next
+
+on:
+  workflow_dispatch:
+  push:
+
+# a newer push supersedes a branch's running/pending tests; every main commit is tested
+concurrency:
+  group: next-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIPELINE: libxsmm-next
+  JOBID: ${{ github.run_id }}
+  BUILD_USER: ${{ github.actor }}
+  RANDOMEX: "clang-3. clang-4. clang-5. gcc-4. gcc-5. gcc-6. gcc-7. intel-2014 intel-2015 intel-2016 intel-next pgi"
+  LIBXSMM_VERBOSE: 4
+  CONFIG: "random"
+  FORTRAN: 0
+  SYM: 2
+
+jobs:
+  Test:
+    name: ${{ matrix.name }}
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: "SMMs DMR Prec. (DMR)", script: kernel_test_dmr.sh, sde: dmr }
+        - { name: "SMMs FP16/BF16/INT8 Prec. (NVL)", script: kernel_test_nvl.sh, sde: nvl }
+        - { name: "SMMs FP16/BF16/INT8 Prec. (NVL, 256-bit)", script: kernel_test_nvl.sh, sde: nvl, target: avx512_vl256_nvl }
+        - { name: "SMMs FP16 Prec. (ACEv1)", script: kernel_test_f16.sh, sde: future, target: ace1 }
+        - { name: "SMMs BF32 Prec. (ACEv2)", script: kernel_test_ace_f32.sh, sde: future, target: ace2 }
+        - { name: "SMMs BF16/FP16/BF8/HF8 Prec. (ACEv2)", script: kernel_test_ace.sh, sde: future, target: ace2 }
+        - { name: "SMMs MXBF8/MXHF8/MXBF6/MXHF6/MXFP4 Prec. (ACEv2)", script: kernel_test_ace_mx.sh, sde: future, target: ace2 }
+        - { name: "SMMs FP32 Prec. (ACEv2 HPC)", script: kernel_test_ace_hpc_f32.sh, sde: future, target: ace2_hpc }
+        - { name: "SMMs FP64 Prec. (ACEv2 HPC)", script: kernel_test_ace_hpc_f64.sh, sde: future, target: ace2_hpc }
+        - { name: "SMMs TN Inner Product (DMR)", script: kernel_test_inner_product.sh, sde: dmr }
+        - { name: "SMMs TN Inner Product (NVL)", script: kernel_test_inner_product.sh, sde: nvl }
+        - { name: "SMMs TN Inner Product (NVL, 256-bit)", script: kernel_test_inner_product.sh, sde: nvl, target: avx512_vl256_nvl }
+        - { name: "SMMs TN Inner Product (ACEv1)", script: kernel_test_inner_product.sh, sde: future, target: ace1 }
+        - { name: "SMMs TN Inner Product (ACEv2)", script: kernel_test_inner_product.sh, sde: future, target: ace2 }
+        - { name: "SMMs TN Inner Product (ACEv2 HPC)", script: kernel_test_inner_product.sh, sde: future, target: ace2_hpc }
+    env:
+      STEPNAME: ${{ matrix.name }}
+      LIBXSMM_TARGET: ${{ matrix.target }}
+      BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -${{ matrix.sde }} --"
+    steps:
+    - uses: actions/checkout@v7
+    - name: ${{ matrix.name }}
+      run: |
+        # an empty LIBXSMM_TARGET is not the same as CPUID-dispatch
+        if [ ! "${LIBXSMM_TARGET}" ]; then unset LIBXSMM_TARGET; fi
+        scripts/tool_test.sh samples/xgemm/${{ matrix.script }}
