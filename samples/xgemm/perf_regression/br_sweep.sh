@@ -16,7 +16,8 @@
 # Env: BRS_PRECS (precisions with BRS_SHAPES_<prec>, else "F32 F64"; also BF16 U8I8 I8 F16 F16V, see br_sweep.c),
 #      BRS_WORKERS (cores, one per L2, default 8; macOS: performance cores), BRS_MMAX (100), BRS_TARGET_US (500),
 #      BRS_ROUNDS (5), BRS_SMALL, BRS_LIBXSMM_TARGET (LIBXSMM_TARGET of both builds, e.g., avx512_vl256),
-#      BRS_ENV ("VAR=value ..." for both builds, e.g., LIBXSMM_AARCH64_USE_BFDOT=1).
+#      BRS_ENV ("VAR=value ..." for both builds, e.g., LIBXSMM_AARCH64_USE_BFDOT=1),
+#      BRS_CPUS (CPUs of the workers, e.g., "0 1 6 7 8 9 10 11" where lscpu reports no cache IDs).
 # Output: <result dir>/<partition|host>/<prec>/M<m>.txt (cube) or L<worker>.txt (lists), info.txt, summary.txt.
 #SBATCH -N 1
 #SBATCH --exclusive
@@ -72,7 +73,8 @@ if [ "Darwin" = "$(uname)" ]; then
   CPUINFO="$(sysctl -n machdep.cpu.brand_string) workers ${WORKERS} (unpinned)"
 else
   WORKERS=${BRS_WORKERS:-8}
-  CPUS=$(prf_l2_cpus "${WORKERS}")
+  CPUS=${BRS_CPUS:-$(prf_l2_cpus "${WORKERS}")}
+  if [ -z "${CPUS}" ]; then >&2 echo "ERROR: no CPUs from lscpu cache IDs, set BRS_CPUS"; exit 1; fi
   PIN() { local C=$1; shift; taskset -c "${C}" "$@"; }
   CPUINFO="$(lscpu | grep -E 'Model name|^CPU\(s\)' | tr -s ' ' | tr '\n' ' ') cpus: $(echo ${CPUS})"
 fi

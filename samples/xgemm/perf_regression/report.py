@@ -20,7 +20,7 @@ import math
 import os
 import sys
 
-PRECS = ("F32", "F64", "BF16", "U8I8", "F16", "F16V")
+PRECS = ("F32", "F64", "BF16", "U8I8", "I8", "F16", "F16V")
 
 
 def load(path, prec):
@@ -48,9 +48,6 @@ def counts(values):
 
 def bucket_k(k):
     return "K=1" if 1 == k else ("K<=23" if k <= 23 else "K>23")
-
-
-PRECS = ("F32", "F64", "BF16", "I8")
 
 
 def summary(path):

@@ -78,6 +78,7 @@ The AArch64 planner (`src/generator_gemm_aarch64_regblock.c`, [NOTES.md](NOTES.m
 * `plan_diff.sh <A> <B> <target> <prec> <list>` with targets `neov1` (SVE256), `neov2` (SVE128/ASIMD), `a64fx` (SVE512), `appl_m1`; `PRF_ENV` for the dot-product kernels.
 * `tile_sweep_a64.sh` (forced plans per kind `asimd|sve|adot|mmla`) and `fit_a64.py` calibrate the per-core parameters of `libxsmm_generator_gemm_aarch64_rb_get_uarch`.
 * Grace (Slurm, partition `gb300`): `sbatch -p gb300 -N1 --exclusive --wrap "BRS_WORKERS=64 br_sweep.sh <base> <new> <results>"`.
+* Orion O6 (partition `orion`, Cortex-A720/A520): lscpu has no cache IDs, so pass the A720 cores with `BRS_CPUS="0 1 6 7 8 9 10 11"`; `--exclusive` and jobs longer than 3 hours fail in the prolog (the cube resumes per M).
 
 ## Interpreting results
 
