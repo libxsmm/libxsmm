@@ -7,8 +7,9 @@ HERE=$(cd "$(dirname "$0")" && pwd -P)
 TESTFILE=$(mktemp)
 trap 'rm -f "${TESTFILE}"' EXIT
 
-for M in 5 8 12 16 17 31 37 48 63 72; do
-  for N in 1 3 7; do
+# M > 16 first: reference-only targets stop after 10 shapes (REFERENCE_TEST_LIMIT)
+for M in 37 63 72 5 8 12 16 17 31 48; do
+  for N in 7 3 1; do
     for K in 9 32; do
       echo "${M} ${N} ${K} ${M} ${K} ${M}" >> "${TESTFILE}"
       echo "${M} ${N} ${K} 100 100 100" >> "${TESTFILE}"
