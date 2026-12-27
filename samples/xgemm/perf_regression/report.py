@@ -20,7 +20,7 @@ import math
 import os
 import sys
 
-PRECS = ("F32", "F64", "BF16", "U8I8", "F16", "F16V")
+PRECS = ("F32", "F64", "BF16", "U8I8", "I8", "F16", "F16V")
 
 
 def load(path, prec):
