@@ -1,0 +1,87 @@
+name: LIBXSMM All TPP
+
+on:
+  workflow_dispatch:
+  push:
+
+# a newer push supersedes a branch's running/pending tests; every main commit is tested
+concurrency:
+  group: all-tpp-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIPELINE: libxsmm-all-tpp
+  JOBID: ${{ github.run_id }}
+  BUILD_USER: ${{ github.actor }}
+  RANDOMEX: "clang-3. clang-4. clang-5. gcc-4. gcc-5. gcc-6. gcc-7. intel-2014 intel-2015 intel-2016 intel-next pgi"
+  LIBXSMM_VERBOSE: 4
+  FORTRAN: 0
+  SYM: 2
+
+jobs:
+  Test:
+    name: ${{ matrix.suite.name }} ${{ matrix.target }}
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+        - { name: "SMMs", script: samples/xgemm/kernel_test.sh, config: random }
+        - { name: "SMMs TN Inner Product", script: samples/xgemm/kernel_test_inner_product.sh, config: random }
+        - { name: "BCSC SPMM", script: samples/xgemm_sparse/kernel_test.sh, config: random }
+        - { name: "ELTWISE", script: samples/eltwise/run_test.sh, config: random }
+        - { name: "EQUATION", script: samples/equation/run_test.sh, config: gcc-system }
+        target: [ CPUID, SRF, GNR, SPR, CPX, CLX, SKX, CPX VL256, CLX VL256, SKX VL256, ADL, HSW, SNB, WSM ]
+        # LIBXSMM_TARGET (isa) and Slurm partition per target; CPUID: no LIBXSMM_TARGET
+        include:
+        - { target: SRF, isa: srf, partitions: cwf }
+        - { target: GNR, isa: gnr, partitions: gnrap }
+        - { target: SPR, isa: spr }
+        - { target: CPX, isa: cpx }
+        - { target: CLX, isa: clx }
+        - { target: SKX, isa: skx }
+        - { target: CPX VL256, isa: avx512_vl256_cpx }
+        - { target: CLX VL256, isa: avx512_vl256_clx }
+        - { target: SKX VL256, isa: avx512_vl256 }
+        - { target: ADL, isa: adl }
+        - { target: HSW, isa: hsw }
+        - { target: SNB, isa: snb }
+        - { target: WSM, isa: wsm }
+    env:
+      STEPNAME: ${{ matrix.suite.name }} ${{ matrix.target }}
+      CONFIG: ${{ matrix.suite.config }}
+      LIBXSMM_TARGET: ${{ matrix.isa }}
+      PARTITIONS: ${{ matrix.partitions }}
+    steps:
+    - uses: actions/checkout@v7
+    - name: ${{ matrix.suite.name }} ${{ matrix.target }}
+      run: |
+        # an empty LIBXSMM_TARGET is not the same as CPUID-dispatch
+        if [ ! "${LIBXSMM_TARGET}" ]; then unset LIBXSMM_TARGET; fi
+        scripts/tool_test.sh ${{ matrix.suite.script }}
+
+  Panel:
+    name: SMMs PANEL SW PIPELINE ${{ matrix.target }}
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [ GNR, SPR ]
+        include:
+        - { target: GNR, isa: gnr, partitions: gnrap }
+        - { target: SPR, isa: spr }
+    env:
+      STEPNAME: SMMs PANEL SW PIPELINE ${{ matrix.target }}
+      CONFIG: random
+      LIBXSMM_TARGET: ${{ matrix.isa }}
+      LIBXSMM_X86_AMX_GEMM_PANEL_SW_PIPELINE_GRANULARITY: 1
+      PARTITIONS: ${{ matrix.partitions }}
+    steps:
+    - uses: actions/checkout@v7
+    - name: SMMs PANEL SW PIPELINE ${{ matrix.target }}
+      run: scripts/tool_test.sh samples/xgemm/kernel_test.sh

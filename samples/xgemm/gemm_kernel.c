@@ -5866,7 +5866,7 @@ int main(int argc, char* argv []) {
         return libxsmm_return_success_code(is_reference_kernel);
       }
     } else if ( (l_gemm_def.unary_postop == RELU_BITMASK) || (l_gemm_def.unary_postop == RELU_NOBITMASK) ) {
-      if ( l_total_max_error_bitmask >= 0.005 ) {
+      if ( l_total_max_error_bitmask >= 0.005 || l_total_max_error >= 0.005 ) {
         return EXIT_FAILURE;
       } else {
         return libxsmm_return_success_code(is_reference_kernel);
@@ -5900,7 +5900,7 @@ int main(int argc, char* argv []) {
         return libxsmm_return_success_code(is_reference_kernel);
       }
     } else if ( (l_gemm_def.unary_postop == RELU_BITMASK) || (l_gemm_def.unary_postop == RELU_NOBITMASK) ) {
-      if ( l_total_max_error_bitmask >= 0.005 ) {
+      if ( l_total_max_error_bitmask >= 0.005 || l_total_max_error >= 0.005 ) {
         return EXIT_FAILURE;
       } else {
         return libxsmm_return_success_code(is_reference_kernel);
@@ -5928,7 +5928,7 @@ int main(int argc, char* argv []) {
         return libxsmm_return_success_code(is_reference_kernel);
       }
     } else if ( (l_gemm_def.unary_postop == RELU_BITMASK) || (l_gemm_def.unary_postop == RELU_NOBITMASK) ) {
-      if ( l_total_max_error_bitmask >= 0.005 ) {
+      if ( l_total_max_error_bitmask >= 0.005 || l_total_max_error >= 0.005 ) {
         return EXIT_FAILURE;
       } else {
         return libxsmm_return_success_code(is_reference_kernel);
@@ -5948,7 +5948,7 @@ int main(int argc, char* argv []) {
         return libxsmm_return_success_code(is_reference_kernel);
       }
     } else if ( (l_gemm_def.unary_postop == RELU_BITMASK) || (l_gemm_def.unary_postop == RELU_NOBITMASK) ) {
-      if ( l_total_max_error_bitmask >= 0.00002 ) {
+      if ( l_total_max_error_bitmask >= 0.00002 || l_total_max_error >= 0.000012 ) {
         return EXIT_FAILURE;
       } else {
         return libxsmm_return_success_code(is_reference_kernel);

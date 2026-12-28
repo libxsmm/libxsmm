@@ -1,0 +1,203 @@
+name: LIBXSMM Mixed
+
+on:
+  workflow_dispatch:
+  push:
+
+# a newer push supersedes a branch's running/pending tests; every main commit is tested
+concurrency:
+  group: mixed-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIPELINE: libxsmm-mixed
+  JOBID: ${{ github.run_id }}
+  BUILD_USER: ${{ github.actor }}
+  LIBXSMM_VERBOSE_BANNER: 0
+  LIBXSMM_TARGET_HIDDEN: 1
+  LIBXSMM_VERBOSE: 1
+  SHOW_PARTITION: 0
+  INSTALL: "install"
+  PEDANTIC: 2
+  PLATFORM: 2
+  SPACES: 1
+  SYM: 2
+
+jobs:
+  Normalized:
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: Normalized
+      STATIC_ANALYSIS: 1
+    steps:
+    - uses: actions/checkout@v7
+    - name: Normalized
+      run: scripts/tool_test.sh 9
+
+  Quick_SA:
+    name: Quick-SA
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: Quick-SA
+      CONFIG: clang-160
+      STATIC_ANALYSIS: 1
+    steps:
+    - uses: actions/checkout@v7
+    - name: Quick-SA
+      run: scripts/tool_test.sh 8
+
+  GCC:
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: GCC
+      LIBXSMM_TARGETS: "avx2 auto"
+      CONFIG: gcc-95
+    steps:
+    - uses: actions/checkout@v7
+    - name: GCC
+      run: scripts/tool_test.sh 3
+
+  GCC_OLD:
+    name: GCC-OLD
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: GCC-OLD
+      LIBXSMM_TARGETS: "avx2 auto"
+      CONFIGS: "gcc-42 gcc-49"
+    steps:
+    - uses: actions/checkout@v7
+    - name: GCC-OLD
+      run: scripts/tool_test.sh 6
+
+  GCC_SKX:
+    name: GCC-SKX
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: GCC-SKX
+      CONFIG: gcc-81
+      AVX: 3
+    steps:
+    - uses: actions/checkout@v7
+    - name: GCC-SKX
+      run: scripts/tool_test.sh 1
+
+  Clang:
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: Clang
+      LIBXSMM_TARGETS: "avx2 auto"
+      CONFIG: clang-160
+      FORTRAN: 0
+      MALLOC: 1
+    steps:
+    - uses: actions/checkout@v7
+    - name: Clang
+      run: scripts/tool_test.sh 4
+
+  Clang_OLD:
+    name: Clang-OLD
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: Clang-OLD
+      LIBXSMM_TARGETS: "avx2 auto"
+      CONFIG: clang-37
+    steps:
+    - uses: actions/checkout@v7
+    - name: Clang-OLD
+      run: scripts/tool_test.sh 1
+
+  Clang_SKX:
+    name: Clang-SKX
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: Clang-SKX
+      CONFIG: clang-90
+      AVX: 3
+    steps:
+    - uses: actions/checkout@v7
+    - name: Clang-SKX
+      run: scripts/tool_test.sh 1
+
+  Intel:
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: Intel
+      LIBXSMM_TARGETS: "avx2 auto"
+      CONFIG: intel-2023
+    steps:
+    - uses: actions/checkout@v7
+    - name: Intel
+      run: scripts/tool_test.sh 5
+
+  Intel_SKX:
+    name: Intel-SKX
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: Intel-SKX
+      CONFIG: intel-2023
+      AVX: 3
+    steps:
+    - uses: actions/checkout@v7
+    - name: Intel-SKX
+      run: scripts/tool_test.sh 2
+
+  GFortran:
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: GFortran
+      LIBXSMM_TARGETS: "avx2 auto"
+      CONFIG: gcc-131
+    steps:
+    - uses: actions/checkout@v7
+    - name: GFortran
+      run: scripts/tool_test.sh 5
+
+  Mixed:
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: Mixed
+      LIBXSMM_TARGETS: "avx2 auto"
+      CONFIG: clang-160
+    steps:
+    - uses: actions/checkout@v7
+    - name: Mixed
+      run: scripts/tool_test.sh 5
+
+  ABI:
+    needs: Normalized
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: ABI
+      CONFIG: gcc-131
+      STATIC_ANALYSIS: 1
+    steps:
+    - uses: actions/checkout@v7
+    - name: ABI
+      run: scripts/tool_test.sh 10

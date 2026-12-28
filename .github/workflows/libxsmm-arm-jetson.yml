@@ -1,0 +1,70 @@
+name: LIBXSMM Arm Linux
+
+on:
+  workflow_dispatch:
+  push:
+
+# a newer push supersedes a branch's running/pending tests; every main commit is tested
+concurrency:
+  group: arm-linux-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIPELINE: libxsmm-arm-linux
+  JOBID: ${{ github.run_id }}
+  BUILD_USER: ${{ github.actor }}
+  LIBXSMM_VERBOSE: 4
+  PEDANTIC: 2
+  MALLOC: 1
+  SYM: 2
+  PARTITIONS: gb300
+  NP: 12
+
+jobs:
+  Test:
+    name: ${{ matrix.name }}
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    strategy:
+      fail-fast: false
+      matrix:
+        # armie: vector lengths of the emulator (empty: native)
+        include:
+        - { name: "GEMM (Neon)", script: samples/xgemm/kernel_test.sh, target: arm_v82, ssize: 4 }
+        - { name: "GEMM (sve128)", script: samples/xgemm/kernel_test.sh, target: sve128, ssize: 4 }
+        - { name: "GEMM (sve512)", script: samples/xgemm/kernel_test.sh, target: sve512, ssize: 2, armie: "-mvl=64 -msvl=64" }
+        - { name: "GEMM (sme512)", script: samples/xgemm/kernel_test.sh, target: appl_m4, ssize: 2, armie: "-mvl=16 -msvl=64" }
+        - { name: "BCSC SPMM (Neon)", script: samples/xgemm_sparse/kernel_test.sh, target: arm_v82, ssize: 4 }
+        - { name: "BCSC SPMM (sve128)", script: samples/xgemm_sparse/kernel_test.sh, target: sve128, ssize: 4 }
+        - { name: "BCSC SPMM (sve256)", script: samples/xgemm_sparse/kernel_test.sh, target: sve256, ssize: 3, armie: "-mvl=32 -msvl=32" }
+        - { name: "BCSC SPMM (sve512)", script: samples/xgemm_sparse/kernel_test.sh, target: sve512, ssize: 3, armie: "-mvl=64 -msvl=64" }
+        - { name: "ELTWISE (Neon)", script: samples/eltwise/run_test.sh, target: arm_v82, ssize: 4 }
+        - { name: "ELTWISE (sve128)", script: samples/eltwise/run_test.sh, target: sve128, ssize: 4 }
+        - { name: "ELTWISE (sve256)", script: samples/eltwise/run_test.sh, target: sve256, ssize: 3, armie: "-mvl=32 -msvl=32" }
+        - { name: "ELTWISE (sve512)", script: samples/eltwise/run_test.sh, target: sve512, ssize: 3, armie: "-mvl=64 -msvl=64" }
+    env:
+      STEPNAME: ${{ matrix.name }}
+      LIBXSMM_TARGET: ${{ matrix.target }}
+      SSIZE: ${{ matrix.ssize }}
+      BIN_INSTR_TOOL: ${{ matrix.armie && format('/swtools/armie/latest/bin64/armie {0} --', matrix.armie) || '' }}
+    steps:
+    - uses: actions/checkout@v7
+    - name: ${{ matrix.name }}
+      run: scripts/tool_test.sh ${{ matrix.script }}
+
+  FSSPMDM:
+    name: FSSPMDM (Neon)
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: FSSPMDM (Neon)
+      ENVS: "LIBXSMM_FSSPMDM_HINT=1 LIBXSMM_FSSPMDM_HINT=2 LIBXSMM_FSSPMDM_HINT=3 REALTYPE=float"
+      LIBXSMM_TARGET: arm_v82
+      TEST_N: 48
+    steps:
+    - uses: actions/checkout@v7
+    - name: FSSPMDM (Neon)
+      run: scripts/tool_test.sh samples/xgemm_sparse_Ainregs/test.sh
