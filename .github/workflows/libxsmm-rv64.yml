@@ -1,0 +1,61 @@
+name: LIBXSMM RV64
+
+on:
+  workflow_dispatch:
+  push:
+
+# a newer push supersedes a branch's running/pending tests; every main commit is tested
+concurrency:
+  group: rv64-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIPELINE: libxsmm-rv64
+  JOBID: ${{ github.run_id }}
+  BUILD_USER: ${{ github.actor }}
+  LIBXSMM_VERBOSE: 4
+  SYM: 2
+
+jobs:
+  GEMM:
+    runs-on: [ self-hosted, pcl-rv64 ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: GEMM
+    steps:
+    - uses: actions/checkout@v7
+    - name: GEMM
+      run: scripts/tool_test.sh samples/xgemm/kernel_test.sh
+
+  ELTWISE:
+    runs-on: [ self-hosted, pcl-rv64 ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: ELTWISE
+    steps:
+    - uses: actions/checkout@v7
+    - name: ELTWISE
+      run: scripts/tool_test.sh samples/eltwise/run_test.sh
+
+  Test_4:
+    runs-on: [ self-hosted, pcl-rv64 ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: "Test #4"
+    steps:
+    - uses: actions/checkout@v7
+    - name: "Test #4"
+      run: scripts/tool_test.sh 4
+
+  Fortran:
+    runs-on: [ self-hosted, pcl-rv64 ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: Fortran
+    steps:
+    - uses: actions/checkout@v7
+    - name: Fortran
+      run: scripts/tool_test.sh 5

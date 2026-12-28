@@ -1,0 +1,93 @@
+name: LIBXSMM Arm Mac mini
+
+on:
+  workflow_dispatch:
+  push:
+
+# a newer push supersedes a branch's running/pending tests; every main commit is tested (host serializes runs)
+concurrency:
+  group: macmini-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # run_id is reused by re-runs: a delayed cleanup must not hit a newer attempt
+  MACMINI_RUNID: ${{ github.run_id }}-${{ github.run_attempt }}
+  MACMINI_SHA: ${{ github.sha }}
+  # forwarded to the remote host
+  MACMINI_ENV: >-
+    LIBXSMM_VERBOSE_BANNER=0 LIBXSMM_VERBOSE=4 LIBXSMM_XCOPY_JIT=3
+    INSTALL=install PEDANTIC=2 SYM=2 ENV_APPLY=0
+
+jobs:
+  Pull_Branch:
+      runs-on: [ self-hosted, pcl-tiergarten ]
+      steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Pull Branch ${{ github.ref_name }}
+        run: .github/scripts/macmini.sh run "git log -1 --oneline"
+
+  GEMM:
+      runs-on: [ self-hosted, pcl-tiergarten ]
+      needs: Pull_Branch
+      steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: GEMM
+        run: .github/scripts/macmini.sh run "${MACMINI_ENV} SSIZE=6 ./scripts/tool_test.sh samples/xgemm/kernel_test.sh"
+
+  BCSC_SPMM:
+      runs-on: [ self-hosted, pcl-tiergarten ]
+      needs: GEMM
+      steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: BCSC SPMM
+        run: .github/scripts/macmini.sh run "${MACMINI_ENV} SSIZE=6 ./scripts/tool_test.sh samples/xgemm_sparse/kernel_test.sh"
+
+  ELTWISE:
+      runs-on: [ self-hosted, pcl-tiergarten ]
+      needs: BCSC_SPMM
+      steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: ELTWISE
+        run: .github/scripts/macmini.sh run "${MACMINI_ENV} SSIZE=6 ./scripts/tool_test.sh samples/eltwise/run_test.sh"
+
+  Test_4:
+      runs-on: [ self-hosted, pcl-tiergarten ]
+      needs: ELTWISE
+      steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Test 4
+        run: .github/scripts/macmini.sh run "${MACMINI_ENV} ./scripts/tool_test.sh 4"
+
+  Test_6:
+      runs-on: [ self-hosted, pcl-tiergarten ]
+      needs: Test_4
+      steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Test 6
+        run: .github/scripts/macmini.sh run "${MACMINI_ENV} ./scripts/tool_test.sh 6"
+
+  Cleanup:
+      runs-on: [ self-hosted, pcl-tiergarten ]
+      needs: Test_6
+      if: always()
+      steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github/scripts
+      - name: Remove worktree
+        run: .github/scripts/macmini.sh cleanup
