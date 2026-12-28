@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
   push:
 
-# a newer push to the same branch supersedes the running/pending one
+# a newer push supersedes a branch's running/pending tests; every main commit is tested (host serializes runs)
 concurrency:
-  group: macmini-${{ github.ref }}
+  group: macmini-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
   cancel-in-progress: true
 
 permissions:
