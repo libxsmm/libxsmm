@@ -12,6 +12,9 @@ steps:
 #      CONFIG: gcc-122
     label: "SMMs CPUID"
 
+  - command: "scripts/tool_test.sh samples/xgemm/kernel_test/f16_zen6.sh"
+    label: "SMMs FP16 (Zen 6)"
+
   - command: "scripts/tool_test.sh samples/xgemm/kernel_test.sh"
     env:
       LIBXSMM_TARGET: srf
