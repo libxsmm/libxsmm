@@ -3,6 +3,8 @@ name: LIBXSMM Mixed
 on:
   workflow_dispatch:
   push:
+  # fork PRs only (need maintainer approval); this repository's branches are tested on push
+  pull_request:
 
 # a newer push supersedes a branch's running/pending tests; every main commit is tested
 concurrency:
@@ -28,6 +30,7 @@ env:
 
 jobs:
   Normalized:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: [ self-hosted, pcl-tiergarten ]
     timeout-minutes: 1440
     env:
@@ -35,6 +38,8 @@ jobs:
       STATIC_ANALYSIS: 1
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: Normalized
       run: scripts/tool_test.sh 9
 
@@ -49,6 +54,8 @@ jobs:
       STATIC_ANALYSIS: 1
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: Quick-SA
       run: scripts/tool_test.sh 8
 
@@ -62,6 +69,8 @@ jobs:
       CONFIG: gcc-95
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: GCC
       run: scripts/tool_test.sh 3
 
@@ -76,6 +85,8 @@ jobs:
       CONFIGS: "gcc-42 gcc-49"
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: GCC-OLD
       run: scripts/tool_test.sh 6
 
@@ -90,6 +101,8 @@ jobs:
       AVX: 3
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: GCC-SKX
       run: scripts/tool_test.sh 1
 
@@ -105,6 +118,8 @@ jobs:
       MALLOC: 1
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: Clang
       run: scripts/tool_test.sh 4
 
@@ -119,6 +134,8 @@ jobs:
       CONFIG: clang-37
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: Clang-OLD
       run: scripts/tool_test.sh 1
 
@@ -133,6 +150,8 @@ jobs:
       AVX: 3
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: Clang-SKX
       run: scripts/tool_test.sh 1
 
@@ -146,6 +165,8 @@ jobs:
       CONFIG: intel-2023
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: Intel
       run: scripts/tool_test.sh 5
 
@@ -160,6 +181,8 @@ jobs:
       AVX: 3
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: Intel-SKX
       run: scripts/tool_test.sh 2
 
@@ -173,6 +196,8 @@ jobs:
       CONFIG: gcc-131
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: GFortran
       run: scripts/tool_test.sh 5
 
@@ -186,6 +211,8 @@ jobs:
       CONFIG: clang-160
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: Mixed
       run: scripts/tool_test.sh 5
 
@@ -199,14 +226,17 @@ jobs:
       STATIC_ANALYSIS: 1
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: ABI
       run: scripts/tool_test.sh 10
 
-  # required status check (branch protection); always() turns a cancelled run into a failure
+  # required status check (branch protection); always() turns a cancelled run into a failure;
+  # a skipped same-repo PR run must not post a (passing) check under the required name
   Status:
-    name: libxsmm-mixed
+    name: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'libxsmm-mixed' || 'libxsmm-mixed (tested on push)' }}
     needs: [ Normalized, Quick_SA, GCC, GCC_OLD, GCC_SKX, Clang, Clang_OLD, Clang_SKX, Intel, Intel_SKX, GFortran, Mixed, ABI ]
-    if: always()
+    if: always() && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
     - name: All jobs succeeded

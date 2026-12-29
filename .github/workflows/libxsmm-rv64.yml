@@ -3,6 +3,8 @@ name: LIBXSMM RV64
 on:
   workflow_dispatch:
   push:
+  # fork PRs only (need maintainer approval); this repository's branches are tested on push
+  pull_request:
 
 # a newer push supersedes a branch's running/pending tests; every main commit is tested
 concurrency:
@@ -21,50 +23,63 @@ env:
 
 jobs:
   GEMM:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: [ self-hosted, pcl-rv64 ]
     timeout-minutes: 1440
     env:
       STEPNAME: GEMM
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: GEMM
       run: scripts/tool_test.sh samples/xgemm/kernel_test.sh
 
   ELTWISE:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: [ self-hosted, pcl-rv64 ]
     timeout-minutes: 1440
     env:
       STEPNAME: ELTWISE
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: ELTWISE
       run: scripts/tool_test.sh samples/eltwise/run_test.sh
 
   Test_4:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: [ self-hosted, pcl-rv64 ]
     timeout-minutes: 1440
     env:
       STEPNAME: "Test #4"
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: "Test #4"
       run: scripts/tool_test.sh 4
 
   Fortran:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: [ self-hosted, pcl-rv64 ]
     timeout-minutes: 1440
     env:
       STEPNAME: Fortran
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: Fortran
       run: scripts/tool_test.sh 5
 
-  # required status check (branch protection); always() turns a cancelled run into a failure
+  # required status check (branch protection); always() turns a cancelled run into a failure;
+  # a skipped same-repo PR run must not post a (passing) check under the required name
   Status:
-    name: libxsmm-rv64
+    name: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'libxsmm-rv64' || 'libxsmm-rv64 (tested on push)' }}
     needs: [ GEMM, ELTWISE, Test_4, Fortran ]
-    if: always()
+    if: always() && github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
     - name: All jobs succeeded

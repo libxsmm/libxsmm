@@ -74,6 +74,8 @@ if [ ! -d "${WT}" ]; then
   git -C "${REPO}" worktree prune
   # prune first: stale refs (e.g., origin/release) block origin/release/* (D/F conflict)
   git -C "${REPO}" fetch --all --tags --force --prune -q
+  # fork PR heads are not on any branch of the shared clone
+  git -C "${REPO}" cat-file -e "${SHA}^{commit}" 2>/dev/null || git -C "${REPO}" fetch -q origin "${SHA}"
   git -C "${REPO}" worktree add --detach --force "${WT}" "${SHA}"
 fi
 cd "${WT}"
