@@ -3,6 +3,8 @@ name: LIBXSMM Next
 on:
   workflow_dispatch:
   push:
+  # fork PRs only (need maintainer approval); this repository's branches are tested on push
+  pull_request:
 
 # a newer push supersedes a branch's running/pending tests; every main commit is tested
 concurrency:
@@ -24,6 +26,7 @@ env:
 
 jobs:
   Test:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     name: ${{ matrix.name }}
     runs-on: [ self-hosted, pcl-tiergarten ]
     timeout-minutes: 1440
@@ -52,8 +55,21 @@ jobs:
       BIN_INSTR_TOOL: "/swtools/sde/latest/sde64 -${{ matrix.sde }} --"
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: ${{ matrix.name }}
       run: |
         # an empty LIBXSMM_TARGET is not the same as CPUID-dispatch
         if [ ! "${LIBXSMM_TARGET}" ]; then unset LIBXSMM_TARGET; fi
         scripts/tool_test.sh samples/xgemm/${{ matrix.script }}
+
+  # required status check (branch protection); always() turns a cancelled run into a failure;
+  # a skipped same-repo PR run must not post a (passing) check under the required name
+  Status:
+    name: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'libxsmm-next' || 'libxsmm-next (tested on push)' }}
+    needs: [ Test ]
+    if: always() && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+    - name: All jobs succeeded
+      run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

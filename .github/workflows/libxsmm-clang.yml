@@ -3,6 +3,8 @@ name: LIBXSMM Clang
 on:
   workflow_dispatch:
   push:
+  # fork PRs only (need maintainer approval); this repository's branches are tested on push
+  pull_request:
 
 # a newer push supersedes a branch's running/pending tests; every main commit is tested
 concurrency:
@@ -25,6 +27,7 @@ env:
 
 jobs:
   Test:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     name: "#${{ matrix.test }}"
     runs-on: [ self-hosted, pcl-tiergarten ]
     timeout-minutes: 1440
@@ -36,10 +39,13 @@ jobs:
       STEPNAME: "#${{ matrix.test }}"
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: "#${{ matrix.test }}"
       run: scripts/tool_test.sh ${{ matrix.test }}
 
   Test_8:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     name: "#8"
     runs-on: [ self-hosted, pcl-tiergarten ]
     timeout-minutes: 1440
@@ -49,10 +55,13 @@ jobs:
       STATIC_ANALYSIS: 1
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: "#8"
       run: scripts/tool_test.sh 8
 
   FSSPMDM:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: [ self-hosted, pcl-tiergarten ]
     timeout-minutes: 1440
     env:
@@ -61,10 +70,13 @@ jobs:
       CONFIG: clang-160
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: FSSPMDM
       run: scripts/tool_test.sh samples/xgemm_sparse_Ainregs/test.sh
 
   FSSPMDM_HINT:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     name: FSSPMDM-HINT
     runs-on: [ self-hosted, pcl-tiergarten ]
     timeout-minutes: 1440
@@ -75,5 +87,18 @@ jobs:
       CONFIG: clang-160
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: FSSPMDM-HINT
       run: scripts/tool_test.sh samples/xgemm_sparse_Ainregs/test.sh
+
+  # required status check (branch protection); always() turns a cancelled run into a failure;
+  # a skipped same-repo PR run must not post a (passing) check under the required name
+  Status:
+    name: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'libxsmm-clang' || 'libxsmm-clang (tested on push)' }}
+    needs: [ Test, Test_8, FSSPMDM, FSSPMDM_HINT ]
+    if: always() && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+    - name: All jobs succeeded
+      run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

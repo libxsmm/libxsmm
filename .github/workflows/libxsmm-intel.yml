@@ -3,6 +3,8 @@ name: LIBXSMM Intel
 on:
   workflow_dispatch:
   push:
+  # fork PRs only (need maintainer approval); this repository's branches are tested on push
+  pull_request:
 
 # a newer push supersedes a branch's running/pending tests; every main commit is tested
 concurrency:
@@ -25,6 +27,7 @@ env:
 
 jobs:
   Test:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     name: "#${{ matrix.test }}"
     runs-on: [ self-hosted, pcl-tiergarten ]
     timeout-minutes: 1440
@@ -36,5 +39,18 @@ jobs:
       STEPNAME: "#${{ matrix.test }}"
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: "#${{ matrix.test }}"
       run: scripts/tool_test.sh ${{ matrix.test }}
+
+  # required status check (branch protection); always() turns a cancelled run into a failure;
+  # a skipped same-repo PR run must not post a (passing) check under the required name
+  Status:
+    name: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'libxsmm-intel' || 'libxsmm-intel (tested on push)' }}
+    needs: [ Test ]
+    if: always() && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+    - name: All jobs succeeded
+      run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
