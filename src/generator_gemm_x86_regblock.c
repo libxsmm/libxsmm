@@ -592,7 +592,7 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigne
     o_uarch->isa = ( i_arch < LIBXSMM_X86_AVX512_SKX ) ? LIBXSMM_X86_RB_ISA_VL256 : LIBXSMM_X86_RB_ISA_VL512;
     o_uarch->max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; o_uarch->mask_uops = 0.0;
     if ( i_arch == LIBXSMM_X86_AVX512_ZEN6 ) {
-      /* Width calibrated with native FP16 GEMM on EPYC 9996. */
+      /* Calibrated on EPYC 9996. (All precisions) */
       o_uarch->width = 3.75;
       o_uarch->a_l2 = 1.0;
     } else if ( i_arch >= LIBXSMM_X86_AVX512_SPR ) {
