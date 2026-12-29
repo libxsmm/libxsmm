@@ -1,4 +1,0 @@
-# Dropped: the A64FX system is retired
-steps:
-  - label: "Retired"
-    command: "true"

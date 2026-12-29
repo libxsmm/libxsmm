@@ -1,4 +1,0 @@
-# Migrated to GitHub Actions: .github/workflows/libxsmm-arm-jetson.yml
-steps:
-  - label: "Migrated to GitHub Actions"
-    command: "true"
