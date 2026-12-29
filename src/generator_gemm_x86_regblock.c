@@ -559,8 +559,7 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_set_avx2_params( libxsmm_x
 
 /* models of the core types the code of i_arch runs on; returns their number. AVX2 parameters are effective values
    fitted to tile sweeps (samples/xgemm/perf_regression/fit_model.py, tiles with at least 6 accumulators), not documented uarch numbers */
-LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_arch,
-                                                                      libxsmm_x86_rb_uarch o_uarch[LIBXSMM_X86_RB_MAX_UARCH] ) {
+LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigned int i_arch, libxsmm_x86_rb_uarch o_uarch[LIBXSMM_X86_RB_MAX_UARCH] ) {
   unsigned int l_n = 1;
   libxsmm_x86_rb_uarch* l_u = &o_uarch[0];
   l_u->isa = LIBXSMM_X86_RB_ISA_AVX2; l_u->max_layout = LIBXSMM_X86_RB_LAYOUT_AREG;
@@ -700,8 +699,8 @@ LIBXSMM_API_INTERN double libxsmm_generator_gemm_x86_rb_tile_cost( const libxsmm
     l_t = LIBXSMM_MAX( l_t, l_kc->passes * i_uarch->fma_lat / LIBXSMM_MIN( l_acc_sets, l_steps ) );
     l_t = LIBXSMM_MAX( l_t, (l_ops + l_lds + 2.0 + ((i_mask != 0) ? i_uarch->mask_uops : 0.0)) / i_uarch->width );
     l_t = LIBXSMM_MAX( l_t, i_a_lines * i_uarch->a_l2 );
-    l_t *= l_steps;
-    return l_batches * (l_t + ((l_batches > 1.0) ? i_uarch->br_const : 0.0) + i_br_ptr) + i_uarch->c_per_acc * l_mn + i_uarch->tile_const;
+    LIBXSMM_UNUSED( i_layout );
+    return l_batches * (l_steps * l_t + ((l_batches > 1.0) ? i_uarch->br_const : 0.0) + i_br_ptr) + i_uarch->c_per_acc * l_mn + i_uarch->tile_const;
   } else {
     const double l_fma = (double)(i_m_vecs * i_n);
     /* SSE multiplies in place, so with more than one vector all but the last A vector are reloaded per column */
