@@ -3,6 +3,8 @@ name: LIBXSMM All TPP
 on:
   workflow_dispatch:
   push:
+  # fork PRs only (need maintainer approval); this repository's branches are tested on push
+  pull_request:
 
 # a newer push supersedes a branch's running/pending tests; every main commit is tested
 concurrency:
@@ -23,6 +25,7 @@ env:
 
 jobs:
   Test:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     name: ${{ matrix.suite.name }} ${{ matrix.target }}
     runs-on: [ self-hosted, pcl-tiergarten ]
     timeout-minutes: 1440
@@ -58,6 +61,8 @@ jobs:
       PARTITIONS: ${{ matrix.partitions }}
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: ${{ matrix.suite.name }} ${{ matrix.target }}
       run: |
         # an empty LIBXSMM_TARGET is not the same as CPUID-dispatch
@@ -65,6 +70,7 @@ jobs:
         scripts/tool_test.sh ${{ matrix.suite.script }}
 
   Panel:
+    if: github.event.pull_request.head.repo.full_name != github.repository
     name: SMMs PANEL SW PIPELINE ${{ matrix.target }}
     runs-on: [ self-hosted, pcl-tiergarten ]
     timeout-minutes: 1440
@@ -83,5 +89,18 @@ jobs:
       PARTITIONS: ${{ matrix.partitions }}
     steps:
     - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.pull_request.head.sha || github.sha }}
     - name: SMMs PANEL SW PIPELINE ${{ matrix.target }}
       run: scripts/tool_test.sh samples/xgemm/kernel_test.sh
+
+  # required status check (branch protection); always() turns a cancelled run into a failure;
+  # a skipped same-repo PR run must not post a (passing) check under the required name
+  Status:
+    name: ${{ github.event.pull_request.head.repo.full_name != github.repository && 'libxsmm-all-tpp' || 'libxsmm-all-tpp (tested on push)' }}
+    needs: [ Test, Panel ]
+    if: always() && github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    steps:
+    - name: All jobs succeeded
+      run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
