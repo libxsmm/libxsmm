@@ -1436,11 +1436,6 @@ void libxsmm_generator_gemm_setup_stack_frame_fill_ext_gemm_stack_vars_aarch64( 
           struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_c + LIBXSMM_MATRIX_ARG_OFFSET(secondary), val_reg);
       libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_OUTPUT_PTR, aux_reg, val_reg );
     }
-    if (i_micro_kernel_config->fused_relu_bwd == 1) {
-      libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF,
-          struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_c + LIBXSMM_MATRIX_ARG_OFFSET(secondary), val_reg);
-      libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_RELU_BITMASK_PTR, aux_reg, val_reg );
-    }
     if (i_micro_kernel_config->norm_to_normT_B_ext_buf == 1) {
       libxsmm_aarch64_instruction_alu_move( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_LDR_I_OFF,
           struct_reg, LIBXSMM_AARCH64_GP_REG_UNDEF, l_offset_ptr_f, val_reg);
