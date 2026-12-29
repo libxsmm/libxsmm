@@ -123,16 +123,6 @@ LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_ace_hpc_gemm ( unsigned int i_arc
   return 1;
 }
 
-/* F16 x F16 with F16 compute whose single-vector blocks use the broadcast-operand kernel (VFMADD231PH zmm, zmm, m16{1to32})
- * and its accumulator sets; ZEN6 only: not measured on the Intel targets with AVX512-FP16 */
-LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_native_bcst_gemm ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
-  return ( (LIBXSMM_X86_AVX512_ZEN6 == i_arch) &&
-           (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) &&
-           (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) &&
-           (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) &&
-           ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) ) ? 1 : 0;
-}
-
 /* Flat-A F16 x F16 with F32 compute on GNR: AMX (TDPFP16PS) with the BF16-SPR SW-pipeline A/B transforms */
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_amx_flat_gemm ( const libxsmm_generated_code* i_generated_code, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
   return ( (i_generated_code->arch >= LIBXSMM_X86_AVX512_GNR) && (i_generated_code->arch < LIBXSMM_X86_AVX512_DMR) &&

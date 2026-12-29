@@ -61,6 +61,7 @@
     <ClInclude Include="..\src\generator_common_aarch64.h" />
     <ClInclude Include="..\src\generator_common_x86.h" />
     <ClInclude Include="..\src\generator_gemm_aarch64.h" />
+    <ClInclude Include="..\src\generator_gemm_aarch64_regblock.h" />
     <ClInclude Include="..\src\generator_gemm_amx.h" />
     <ClInclude Include="..\src\generator_gemm_amx_microkernel.h" />
     <ClInclude Include="..\src\generator_gemm_common_aarch64.h" />
@@ -160,6 +161,7 @@
     <ClCompile Include="..\src\generator_common_aarch64.c" />
     <ClCompile Include="..\src\generator_common_x86.c" />
     <ClCompile Include="..\src\generator_gemm_aarch64.c" />
+    <ClCompile Include="..\src\generator_gemm_aarch64_regblock.c" />
     <ClCompile Include="..\src\generator_gemm_amx.c" />
     <ClCompile Include="..\src\generator_gemm_amx_microkernel.c" />
     <ClCompile Include="..\src\generator_gemm_mma_microkernel.c" />

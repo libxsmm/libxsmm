@@ -13,6 +13,7 @@
 #include "generator_common_aarch64.h"
 #include "generator_gemm_common_aarch64.h"
 #include "generator_gemm_aarch64.h"
+#include "generator_gemm_aarch64_regblock.h"
 #include "generator_mateltwise_aarch64.h"
 #include "generator_mateltwise_transform_common.h"
 #include "generator_common.h"
@@ -869,6 +870,9 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_a64fx( libxsmm_generated_cod
   unsigned int l_flip_dot_src = 0;
   libxsmm_aarch64_sve_type l_compute_type = LIBXSMM_AARCH64_SVE_TYPE_S;
   unsigned int l_is_a_bf16_flat = (((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) == 0) && (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype ))) ? 1 : 0;
+  /* planner variant: A loads with vector offsets, B column addresses from the unchanged B pointer */
+  const unsigned int l_iaddr = ( (LIBXSMM_AARCH64_RB_LAYOUT_IADDR == i_micro_kernel_config->rb_layout) && (0 == l_is_a_bf16_flat) &&
+                                 ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_TRANS_B) == 0) ) ? 1 : 0;
 
   LIBXSMM_UNUSED(i_k_index);
 
@@ -1088,15 +1092,17 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_a64fx( libxsmm_generated_cod
                                             LIBXSMM_AARCH64_INSTR_SVE_LDR_Z_I_OFF,
                                             i_gp_reg_mapping->gp_reg_a,
                                             LIBXSMM_AARCH64_GP_REG_UNDEF,
-                                            0,
+                                            (0 != l_iaddr) ? (int)l_m : 0,
                                             1 + l_m_total_blocks * l_n + l_m,
                                             LIBXSMM_AARCH64_SVE_REG_UNDEF );
-      libxsmm_aarch64_instruction_alu_compute_imm12( io_generated_code,
-                                                     LIBXSMM_AARCH64_INSTR_GP_ADD_I,
-                                                     i_gp_reg_mapping->gp_reg_a,
-                                                     i_gp_reg_mapping->gp_reg_a,
-                                                     i_micro_kernel_config->vector_length * i_micro_kernel_config->datatype_size_in * l_k_pack_factor,
-                                                     0 );
+      if ( 0 == l_iaddr ) {
+        libxsmm_aarch64_instruction_alu_compute_imm12( io_generated_code,
+                                                       LIBXSMM_AARCH64_INSTR_GP_ADD_I,
+                                                       i_gp_reg_mapping->gp_reg_a,
+                                                       i_gp_reg_mapping->gp_reg_a,
+                                                       i_micro_kernel_config->vector_length * i_micro_kernel_config->datatype_size_in * l_k_pack_factor,
+                                                       0 );
+      }
     }
     /* remainder load on a */
     if ( l_m_blocks[1] > 0) {
@@ -1104,19 +1110,38 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_a64fx( libxsmm_generated_cod
                                             l_a_part_load_instr,
                                             i_gp_reg_mapping->gp_reg_a,
                                             LIBXSMM_AARCH64_GP_REG_UNDEF,
-                                            0,
+                                            (0 != l_iaddr) ? (int)l_m_blocks[0] : 0,
                                             1 + l_m_total_blocks * l_n + l_m_blocks[0],
                                             LIBXSMM_AARCH64_SVE_REG_P1 );
-      libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code,
-                                                     LIBXSMM_AARCH64_INSTR_GP_META_ADD,
-                                                     i_gp_reg_mapping->gp_reg_a,
-                                                     i_gp_reg_mapping->gp_reg_help_0,
-                                                     i_gp_reg_mapping->gp_reg_a,
-                                                     (long long)l_remainder_size * i_micro_kernel_config->datatype_size_in * l_k_pack_factor );
+      if ( 0 == l_iaddr ) {
+        libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code,
+                                                       LIBXSMM_AARCH64_INSTR_GP_META_ADD,
+                                                       i_gp_reg_mapping->gp_reg_a,
+                                                       i_gp_reg_mapping->gp_reg_help_0,
+                                                       i_gp_reg_mapping->gp_reg_a,
+                                                       (long long)l_remainder_size * i_micro_kernel_config->datatype_size_in * l_k_pack_factor );
+      }
     }
   }
 
   for ( l_n = 0; l_n < i_n_blocking; l_n++ ) {
+    if ( 0 != l_iaddr ) {
+      /* B column addresses from the unchanged B pointer (immediate offset or one add), no increment chain */
+      const long long l_b_off = (long long)l_n * l_b_stride;
+      const long long l_b_esize = ( LIBXSMM_AARCH64_INSTR_SVE_LD1RD_I_OFF == l_b_load_instr ) ? 8 : 4;
+      if ( (l_b_off <= 63 * l_b_esize) && (0 == (l_b_off % l_b_esize)) ) {
+        libxsmm_aarch64_instruction_sve_move( io_generated_code, l_b_load_instr, i_gp_reg_mapping->gp_reg_b, 0, (int)l_b_off, 0, 0 );
+      } else {
+        libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_ADD,
+                                                       i_gp_reg_mapping->gp_reg_b, LIBXSMM_AARCH64_GP_REG_X12, LIBXSMM_AARCH64_GP_REG_X12, l_b_off );
+        libxsmm_aarch64_instruction_sve_move( io_generated_code, l_b_load_instr, LIBXSMM_AARCH64_GP_REG_X12, 0, 0, 0, 0 );
+      }
+      if ( l_n == i_n_blocking - 1 ) {
+        libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_ADD,
+                                                       i_gp_reg_mapping->gp_reg_b, LIBXSMM_AARCH64_GP_REG_X12, i_gp_reg_mapping->gp_reg_b,
+                                                       (long long)l_k_pack_factor * i_micro_kernel_config->datatype_size_in );
+      }
+    } else {
     /* bcasts on b */
     libxsmm_aarch64_instruction_sve_move( io_generated_code,
                                           l_b_load_instr,
@@ -1142,6 +1167,7 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_a64fx( libxsmm_generated_cod
                                                      LIBXSMM_AARCH64_GP_REG_X12,
                                                      i_gp_reg_mapping->gp_reg_b,
                                                      l_b_next_k );
+    }
     }
 
     /* issue FMAs */
@@ -1217,6 +1243,78 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_a64fx( libxsmm_generated_cod
                                                        i_gp_reg_mapping->gp_reg_a,
                                                        0,
                                                        LIBXSMM_AARCH64_SHIFTMODE_LSL );
+  if ( 0 != l_iaddr ) {
+    /* the A loads used offsets: advance over the block */
+    libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_ADD,
+                                                   i_gp_reg_mapping->gp_reg_a, LIBXSMM_AARCH64_GP_REG_X12, i_gp_reg_mapping->gp_reg_a,
+                                                   ((long long)l_m_blocks[0] * i_micro_kernel_config->vector_length + l_remainder_size) *
+                                                   i_micro_kernel_config->datatype_size_in * l_k_pack_factor );
+  }
+}
+
+/* one column of B (8 bytes for LD1RD, 16 bytes for LD1RQD) addressed from the unchanged B pointer */
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_aarch64_mmla_load_b_col( libxsmm_generated_code* io_generated_code,
+                                                     unsigned int            i_instr,
+                                                     unsigned int            i_gp_reg_b,
+                                                     unsigned int            i_gp_reg_tmp,
+                                                     long long               i_offset,
+                                                     unsigned int            i_vec_reg ) {
+  const long long l_max = ( LIBXSMM_AARCH64_INSTR_SVE_LD1RD_I_OFF == i_instr ) ? 63 * 8 : 7 * 16;
+  const long long l_align = ( LIBXSMM_AARCH64_INSTR_SVE_LD1RD_I_OFF == i_instr ) ? 8 : 16;
+  if ( (i_offset <= l_max) && (0 == (i_offset % l_align)) ) {
+    libxsmm_aarch64_instruction_sve_move( io_generated_code, i_instr, i_gp_reg_b, 0, (int)i_offset, i_vec_reg, 0 );
+  } else {
+    libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_ADD,
+                                                   i_gp_reg_b, i_gp_reg_tmp, i_gp_reg_tmp, i_offset );
+    libxsmm_aarch64_instruction_sve_move( io_generated_code, i_instr, i_gp_reg_tmp, 0, 0, i_vec_reg, 0 );
+  }
+}
+
+/* B of the MMLA kernel without pointer increment chains: column pairs interleaved per 128-bit segment,
+   two K blocks from one 16-byte load per column (TRN1/TRN2), then B advances by the K blocks */
+LIBXSMM_API_INTERN
+void libxsmm_generator_gemm_aarch64_mmla_load_b_iaddr( libxsmm_generated_code*       io_generated_code,
+                                                       const libxsmm_gp_reg_mapping* i_gp_reg_mapping,
+                                                       unsigned int                  i_n_blocking,
+                                                       unsigned int                  i_k_blocks,
+                                                       long long                     i_b_stride,
+                                                       const unsigned int*           i_vr_b,
+                                                       const unsigned int*           i_vr_tmp ) {
+  const unsigned int l_instr = ( i_k_blocks > 1 ) ? LIBXSMM_AARCH64_INSTR_SVE_LD1RQD_I_OFF : LIBXSMM_AARCH64_INSTR_SVE_LD1RD_I_OFF;
+  const unsigned int l_n_pairs = (i_n_blocking + 1) / 2;
+  unsigned int l_n;
+  for ( l_n = 0; l_n < l_n_pairs; l_n++ ) {
+    libxsmm_generator_gemm_aarch64_mmla_load_b_col( io_generated_code, l_instr, i_gp_reg_mapping->gp_reg_b, LIBXSMM_AARCH64_GP_REG_X12,
+                                                    (long long)(2 * l_n) * i_b_stride, i_vr_tmp[0] );
+    if ( 2 * l_n + 1 < i_n_blocking ) {
+      libxsmm_generator_gemm_aarch64_mmla_load_b_col( io_generated_code, l_instr, i_gp_reg_mapping->gp_reg_b, LIBXSMM_AARCH64_GP_REG_X15,
+                                                      (long long)(2 * l_n + 1) * i_b_stride, i_vr_tmp[1] );
+    } else {
+      libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_EOR_V,
+                                               i_vr_tmp[1], i_vr_tmp[1], 0, i_vr_tmp[1], 0, LIBXSMM_AARCH64_SVE_TYPE_S );
+    }
+    if ( i_k_blocks > 1 ) {
+      libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_TRN1_V, i_vr_tmp[0], i_vr_tmp[1], 0,
+                                               i_vr_b[2 * l_n], LIBXSMM_AARCH64_SVE_REG_UNDEF, LIBXSMM_AARCH64_SVE_TYPE_D );
+      libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_TRN2_V, i_vr_tmp[0], i_vr_tmp[1], 0,
+                                               i_vr_b[2 * l_n + 1], LIBXSMM_AARCH64_SVE_REG_UNDEF, LIBXSMM_AARCH64_SVE_TYPE_D );
+    } else {
+      libxsmm_aarch64_instruction_sve_compute( io_generated_code, LIBXSMM_AARCH64_INSTR_SVE_ZIP1_V, i_vr_tmp[0], i_vr_tmp[1], 0,
+                                               i_vr_b[2 * l_n], LIBXSMM_AARCH64_SVE_REG_UNDEF, LIBXSMM_AARCH64_SVE_TYPE_D );
+    }
+  }
+  libxsmm_aarch64_instruction_alu_compute_imm12( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_ADD_I,
+                                                 i_gp_reg_mapping->gp_reg_b, i_gp_reg_mapping->gp_reg_b, 8 * i_k_blocks, 0 );
+}
+
+LIBXSMM_API_INTERN
+unsigned int libxsmm_generator_gemm_aarch64_bfmmla_iaddr( unsigned int i_arch ) {
+  /* Neoverse V2 erratum 4442141 (BFMMLA consumes corrupted registers unless firmware sets CPUACTLR3_EL1[23]): Grace (r0p0)
+     fails in 1 of 8 calls with independent B loads, 1 in 20k-200k with the historic chains; Graviton4 (r0p1) is clean */
+  const unsigned int l_midr = libxsmm_cpuid_arm_midr();
+  return ( (i_arch == LIBXSMM_AARCH64_SVE256) || (i_arch == LIBXSMM_AARCH64_NEOV1) ||
+           (((i_arch == LIBXSMM_AARCH64_SVE128) || (i_arch == LIBXSMM_AARCH64_NEOV2)) && (0 != l_midr) && (0x410FD4F0 != l_midr)) ) ? 1 : 0;
 }
 
 LIBXSMM_API_INTERN
@@ -1249,7 +1347,7 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
   unsigned int l_pr_masked_a = 3;
 
   /* vector registers holding B's values in MMLA form */
-  unsigned int l_vr_b[6] = {0, 1, 2, 3, 4, 5};
+  unsigned int l_vr_b[14] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13};
 
   /* vector registers used as scratch for zips */
   unsigned int l_vr_zip[2] = {6, 7};
@@ -1257,8 +1355,12 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
   /* vector registers holding A's values */
   unsigned int l_vr_a[2] = {6, 7};
 
-  /* vector registers holding C's values */
-  unsigned int l_vr_c[24] = {8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
+  /* accumulator of A register pair m and column pair n: l_c_base + l_c_stride * n + 2 * m (historic map: 8, 8) */
+  unsigned int l_c_base = 8, l_c_stride = 8;
+
+  unsigned int l_iaddr = 0;
+  unsigned int l_gpr_a = 0;
+  int l_a_off = 0;
 
   /* flips the src registers in the MMLA instructions; require for signed-unsigned / unsigned-signed i8 switch */
   char l_flip_mmla_src = 0;
@@ -1270,9 +1372,6 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
 
   LIBXSMM_UNUSED(i_k_index);
 
-  for (l_n = 0; l_n < 6; l_n++) {
-    l_vr_b[l_n] = l_n;
-  }
   if((io_generated_code->arch == LIBXSMM_AARCH64_SVE256) || (io_generated_code->arch == LIBXSMM_AARCH64_NEOV1) ){
     l_m_blocks = i_m_blocking / 8;
     l_m_blocks_remainder = (i_m_blocking % 8 == 0) ? 0 : 1;
@@ -1283,6 +1382,19 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
     l_m_remainder = i_m_blocking % 4;
   }
   l_n_blocks = (i_n_blocking + 1) / 2;
+  libxsmm_generator_mmla_c_regs_aarch64_sve( i_micro_kernel_config, l_m_blocks + l_m_blocks_remainder, l_n_blocks, &l_c_base, &l_c_stride );
+  if ( 8 != l_c_base ) {
+    /* packed map: B in 0..2*pairs-1, A (zip scratch) right below the accumulators */
+    l_vr_a[0] = l_vr_zip[0] = l_c_base - 2;
+    l_vr_a[1] = l_vr_zip[1] = l_c_base - 1;
+  }
+  /* planner's code: A with MUL VL offsets (two vectors per unit, at most 4 units), B from the unchanged pointer */
+  if ( (LIBXSMM_AARCH64_RB_LAYOUT_MMLA_PACK == i_micro_kernel_config->rb_layout) && (0 == l_b_vnnit) &&
+       (l_m_blocks + l_m_blocks_remainder <= 4) &&
+       ((LIBXSMM_DATATYPE_BF16 != LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ||
+        (0 != libxsmm_generator_gemm_aarch64_bfmmla_iaddr( io_generated_code->arch ))) ) {
+    l_iaddr = 1;
+  }
 
   if ( LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) ) {
     l_instr_mmla = LIBXSMM_AARCH64_INSTR_SVE_BFMMLA_V;
@@ -1314,8 +1426,16 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
     return;
   }
 
+  if ( 0 != l_iaddr ) {
+    libxsmm_generator_gemm_aarch64_mmla_load_b_iaddr( io_generated_code, i_gp_reg_mapping, i_n_blocking, l_k_blocks, l_b_stride, l_vr_b, l_vr_zip );
+    if ( l_k_blocks > 1 ) {
+      libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_ADD, i_gp_reg_mapping->gp_reg_a,
+                                                     LIBXSMM_AARCH64_GP_REG_X14, LIBXSMM_AARCH64_GP_REG_X14, (long long)i_xgemm_desc->lda * 8 );
+    }
+  }
+
   /* load B */
-  if (l_k_blocks > 1) {
+  if ( (0 == l_iaddr) && (l_k_blocks > 1) ) {
     if (l_b_vnnit > 0) {
       libxsmm_aarch64_instruction_alu_compute_imm12( io_generated_code,
                                                      LIBXSMM_AARCH64_INSTR_GP_ADD_I,
@@ -1333,7 +1453,7 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
     }
   }
 
-  for ( l_n = 0; l_n < l_n_blocks; l_n++ ) {
+  for ( l_n = 0; (0 == l_iaddr) && (l_n < l_n_blocks); l_n++ ) {
     /* load k */
     if (l_b_vnnit > 0) {
       if ((i_n_blocking % 2 == 1) && (l_n == l_n_blocks-1)) {
@@ -1516,63 +1636,69 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
 
   for ( l_k = 0; l_k < l_k_blocks; l_k++ ) {
     for ( l_m = 0; l_m < l_m_blocks + l_m_blocks_remainder; l_m++ ) {
+      l_gpr_a = ( (0 != l_iaddr) && (l_k > 0) ) ? LIBXSMM_AARCH64_GP_REG_X14 : i_gp_reg_mapping->gp_reg_a;
+      l_a_off = ( 0 != l_iaddr ) ? (int)(2 * l_m) : 0;
       /* load A */
       if ((l_m <= l_m_blocks - 1) && (l_m_blocks > 0)) {
         libxsmm_aarch64_instruction_sve_move( io_generated_code,
                                               LIBXSMM_AARCH64_INSTR_SVE_LD1D_I_OFF,
-                                              i_gp_reg_mapping->gp_reg_a,
+                                              l_gpr_a,
                                               0,
-                                              0, /* TODO (MMLA): defaults to mul vl offset, function encoding? */
+                                              l_a_off, /* TODO (MMLA): defaults to mul vl offset, function encoding? */
                                               l_vr_a[0],
                                               l_pr_all );
 
         libxsmm_aarch64_instruction_sve_move( io_generated_code,
                                               LIBXSMM_AARCH64_INSTR_SVE_LD1D_I_OFF,
-                                              i_gp_reg_mapping->gp_reg_a,
+                                              l_gpr_a,
                                               0,
-                                              1, /* TODO (MMLA): defaults to mul vl offset, function encoding? */
+                                              l_a_off + 1, /* TODO (MMLA): defaults to mul vl offset, function encoding? */
                                               l_vr_a[1],
                                               l_pr_all );
 
-        libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code,
-                                                       LIBXSMM_AARCH64_INSTR_GP_META_ADD,
-                                                       i_gp_reg_mapping->gp_reg_a,
-                                                       i_gp_reg_mapping->gp_reg_help_0,
-                                                       i_gp_reg_mapping->gp_reg_a,
-                                                       l_a_stride );
+        if ( 0 == l_iaddr ) {
+          libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code,
+                                                         LIBXSMM_AARCH64_INSTR_GP_META_ADD,
+                                                         i_gp_reg_mapping->gp_reg_a,
+                                                         i_gp_reg_mapping->gp_reg_help_0,
+                                                         i_gp_reg_mapping->gp_reg_a,
+                                                         l_a_stride );
+        }
       } else {
         if (l_m_remainder >= (((io_generated_code->arch == LIBXSMM_AARCH64_SVE256) || (io_generated_code->arch == LIBXSMM_AARCH64_NEOV1)) ? 4 : 2)) {
           libxsmm_aarch64_instruction_sve_move( io_generated_code,
                                                 LIBXSMM_AARCH64_INSTR_SVE_LD1D_I_OFF,
-                                                i_gp_reg_mapping->gp_reg_a,
+                                                l_gpr_a,
                                                 0,
-                                                0, /* TODO (MMLA): defaults to mul vl offset, function encoding? */
+                                                l_a_off, /* TODO (MMLA): defaults to mul vl offset, function encoding? */
                                                 l_vr_a[0],
                                                 l_pr_all );
           if (l_m_remainder > (((io_generated_code->arch == LIBXSMM_AARCH64_SVE256) || (io_generated_code->arch == LIBXSMM_AARCH64_NEOV1)) ? 4 : 2)) {
             libxsmm_aarch64_instruction_sve_move( io_generated_code,
                                                   LIBXSMM_AARCH64_INSTR_SVE_LD1D_I_OFF,
-                                                  i_gp_reg_mapping->gp_reg_a,
+                                                  l_gpr_a,
                                                   0,
-                                                  1, /* TODO (MMLA): defaults to mul vl offset, function encoding? */
+                                                  l_a_off + 1, /* TODO (MMLA): defaults to mul vl offset, function encoding? */
                                                   l_vr_a[1],
                                                   l_pr_masked_a );
           }
         } else {
           libxsmm_aarch64_instruction_sve_move( io_generated_code,
                                                 LIBXSMM_AARCH64_INSTR_SVE_LD1D_I_OFF,
-                                                i_gp_reg_mapping->gp_reg_a,
+                                                l_gpr_a,
                                                 0,
-                                                0, /* TODO (MMLA): defaults to mul vl offset, function encoding? */
+                                                l_a_off, /* TODO (MMLA): defaults to mul vl offset, function encoding? */
                                                 l_vr_a[0],
                                                 l_pr_masked_a );
         }
-        libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code,
-                                                       LIBXSMM_AARCH64_INSTR_GP_META_ADD,
-                                                       i_gp_reg_mapping->gp_reg_a,
-                                                       i_gp_reg_mapping->gp_reg_help_0,
-                                                       i_gp_reg_mapping->gp_reg_a,
-                                                       (long long)l_m_remainder * 8 );
+        if ( 0 == l_iaddr ) {
+          libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code,
+                                                         LIBXSMM_AARCH64_INSTR_GP_META_ADD,
+                                                         i_gp_reg_mapping->gp_reg_a,
+                                                         i_gp_reg_mapping->gp_reg_help_0,
+                                                         i_gp_reg_mapping->gp_reg_a,
+                                                         (long long)l_m_remainder * 8 );
+        }
       }
 
       /* MMLA compute */
@@ -1582,7 +1708,7 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
                                                  (l_flip_mmla_src == 0 ) ? l_vr_b[2*l_n+l_k] : l_vr_a[0],
                                                  (l_flip_mmla_src == 0 ) ? l_vr_a[0]         : l_vr_b[2*l_n+l_k],
                                                  0,
-                                                 l_vr_c[8*l_n + 2*l_m],
+                                                 l_c_base + l_c_stride*l_n + 2*l_m,
                                                  LIBXSMM_AARCH64_SVE_REG_UNDEF,
                                                  (libxsmm_aarch64_sve_type)0 );
         if (((l_m <= l_m_blocks - 1) && (l_m_blocks > 0))  || (l_m_remainder > (((io_generated_code->arch == LIBXSMM_AARCH64_SVE256) || (io_generated_code->arch == LIBXSMM_AARCH64_NEOV1)) ? 4 : 2))) {
@@ -1591,13 +1717,13 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
                                                    (l_flip_mmla_src == 0 ) ? l_vr_b[2*l_n+l_k] : l_vr_a[1],
                                                    (l_flip_mmla_src == 0 ) ? l_vr_a[1]         : l_vr_b[2*l_n+l_k],
                                                    0,
-                                                   l_vr_c[8*l_n + 2*l_m + 1],
+                                                   l_c_base + l_c_stride*l_n + 2*l_m + 1,
                                                    LIBXSMM_AARCH64_SVE_REG_UNDEF,
                                                    (libxsmm_aarch64_sve_type)0 );
         }
       }
     }
-    if ( i_m_blocking != i_xgemm_desc->lda ) {
+    if ( (0 == l_iaddr) && (i_m_blocking != i_xgemm_desc->lda) ) {
       /* each per-instruction matrix has 16 bytes (*16) and two rows (/2); thus scale by 8 */
       libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code,
                                                      LIBXSMM_AARCH64_INSTR_GP_META_ADD,
@@ -1606,6 +1732,11 @@ void libxsmm_generator_gemm_aarch64_microkernel_sve_mmla( libxsmm_generated_code
                                                      i_gp_reg_mapping->gp_reg_a,
                                                      ((long long)i_xgemm_desc->lda - i_m_blocking)*8 );
     }
+  }
+  if ( 0 != l_iaddr ) {
+    libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_ADD, i_gp_reg_mapping->gp_reg_a,
+                                                   i_gp_reg_mapping->gp_reg_help_0, i_gp_reg_mapping->gp_reg_a,
+                                                   (long long)l_k_blocks * i_xgemm_desc->lda * 8 );
   }
 }
 
@@ -1689,11 +1820,23 @@ void libxsmm_generator_gemm_aarch64_microkernel_asimd_i8dot( libxsmm_generated_c
     }
   }
 
-  /* walk the B columns (ld in help_2), each k-quad broadcast to all lanes */
-  libxsmm_aarch64_instruction_alu_compute_imm12( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_ADD_I,
-                                                 i_gp_reg_mapping->gp_reg_b, i_gp_reg_mapping->gp_reg_help_1, 0, 0 );
+  /* walk the B columns (ld in help_2), each k-quad broadcast to all lanes; planner variant: every column address
+     from the unchanged B pointer instead of a post-increment chain */
+  if ( LIBXSMM_AARCH64_RB_LAYOUT_IADDR != i_micro_kernel_config->rb_layout ) {
+    libxsmm_aarch64_instruction_alu_compute_imm12( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_ADD_I,
+                                                   i_gp_reg_mapping->gp_reg_b, i_gp_reg_mapping->gp_reg_help_1, 0, 0 );
+  }
   for ( l_n = 0; l_n < i_n_blocking; l_n++ ) {
-    if ( l_n + 1 < i_n_blocking ) {
+    if ( LIBXSMM_AARCH64_RB_LAYOUT_IADDR == i_micro_kernel_config->rb_layout ) {
+      if ( 0 != l_n ) {
+        libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_ADD, i_gp_reg_mapping->gp_reg_b,
+                                                       i_gp_reg_mapping->gp_reg_help_1, i_gp_reg_mapping->gp_reg_help_1,
+                                                       (long long)l_n * i_xgemm_desc->ldb * i_micro_kernel_config->datatype_size_in );
+      }
+      libxsmm_aarch64_instruction_asimd_struct_r_move( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_LD1R,
+                                                       (0 != l_n) ? i_gp_reg_mapping->gp_reg_help_1 : i_gp_reg_mapping->gp_reg_b,
+                                                       LIBXSMM_AARCH64_GP_REG_UNDEF, l_vr_b, LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
+    } else if ( l_n + 1 < i_n_blocking ) {
       libxsmm_aarch64_instruction_asimd_struct_r_move( io_generated_code, LIBXSMM_AARCH64_INSTR_ASIMD_LD1R_R_POST,
                                                        i_gp_reg_mapping->gp_reg_help_1, i_gp_reg_mapping->gp_reg_help_2, l_vr_b,
                                                        LIBXSMM_AARCH64_ASIMD_TUPLETYPE_4S );
@@ -1981,9 +2124,12 @@ void libxsmm_generator_gemm_aarch64_kernel( libxsmm_generated_code*        io_ge
   libxsmm_gp_reg_mapping l_gp_reg_mapping;
   unsigned int l_n_n[2]     = {0,0};       /* blocking sizes for blocks */
   unsigned int l_n_N[2]     = {0,0};       /* size of blocks */
-  unsigned int l_n_count    = 0;          /* array counter for blocking arrays */
-  unsigned int l_n_done     = 0;           /* progress tracker */
-  unsigned int l_n_done_old = 0;
+  libxsmm_aarch64_rb_plan l_rb_plan;       /* register blocking: N passes with M segments */
+  unsigned int l_rb_err = 0;
+  unsigned int l_rb_row = 0, l_rb_col = 0; /* rows/columns A, B and C are advanced by after a pass */
+  unsigned int l_pass_idx = 0;
+  /* core model of the register blocking planner: arch before the F32/F64 rewrite below */
+  const unsigned int l_model_arch = io_generated_code->arch;
   unsigned int a_vnni_factor  = 1;
   unsigned int l_ldc_saved = 0;
   unsigned int l_is_i8f32_gemm  = ( (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) && (LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ))) ? 1 : 0;
@@ -2281,54 +2427,49 @@ void libxsmm_generator_gemm_aarch64_kernel( libxsmm_generated_code*        io_ge
 
   /* calling gemm kernel with the modified pointer to the first matrix (now trans_a on the stack) should go here */
 
-  /* apply n_blocking */
-  while (l_n_done != (unsigned int)l_xgemm_desc_opa->n) {
-    unsigned int l_n_blocking = l_n_n[l_n_count];
-    unsigned int l_m_done = 0;
-    unsigned int l_m_done_old = 0;
-    unsigned int l_m_blocking = 0;
+  /* register blocking plan: N passes, each with M segments (historic blocking or the planner's) */
+  if ( l_use_mmla ) {
+    if ( (LIBXSMM_GEMM_GETENUM_A_UNSIGNED(i_xgemm_desc->datatype) > 0) && (LIBXSMM_GEMM_GETENUM_B_UNSIGNED(i_xgemm_desc->datatype) == 0) ) {
+      l_mmla_zip_row_major = 1;
+    }
+  }
+  l_rb_err = libxsmm_generator_gemm_aarch64_rb_plan_create( io_generated_code, &l_micro_kernel_config, i_xgemm_desc, l_xgemm_desc_opa,
+                                                            l_n_N, l_n_n, l_use_mmla, l_model_arch, &l_rb_plan );
+  if ( 0 != l_rb_err ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, l_rb_err );
+    return;
+  }
+  libxsmm_generator_gemm_aarch64_rb_plan_print( &l_rb_plan, i_xgemm_desc, io_generated_code->arch );
 
-    /* advance N */
-    l_n_done_old = l_n_done;
-    l_n_done += l_n_N[l_n_count];
-    l_n_count++;
+  for ( l_pass_idx = 0; l_pass_idx < l_rb_plan.n_pass; ++l_pass_idx ) {
+    const libxsmm_aarch64_rb_npass *const l_pass = &(l_rb_plan.pass[l_pass_idx]);
+    const unsigned int l_n_blocking = l_pass->n_block;
+    const unsigned int l_pass_row = ( 0 < l_pass->n_mseg ) ? l_pass->mseg[0].m_off : 0;
+    unsigned int l_pass_m = 0;
+    unsigned int l_seg_idx;
+    for ( l_seg_idx = 0; l_seg_idx < l_pass->n_mseg; ++l_seg_idx ) {
+      l_pass_m += l_pass->mseg[l_seg_idx].m_range;
+    }
+
+    /* a pass of the planner starts at its own rows and columns (historic passes start where the previous one ended) */
+    libxsmm_generator_gemm_aarch64_rb_move_ptrs( io_generated_code, &l_gp_reg_mapping, &l_micro_kernel_config, l_xgemm_desc_opa, a_vnni_factor,
+                                                 (int)l_pass_row - (int)l_rb_row, (int)l_pass->n_off - (int)l_rb_col );
 
     /* open N loop */
     libxsmm_generator_loop_header_aarch64( io_generated_code, &l_loop_label_tracker,
-                                                l_gp_reg_mapping.gp_reg_nloop, l_n_done - l_n_done_old );
+                                                l_gp_reg_mapping.gp_reg_nloop, l_pass->n_range );
 
-    /* define the micro kernel code gen properties, especially m-blocking affects the vector instruction length */
-    l_m_blocking = libxsmm_generator_gemm_aarch64_get_initial_m_blocking( &l_micro_kernel_config, i_xgemm_desc, io_generated_code->arch );
-
-    /* TODO (MMLA): remove, hardcoded */
-    if ( l_use_mmla ) {
-
-      if ( io_generated_code->arch <= LIBXSMM_AARCH64_NEOV2 || io_generated_code->arch == LIBXSMM_AARCH64_APPL_M4 ) {
-        l_m_blocking = 16;
-      }
-      else {
-        l_m_blocking = 32; /* TODO (MMLA): only 256bit */
-      }
-      if ( (LIBXSMM_GEMM_GETENUM_A_UNSIGNED(i_xgemm_desc->datatype) > 0) && (LIBXSMM_GEMM_GETENUM_B_UNSIGNED(i_xgemm_desc->datatype) == 0) ) {
-        l_mmla_zip_row_major = 1;
-      }
-    }
+    /* configuration as the historic M blocking (re)initialized it: original descriptor before the first M segment */
+    libxsmm_generator_gemm_init_micro_kernel_config_aarch64( &l_micro_kernel_config, io_generated_code->arch, i_xgemm_desc );
 
     /* apply m_blocking */
-    while (l_m_done != (unsigned int)l_xgemm_desc_opa->m) {
-      if ( l_m_blocking == 0 ) {
-        LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_M_BLOCK );
-        return;
-      }
-      l_m_done_old = l_m_done;
-      LIBXSMM_ASSERT(0 != l_m_blocking);
-      /* coverity[divide_by_zero] */
-      l_m_done = l_m_done + (((l_xgemm_desc_opa->m - l_m_done_old) / l_m_blocking) * l_m_blocking);
-
-      if ( (l_m_done != l_m_done_old) && (l_m_done > 0) ) {
+    for ( l_seg_idx = 0; l_seg_idx < l_pass->n_mseg; ++l_seg_idx ) {
+      const unsigned int l_m_blocking = l_pass->mseg[l_seg_idx].m_block;
+      l_micro_kernel_config.rb_layout = l_pass->mseg[l_seg_idx].layout;
+      {
         /* open M loop */
         libxsmm_generator_loop_header_aarch64( io_generated_code, &l_loop_label_tracker,
-                                               l_gp_reg_mapping.gp_reg_mloop, l_m_done - l_m_done_old );
+                                               l_gp_reg_mapping.gp_reg_mloop, l_pass->mseg[l_seg_idx].m_range );
         /* load block of C */
         if ( io_generated_code->arch == LIBXSMM_AARCH64_V81 || io_generated_code->arch == LIBXSMM_AARCH64_V82 || io_generated_code->arch == LIBXSMM_AARCH64_APPL_M1 || io_generated_code->arch == LIBXSMM_AARCH64_APPL_M4 ) {
           /* TODO: MMLA */
@@ -2603,21 +2744,21 @@ void libxsmm_generator_gemm_aarch64_kernel( libxsmm_generated_code*        io_ge
                                                l_gp_reg_mapping.gp_reg_mloop, l_m_blocking );
       }
 
-      /* switch to next smaller m_blocking */
-      l_m_blocking = libxsmm_generator_gemm_aarch64_update_m_blocking( &l_micro_kernel_config, l_xgemm_desc_opa, io_generated_code->arch, l_m_blocking );
+      /* the historic M blocking re-initialized the configuration (with the op(A) descriptor) after every segment */
+      libxsmm_generator_gemm_init_micro_kernel_config_aarch64( &l_micro_kernel_config, io_generated_code->arch, l_xgemm_desc_opa );
     }
     /* reset C pointer */
     libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_ADD,
                                                    l_gp_reg_mapping.gp_reg_c, l_gp_reg_mapping.gp_reg_help_2, l_gp_reg_mapping.gp_reg_c,
                                                    ((long long)l_n_blocking * l_xgemm_desc_opa->ldc * l_micro_kernel_config.datatype_size_out) -
-                                                   ((long long)l_xgemm_desc_opa->m * l_micro_kernel_config.datatype_size_out) );
+                                                   ((long long)l_pass_m * l_micro_kernel_config.datatype_size_out) );
 
     /* Adjust relu bitmask pointer */
     if ((l_micro_kernel_config.fused_relu == 1) && (l_micro_kernel_config.overwrite_C == 1) ) {
       libxsmm_generator_gemm_getval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_OUTPUT_PTR, l_gp_reg_mapping.gp_reg_help_1);
       libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_ADD,
                                                      l_gp_reg_mapping.gp_reg_help_1, l_gp_reg_mapping.gp_reg_help_2, l_gp_reg_mapping.gp_reg_help_1,
-                                                     (((long long)l_n_blocking*i_xgemm_desc->ldcp)/8) - (((long long)l_xgemm_desc_opa->m+7)/8));
+                                                     (((long long)l_n_blocking*i_xgemm_desc->ldcp)/8) - (((long long)l_pass_m+7)/8));
       libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_OUTPUT_PTR, l_gp_reg_mapping.gp_reg_help_2, l_gp_reg_mapping.gp_reg_help_1);
     }
 
@@ -2626,7 +2767,7 @@ void libxsmm_generator_gemm_aarch64_kernel( libxsmm_generated_code*        io_ge
       libxsmm_generator_gemm_getval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_BIAS_PTR, l_gp_reg_mapping.gp_reg_help_1);
       libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_SUB,
                                                      l_gp_reg_mapping.gp_reg_help_1, l_gp_reg_mapping.gp_reg_help_2, l_gp_reg_mapping.gp_reg_help_1,
-                                                     (long long)l_xgemm_desc_opa->m * LIBXSMM_TYPESIZE(l_micro_kernel_config.colbias_dtype) );
+                                                     (long long)l_pass_m * LIBXSMM_TYPESIZE(l_micro_kernel_config.colbias_dtype) );
       libxsmm_generator_gemm_setval_stack_var_aarch64( io_generated_code, LIBXSMM_GEMM_STACK_VAR_ELT_BIAS_PTR, l_gp_reg_mapping.gp_reg_help_2, l_gp_reg_mapping.gp_reg_help_1);
     }
 
@@ -2655,7 +2796,7 @@ void libxsmm_generator_gemm_aarch64_kernel( libxsmm_generated_code*        io_ge
     /* TODO (MMLA): hardcoded MMLA fix */
     libxsmm_aarch64_instruction_alu_compute_imm64( io_generated_code, LIBXSMM_AARCH64_INSTR_GP_META_SUB,
                                                    l_gp_reg_mapping.gp_reg_a, l_gp_reg_mapping.gp_reg_help_0, l_gp_reg_mapping.gp_reg_a,
-                                                   (long long)l_xgemm_desc_opa->m*l_micro_kernel_config.datatype_size_in*a_vnni_factor );
+                                                   (long long)l_pass_m*l_micro_kernel_config.datatype_size_in*a_vnni_factor );
 
     /* advance B pointer */
     if ( (l_xgemm_desc_opa->flags & LIBXSMM_GEMM_FLAG_TRANS_B) > 0 &&  (l_xgemm_desc_opa->flags & LIBXSMM_GEMM_FLAG_VNNI_B) == 0 ) {
@@ -2694,6 +2835,8 @@ void libxsmm_generator_gemm_aarch64_kernel( libxsmm_generated_code*        io_ge
     /* close N loop */
     libxsmm_generator_loop_footer_aarch64( io_generated_code, &l_loop_label_tracker,
                                                 l_gp_reg_mapping.gp_reg_nloop, l_n_blocking );
+    l_rb_row = l_pass_row;
+    l_rb_col = l_pass->n_off + l_pass->n_range;
   }
 
   /* In this case we vnni-format C from scratch */

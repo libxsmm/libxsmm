@@ -60,6 +60,72 @@ int main(int argc, char* argv[]) {
   size_t ia, id, im, in, ik; int iv;
 
   libxsmm_init();
+  if (2 < argc && 0 == strcmp(argv[2], "a64")) {
+    /* AArch64 archs (any host; BFDOT/I8DOT kernels only on an AArch64 host with LIBXSMM_AARCH64_USE_BFDOT/_I8DOT) */
+#   define VA LIBXSMM_GEMM_FLAG_VNNI_A
+    static const arch_t a64archs[] = {
+      {"arm_v81", LIBXSMM_AARCH64_V81}, {"arm_v82", LIBXSMM_AARCH64_V82}, {"appl_m1", LIBXSMM_AARCH64_APPL_M1},
+      {"sve128", LIBXSMM_AARCH64_SVE128}, {"neov2", LIBXSMM_AARCH64_NEOV2}, {"sve256", LIBXSMM_AARCH64_SVE256},
+      {"neov1", LIBXSMM_AARCH64_NEOV1}, {"sve512", LIBXSMM_AARCH64_SVE512}, {"a64fx", LIBXSMM_AARCH64_A64FX},
+      {"appl_m4", LIBXSMM_AARCH64_APPL_M4} };
+    static const xdtype_t a64dtypes[] = {
+      {"f32", LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, 0, 1},
+      {"f64", LIBXSMM_DATATYPE_F64, LIBXSMM_DATATYPE_F64, LIBXSMM_DATATYPE_F64, LIBXSMM_DATATYPE_F64, 0, 1},
+      {"bf16v", LIBXSMM_DATATYPE_BF16, LIBXSMM_DATATYPE_BF16, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, VA, 4},
+      {"bf16vb", LIBXSMM_DATATYPE_BF16, LIBXSMM_DATATYPE_BF16, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_BF16, VA, 4},
+      {"bf16", LIBXSMM_DATATYPE_BF16, LIBXSMM_DATATYPE_BF16, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, 0, 1},
+      {"i8i8v", LIBXSMM_DATATYPE_I8, LIBXSMM_DATATYPE_I8, LIBXSMM_DATATYPE_I32, LIBXSMM_DATATYPE_I32, VA, 8},
+      {"u8i8v", LIBXSMM_DATATYPE_U8, LIBXSMM_DATATYPE_I8, LIBXSMM_DATATYPE_I32, LIBXSMM_DATATYPE_I32, VA, 8},
+      {"i8i8vf", LIBXSMM_DATATYPE_I8, LIBXSMM_DATATYPE_I8, LIBXSMM_DATATYPE_I32, LIBXSMM_DATATYPE_F32, VA, 8} };
+#   undef VA
+    static const int ams[] = { 1, 2, 3, 4, 5, 7, 8, 9, 12, 15, 16, 17, 20, 24, 31, 32, 33, 40, 48, 63, 64, 65, 72, 80, 96, 100 };
+    static const int ans[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 13, 15, 16, 28, 30, 31 };
+    static const int aks[] = { 1, 2, 3, 4, 8, 16, 23, 24, 26, 32, 64 };
+    for (ia = 0; ia < sizeof(a64archs)/sizeof(*a64archs); ++ia) {
+      if (NULL != filter && NULL == strstr(filter, a64archs[ia].name)) continue;
+      for (id = 0; id < sizeof(a64dtypes)/sizeof(*a64dtypes); ++id) {
+        for (iv = 0; iv < nvariants; ++iv) {
+          for (im = 0; im < sizeof(ams)/sizeof(*ams); ++im) {
+            for (in = 0; in < sizeof(ans)/sizeof(*ans); ++in) {
+              for (ik = 0; ik < sizeof(aks)/sizeof(*aks); ++ik) {
+                const xdtype_t* dt = a64dtypes + id;
+                const int m = ams[im], n = ans[in], k = aks[ik];
+                const int ta = (1 == iv), tb = (2 == iv);
+                int flags = LIBXSMM_GEMM_FLAGS(ta ? 'T' : 'N', tb ? 'T' : 'N') | dt->flags | LIBXSMM_GEMM_FLAG_USE_XGEMM_ABI;
+                libxsmm_descriptor_blob blob;
+                libxsmm_gemm_descriptor* desc;
+                libxsmm_generated_code gc;
+                if (0 != (k % dt->kmul)) continue;
+                if (0 != ta && 0 != (dt->flags & LIBXSMM_GEMM_FLAG_VNNI_A)) continue;
+                if (3 == iv) flags |= LIBXSMM_GEMM_FLAG_BETA_0;
+                if (4 == iv) flags |= LIBXSMM_GEMM_FLAG_BATCH_REDUCE_STRIDE;
+                if (5 == iv) flags |= LIBXSMM_GEMM_FLAG_BATCH_REDUCE_ADDRESS;
+                if (6 == iv) flags |= LIBXSMM_GEMM_FLAG_BATCH_REDUCE_OFFSET;
+                desc = libxsmm_gemm_descriptor_init(&blob, dt->a, dt->b, dt->comp, dt->c, m, n, k,
+                  ta ? k : m, tb ? n : k, m, flags, LIBXSMM_GEMM_PREFETCH_NONE);
+                if (NULL == desc) { printf("%s %s v%i %i %i %i desc-fail\n", a64archs[ia].name, dt->name, iv, m, n, k); continue; }
+                if (4 == iv) { desc->c1 = (long long)m * k * 4; desc->c2 = (long long)k * n * 4; }
+                memset(&gc, 0, sizeof(gc));
+                gc.generated_code = buf; gc.buffer_size = BUF_SIZE; gc.code_type = 2; gc.arch = a64archs[ia].id;
+                signal(SIGFPE, on_trap); signal(SIGSEGV, on_trap);
+                if (0 != sigsetjmp(s_trap, 1)) {
+                  printf("%s %s v%i %i %i %i crash\n", a64archs[ia].name, dt->name, iv, m, n, k);
+                  continue;
+                }
+                libxsmm_generator_gemm_kernel(&gc, desc);
+                printf("%s %s v%i %i %i %i err=%u size=%u+%u hash=%016llx\n", a64archs[ia].name, dt->name, iv, m, n, k,
+                  gc.last_error, gc.code_size, gc.data_size,
+                  (0 == gc.last_error) ? fnv1a(buf, (size_t)gc.code_size + gc.data_size) : 0ULL);
+              }
+            }
+          }
+        }
+      }
+    }
+    free(buf);
+    libxsmm_finalize();
+    return EXIT_SUCCESS;
+  }
   if (2 < argc && 0 == strcmp(argv[2], "allprec")) {
     /* every A/B/C type tuple of the x86 SIMD kernels (AMX/ACE archs included), fewer shapes */
 #   define VA LIBXSMM_GEMM_FLAG_VNNI_A

@@ -19,6 +19,11 @@ ROOT=${HERE}/..
 # TODO: map to CI-provider (abstract environment)
 source "${ROOTENV}/buildkite.env" ""
 
+# su to the current user prompts for a password (e.g., GitHub Actions runner)
+if [ "${LAUNCH_USER}" ] && [ "${LAUNCH_USER}" = "$(id -un 2>/dev/null)" ]; then
+  LAUNCH_USER=""
+fi
+
 CI_AGENT=$(command -v buildkite)
 MKTEMP=${ROOT}/.mktmp.sh
 MKDIR=$(command -v mkdir)

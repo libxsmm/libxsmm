@@ -177,6 +177,9 @@
     <ClInclude Include="..\src\generator_gemm_x86_regblock.h">
       <Filter>src\generator</Filter>
     </ClInclude>
+    <ClInclude Include="..\src\generator_gemm_aarch64_regblock.h">
+      <Filter>src\generator</Filter>
+    </ClInclude>
     <ClInclude Include="..\src\generator_gemm_sse_inner_product_microkernel.h">
       <Filter>src\generator</Filter>
     </ClInclude>
@@ -534,6 +537,9 @@
       <Filter>src\generator</Filter>
     </ClCompile>
     <ClCompile Include="..\src\generator_gemm_x86_regblock.c">
+      <Filter>src\generator</Filter>
+    </ClCompile>
+    <ClCompile Include="..\src\generator_gemm_aarch64_regblock.c">
       <Filter>src\generator</Filter>
     </ClCompile>
     <ClCompile Include="..\src\generator_gemm_sse_inner_product_microkernel.c">

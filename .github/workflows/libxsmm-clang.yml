@@ -1,0 +1,79 @@
+name: LIBXSMM Clang
+
+on:
+  workflow_dispatch:
+  push:
+
+# a newer push supersedes a branch's running/pending tests; every main commit is tested
+concurrency:
+  group: clang-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIPELINE: libxsmm-clang
+  JOBID: ${{ github.run_id }}
+  BUILD_USER: ${{ github.actor }}
+  CONFIGS: "clang-* clang-160"
+  CONFIGEX: "clang-37 clang-38"
+  LIBXSMM_TARGET_HIDDEN: 1
+  SHOW_PARTITION: 0
+  FORTRAN: 0
+  SYM: 2
+
+jobs:
+  Test:
+    name: "#${{ matrix.test }}"
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [ 1, 2, 3, 4, 5, 6, 7 ]
+    env:
+      STEPNAME: "#${{ matrix.test }}"
+    steps:
+    - uses: actions/checkout@v7
+    - name: "#${{ matrix.test }}"
+      run: scripts/tool_test.sh ${{ matrix.test }}
+
+  Test_8:
+    name: "#8"
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: "#8"
+      CONFIG: clang-160
+      STATIC_ANALYSIS: 1
+    steps:
+    - uses: actions/checkout@v7
+    - name: "#8"
+      run: scripts/tool_test.sh 8
+
+  FSSPMDM:
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: FSSPMDM
+      ENVS: "LIBXSMM_TARGET=x86 LIBXSMM_TARGET=wsm LIBXSMM_TARGET=avx"
+      CONFIG: clang-160
+    steps:
+    - uses: actions/checkout@v7
+    - name: FSSPMDM
+      run: scripts/tool_test.sh samples/xgemm_sparse_Ainregs/test.sh
+
+  FSSPMDM_HINT:
+    name: FSSPMDM-HINT
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    env:
+      STEPNAME: FSSPMDM-HINT
+      ENVS: "LIBXSMM_FSSPMDM_HINT=1 LIBXSMM_FSSPMDM_HINT=2 LIBXSMM_FSSPMDM_HINT=3 FSSPMDM_NOTUNE=1"
+      LIBXSMM_TARGET: avx2
+      CONFIG: clang-160
+    steps:
+    - uses: actions/checkout@v7
+    - name: FSSPMDM-HINT
+      run: scripts/tool_test.sh samples/xgemm_sparse_Ainregs/test.sh

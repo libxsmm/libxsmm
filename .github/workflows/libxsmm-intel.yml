@@ -1,0 +1,40 @@
+name: LIBXSMM Intel
+
+on:
+  workflow_dispatch:
+  push:
+
+# a newer push supersedes a branch's running/pending tests; every main commit is tested
+concurrency:
+  group: intel-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIPELINE: libxsmm-intel
+  JOBID: ${{ github.run_id }}
+  BUILD_USER: ${{ github.actor }}
+  CONFIGS: "intel-* intel-next"
+  CONFIGEX: "intel-2015 intel-2016"
+  LIBXSMM_TARGET_HIDDEN: 1
+  SHOW_PARTITION: 0
+  AVX: 3
+  SYM: 2
+
+jobs:
+  Test:
+    name: "#${{ matrix.test }}"
+    runs-on: [ self-hosted, pcl-tiergarten ]
+    timeout-minutes: 1440
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [ 1, 2, 3, 4, 5, 6, 7 ]
+    env:
+      STEPNAME: "#${{ matrix.test }}"
+    steps:
+    - uses: actions/checkout@v7
+    - name: "#${{ matrix.test }}"
+      run: scripts/tool_test.sh ${{ matrix.test }}

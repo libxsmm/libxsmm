@@ -14,6 +14,50 @@ For new developments prior to LIBXSMM 2.0 release, e.g., the integration of LIBX
 
 Version 2 remains feature wise compatible, i.e., equivalent but new API calls are necessary for v1.x functionality. For an existing integration with LIBXSMM v1.x it is recommended to transition to API v2. If such code base cannot easily control dependencies/users, or wishes to support APIv1 as well as APIv2, it is possible to distinct LIBXSMM's version at compile-time and to implement v1- and v2-codepaths.
 
+## x86-64
+
+Since version 2.0, LIBXSMM focuses on the x86-64-v3 microarchitecture level (AVX2, FMA, and VEX-encoded instructions), which is the default baseline of many Linux distributions. Older x86-64 CPUs are still supported, but code paths are tuned for and validated against x86-64-v3 and newer.
+
+JIT-generated kernels may leave the upper halves of the YMM/ZMM registers dirty, i.e., they do not execute `VZEROUPPER` before returning. On some CPUs, subsequent legacy (non-VEX) SSE code then runs significantly slower (AVX-SSE transition penalty). This affects applications that mix LIBXSMM with code built for a pre-x86-64-v3 baseline, e.g., a math library whose SSE code path is selected. In this case, the caller is responsible for executing `VZEROUPPER` after calling LIBXSMM kernels, for instance:
+
+```C
+/* GCC/Clang: AVX must be enabled for this function if the translation unit targets a pre-x86-64-v3 baseline */
+__attribute__((target("avx"))) static void zero_upper(void) { __builtin_ia32_vzeroupper(); }
+/* ... */
+/* query once: VZEROUPPER is only valid (and only needed) if kernels target AVX or later */
+const int archid = libxsmm_get_target_archid();
+const int avx = (LIBXSMM_X86_AVX <= archid && LIBXSMM_X86_ALLFEAT > archid);
+/* ... */
+kernel(&param);
+if (avx) zero_upper(); /* with AVX enabled at compile-time: _mm256_zeroupper() */
+```
+
+Compiling the caller for x86-64-v3 (e.g., `-march=x86-64-v3`) is not sufficient on its own: compilers do not insert `VZEROUPPER` after an (indirect) call since the ABI assumes the callee returns with clean upper state. Explicit cleanup can only be omitted if all code executed after the kernel, including called libraries, is VEX-encoded (e.g., everything is built for x86-64-v3); otherwise retain the cleanup before entering legacy SSE code.
+
+### Enabling x86-64-v3
+
+Whether a CPU supports x86-64-v3 can be checked with glibc 2.33 or later:
+
+```bash
+/lib64/ld-linux-x86-64.so.2 --help | grep x86-64-v
+```
+
+Several Linux distributions offer system libraries built for x86-64-v3, which reduces the legacy SSE code mixed with LIBXSMM:
+
+* **RHEL 10** and derivatives (CentOS Stream 10, AlmaLinux 10, Rocky Linux 10) are entirely built for x86-64-v3, i.e., nothing needs to be enabled (RHEL 9 targets x86-64-v2).
+* **Ubuntu** offers `amd64v3` package variants as an opt-in since 25.10 (all packages are rebuilt for 26.04 LTS). Note that an installation with `amd64v3` packages cannot be moved to a machine without x86-64-v3 support. See [Introducing architecture variants](https://discourse.ubuntu.com/t/introducing-architecture-variants-amd64v3-now-available-in-ubuntu-25-10/71312):
+
+    ```bash
+    sudo apt update && sudo apt install dpkg
+    echo 'APT::Architecture-Variants "amd64v3";' | sudo tee /etc/apt/apt.conf.d/99enable-amd64v3
+    sudo apt update && sudo apt upgrade
+    ```
+
+* **Fedora** targets the x86-64 baseline (v1) and has no system-wide switch. Individual packages may ship optimized variants (`/usr/lib64/glibc-hwcaps/x86-64-v3/`), which are selected automatically at runtime (see [Optimized Binaries for the AMD64 Architecture](https://fedoraproject.org/wiki/Changes/Optimized_Binaries_for_the_AMD64_Architecture_v2)).
+* **openSUSE Tumbleweed** provides optimized libraries per `sudo zypper install patterns-glibc-hwcaps-x86_64_v3` (see [x86-64 Architecture Levels](https://en.opensuse.org/openSUSE:X86-64-Architecture-Levels)).
+
+Libraries that are not provided by the distribution (or not available as x86-64-v3 variant) can be rebuilt using `-march=x86-64-v3` (GCC 11, Clang 12, or later).
+
 ## Linux
 
 All Linux distributions are meant to be fully supported (please [report](https://github.com/libxsmm/libxsmm/issues/new) any compatibility issue). A shared library (`STATIC=0`) necessarily implies some performance hit when accessing thread-local memory (contended multicore execution). The GNU Compiler Collection prior to v5.1 may imply performance hits in some CPUID-dispatched code paths (non-JIT).
