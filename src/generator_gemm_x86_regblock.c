@@ -455,7 +455,8 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_lp_caps( libxsmm_generated
       io_kcaps->passes = (0 != l_skx) ? 0.5 : 2.0;
     }
     io_kcaps->fsdbcst = ( (0 == l_is_quant) && (0 == l_is_Ai8_Bf16) && (0 == l_i8_uu_ss) && (0 == l_is_flat) &&
-                          !((LIBXSMM_DATATYPE_F16 == l_a) && (LIBXSMM_DATATYPE_F16 == l_b)) &&
+                          !((LIBXSMM_DATATYPE_F16 == l_a) && (LIBXSMM_DATATYPE_F16 == l_b) &&
+                            ((LIBXSMM_X86_INSTR_VFMADD231PH != i_micro_kernel_config->vmul_instruction) || (0 != l_vnni_a))) &&
                           !((LIBXSMM_DATATYPE_BF8 == l_a) && (LIBXSMM_DATATYPE_F16 == l_b)) && (LIBXSMM_DATATYPE_BF8 != l_ab) &&
                           (0 == l_bf16_vnni_nobcst) && (libxsmm_is_runtime_set_ld_gemm( i_xgemm_desc ) == 0) ) ? 1 : 0;
     /* nofsdbcst kernel without extra vector registers (VL256 already has M=8 kernels); SKX I8/I16 emulate VNNI in the
