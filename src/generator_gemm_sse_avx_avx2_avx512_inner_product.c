@@ -174,7 +174,7 @@ LIBXSMM_API_INLINE unsigned int libxsmm_generator_gemm_ip_setup_config( unsigned
                                      (i_arch >= LIBXSMM_X86_AVX512_DMR) ) ? 1 : 0;
     const unsigned int l_hf8 = (l_avx10_2 != 0) ? LIBXSMM_GEMM_IP_FP8_HF8 : LIBXSMM_GEMM_IP_FP8_HF8EMU;
     o_cfg->comp = (l_avx10_2 != 0) ? LIBXSMM_GEMM_IP_COMP_F16_DOT
-                : ( ((i_arch == LIBXSMM_X86_AVX512_CPX) || (i_arch == LIBXSMM_X86_AVX512_VL256_CPX) ||
+                : ( ((i_arch == LIBXSMM_X86_AVX512_CPX) || (i_arch == LIBXSMM_X86_AVX512_ZEN6) || (i_arch == LIBXSMM_X86_AVX512_VL256_CPX) ||
                      (i_arch == LIBXSMM_X86_AVX512_SPR) || (i_arch == LIBXSMM_X86_AVX512_GNR))
                     ? LIBXSMM_GEMM_IP_COMP_BF16_DOT : LIBXSMM_GEMM_IP_COMP_F16_CVT );
     o_cfg->fp8_a = (LIBXSMM_DATATYPE_BF8 == l_prec) ? LIBXSMM_GEMM_IP_FP8_BF8 : l_hf8;

@@ -433,11 +433,11 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_x86_rb_lp_caps( libxsmm_generated
     }
   } else {
     /* AVX-512: same kernel selection as libxsmm_generator_gemm_avx512_kloop_kernel; the greedy register formula holds */
-    const unsigned int l_bf16_emu = ( (LIBXSMM_DATATYPE_BF16 == l_ab) && (LIBXSMM_X86_AVX512_CPX != l_arch) && (LIBXSMM_X86_AVX512_NVL != l_arch) &&
+    const unsigned int l_bf16_emu = ( (LIBXSMM_DATATYPE_BF16 == l_ab) && (LIBXSMM_X86_AVX512_CPX != l_arch) && (LIBXSMM_X86_AVX512_ZEN6 != l_arch) && (LIBXSMM_X86_AVX512_NVL != l_arch) &&
                                       (LIBXSMM_X86_AVX512_VL256_CPX != l_arch) && (LIBXSMM_X86_AVX512_VL256_NVL != l_arch) ) ? 1 : 0;
     const unsigned int l_i8_emu = ( (0 != l_i8_uu_ss) && (LIBXSMM_X86_AVX512_NVL != l_arch) && (LIBXSMM_X86_AVX512_VL256_NVL != l_arch) ) ? 1 : 0;
     /* as l_is_not_cpx_bf16 of the kloop kernel: BF16 VNNI uses the broadcast-operand kernel on CPX/NVL (VL512) only */
-    const unsigned int l_bf16_vnni_nobcst = ( (LIBXSMM_DATATYPE_BF16 == l_ab) && (0 != l_vnni_a) && (LIBXSMM_X86_AVX512_CPX != l_arch) &&
+    const unsigned int l_bf16_vnni_nobcst = ( (LIBXSMM_DATATYPE_BF16 == l_ab) && (0 != l_vnni_a) && (LIBXSMM_X86_AVX512_CPX != l_arch) && (LIBXSMM_X86_AVX512_ZEN6 != l_arch) &&
                                               (LIBXSMM_X86_AVX512_NVL != l_arch) ) ? 1 : 0;
     if ( 0 != l_is_quant ) {
       /* dequantization of A per vector */
@@ -591,7 +591,11 @@ LIBXSMM_API_INTERN unsigned int libxsmm_generator_gemm_x86_rb_get_uarch( unsigne
     /* AVX-512 microkernels have a single (historic) layout per vector length; masking is free */
     o_uarch->isa = ( i_arch < LIBXSMM_X86_AVX512_SKX ) ? LIBXSMM_X86_RB_ISA_VL256 : LIBXSMM_X86_RB_ISA_VL512;
     o_uarch->max_layout = LIBXSMM_X86_RB_LAYOUT_LEGACY; o_uarch->mask_uops = 0.0;
-    if ( i_arch >= LIBXSMM_X86_AVX512_SPR ) {
+    if ( i_arch == LIBXSMM_X86_AVX512_ZEN6 ) {
+      /* Calibrated on EPYC 9996. (All precisions) */
+      o_uarch->width = 3.75;
+      o_uarch->a_l2 = 1.0;
+    } else if ( i_arch >= LIBXSMM_X86_AVX512_SPR ) {
       o_uarch->width = 6.0;
     }
   }
