@@ -77,3 +77,13 @@ jobs:
     - uses: actions/checkout@v7
     - name: FSSPMDM-HINT
       run: scripts/tool_test.sh samples/xgemm_sparse_Ainregs/test.sh
+
+  # required status check (branch protection); always() turns a cancelled run into a failure
+  Status:
+    name: libxsmm-clang
+    needs: [ Test, Test_8, FSSPMDM, FSSPMDM_HINT ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - name: All jobs succeeded
+      run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

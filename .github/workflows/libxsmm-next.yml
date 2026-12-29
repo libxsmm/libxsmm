@@ -57,3 +57,13 @@ jobs:
         # an empty LIBXSMM_TARGET is not the same as CPUID-dispatch
         if [ ! "${LIBXSMM_TARGET}" ]; then unset LIBXSMM_TARGET; fi
         scripts/tool_test.sh samples/xgemm/${{ matrix.script }}
+
+  # required status check (branch protection); always() turns a cancelled run into a failure
+  Status:
+    name: libxsmm-next
+    needs: [ Test ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - name: All jobs succeeded
+      run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

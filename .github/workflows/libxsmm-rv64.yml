@@ -59,3 +59,13 @@ jobs:
     - uses: actions/checkout@v7
     - name: Fortran
       run: scripts/tool_test.sh 5
+
+  # required status check (branch protection); always() turns a cancelled run into a failure
+  Status:
+    name: libxsmm-rv64
+    needs: [ GEMM, ELTWISE, Test_4, Fortran ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - name: All jobs succeeded
+      run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

@@ -201,3 +201,13 @@ jobs:
     - uses: actions/checkout@v7
     - name: ABI
       run: scripts/tool_test.sh 10
+
+  # required status check (branch protection); always() turns a cancelled run into a failure
+  Status:
+    name: libxsmm-mixed
+    needs: [ Normalized, Quick_SA, GCC, GCC_OLD, GCC_SKX, Clang, Clang_OLD, Clang_SKX, Intel, Intel_SKX, GFortran, Mixed, ABI ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - name: All jobs succeeded
+      run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

@@ -38,3 +38,13 @@ jobs:
     - uses: actions/checkout@v7
     - name: "#${{ matrix.test }}"
       run: scripts/tool_test.sh ${{ matrix.test }}
+
+  # required status check (branch protection); always() turns a cancelled run into a failure
+  Status:
+    name: libxsmm-gcc
+    needs: [ Test ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - name: All jobs succeeded
+      run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

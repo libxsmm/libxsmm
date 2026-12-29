@@ -85,3 +85,13 @@ jobs:
     - uses: actions/checkout@v7
     - name: SMMs PANEL SW PIPELINE ${{ matrix.target }}
       run: scripts/tool_test.sh samples/xgemm/kernel_test.sh
+
+  # required status check (branch protection); always() turns a cancelled run into a failure
+  Status:
+    name: libxsmm-all-tpp
+    needs: [ Test, Panel ]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+    - name: All jobs succeeded
+      run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false

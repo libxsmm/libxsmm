@@ -91,3 +91,13 @@ jobs:
           sparse-checkout: .github/scripts
       - name: Remove worktree
         run: .github/scripts/macmini.sh cleanup
+
+  # required status check (branch protection); always() turns a cancelled run into a failure
+  Status:
+      name: libxsmm-arm-mac
+      needs: [ Pull_Branch, GEMM, BCSC_SPMM, ELTWISE, Test_4, Test_6 ]
+      if: always()
+      runs-on: ubuntu-latest
+      steps:
+      - name: All jobs succeeded
+        run: test "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}" = false
