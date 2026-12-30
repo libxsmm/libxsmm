@@ -309,6 +309,12 @@ libxsmm_require_test_files(
   "${LIBXSMM_SAMPLE_ROOT}/eltwise/eltwise_binary_simple")
 libxsmm_require_test_files(smm "${LIBXSMM_SAMPLE_ROOT}/xgemm/gemm_kernel"
                            "${LIBXSMM_SAMPLE_ROOT}/xgemm/gemm_kernel_fused")
+# CTest's default (1500 s) is too close for Debug builds on hosted runners (smm up to ~1400 s)
+foreach(test_name IN ITEMS smm eltwise)
+  if(TEST "libxsmm-${test_name}")
+    set_tests_properties("libxsmm-${test_name}" PROPERTIES TIMEOUT 3600)
+  endif()
+endforeach()
 libxsmm_require_test_files(
   packed
   "${LIBXSMM_SAMPLE_ROOT}/xgemm_norm_packed/dense_packedacrm_f32"
