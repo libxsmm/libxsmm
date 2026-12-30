@@ -942,8 +942,8 @@ LIBXSMM_API float libxsmm_fma_f16(float a, float b, float c)
 {
   const double p = (double)a * b; /* exact: 11-bit significands */
   double s = p + c;
-  /* an infinite sum (e.g., an accumulator that overflowed) has no residual, a zero needs none */
-  if (LIBXSMM_NEQ(s, s * 2)) {
+  /* an infinite or NaN sum (e.g., an accumulator that overflowed) has no residual, a zero needs none */
+  if (LIBXSMM_NOTNAN(s) && LIBXSMM_NEQ(s, s * 2)) {
     /* TwoSum: s + e is exact */
     const double t = s - p, e = (p - (s - t)) + (c - t);
     if (LIBXSMM_NEQ(0, e)) { /* round to odd: then rounding s to F16 equals rounding s + e */

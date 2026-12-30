@@ -441,6 +441,16 @@ int main(int argc, char* argv[])
     if (0 != fetestexcept(FE_INVALID)) exit(EXIT_FAILURE);
 #endif
   }
+  { /* a quiet NaN propagates (without FE_INVALID) */
+    const float qnan = libxsmm_convert_f16_to_f32(0x7e00);
+#if defined(FE_INVALID)
+    feclearexcept(FE_INVALID);
+#endif
+    if (LIBXSMM_NOTNAN(libxsmm_fma_f16(1.f, 1.f, qnan))) exit(EXIT_FAILURE);
+#if defined(FE_INVALID)
+    if (0 != fetestexcept(FE_INVALID)) exit(EXIT_FAILURE);
+#endif
+  }
 #if defined(__SIZEOF_INT128__)
   { /* F16 FMA against the exact model: random operands, cancellation, and operands of similar magnitude */
     int itest;
