@@ -889,64 +889,14 @@ void apply_sigmoid(const gemm_def *i_gemm_def, void *l_c_gold) {
 
 LIBXSMM_INLINE
 double get_random_posneg_p5_num(void) {
-  double tmp = libxsmm_rng_f64()-0.5;
-
-  if ( tmp < -0.4 ) {
-    tmp = -0.4;
-  } else if ( tmp < -0.3 ) {
-    tmp = -0.3;
-  } else if ( tmp < -0.2 ) {
-    tmp = -0.2;
-  } else if ( tmp < -0.1 ) {
-    tmp = -0.1;
-  } else if ( tmp < 0 ) {
-    tmp = 0;
-  } else if ( tmp < 0.1 ) {
-    tmp = 0.1;
-  } else if ( tmp < 0.2 ) {
-    tmp = 0.2;
-  } else if ( tmp < 0.3 ) {
-    tmp = 0.3;
-  } else if ( tmp < 0.4 ) {
-    tmp = 0.4;
-  } else if ( tmp < 0.5 ) {
-    tmp = 0.5;
-  } else {
-    tmp = 0.5;
-  }
-
-  return tmp;
+  /* multiples of 1/8 in [-1/2, 5/8]: exact in all float types, so F32/F64 sums are exact in any order */
+  return (double)((int)(libxsmm_rng_f64() * 10.0) - 4) / 8.0;
 }
 
 LIBXSMM_INLINE
 double get_random_pos_p5_num(void) {
-  double tmp = libxsmm_rng_f64();
-
-  if ( tmp < 0.1 ) {
-    tmp = 0.1;
-  } else if ( tmp < 0.2 ) {
-    tmp = 0.2;
-  } else if ( tmp < 0.3 ) {
-    tmp = 0.3;
-  } else if ( tmp < 0.4 ) {
-    tmp = 0.4;
-  } else if ( tmp < 0.5 ) {
-    tmp = 0.5;
-  } else if ( tmp < 0.6 ) {
-    tmp = 0.6;
-  } else if ( tmp < 0.7 ) {
-    tmp = 0.7;
-  } else if ( tmp < 0.8 ) {
-    tmp = 0.8;
-  } else if ( tmp < 0.9 ) {
-    tmp = 0.9;
-  } else if ( tmp < 1.0 ) {
-    tmp = 1.0;
-  } else {
-    tmp = 1.0;
-  }
-
-  return tmp;
+  /* multiples of 1/8 in [1/8, 1] */
+  return (double)((int)(libxsmm_rng_f64() * 8.0) + 1) / 8.0;
 }
 
 LIBXSMM_INLINE
@@ -5620,6 +5570,13 @@ int main(int argc, char* argv []) {
           } else {
             error = check_matrix( l_gemm_def.c_type, l_c_gold, l_c, l_ldc*4, l_m*4, l_n/4 );
           }
+        } else if ( (l_gemm_def.unary_postop == SIGMOID) &&
+                    ((l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) || (l_gemm_def.c_type == LIBXSMM_DATATYPE_F64)) ) {
+          /* sigmoid is in (0, 1): a relative error is not meaningful for results near 0 */
+          libxsmm_matdiff_info l_diff;
+          libxsmm_matdiff_clear(&l_diff);
+          libxsmm_matdiff(&l_diff, l_gemm_def.c_type, l_m, l_n, l_c_gold, l_c, &l_ldc, &l_ldc);
+          error = l_diff.linf_abs;
         } else {
           error = check_matrix( l_gemm_def.c_type, l_c_gold, l_c, l_ldc, l_m, l_n );
         }
@@ -5941,20 +5898,30 @@ int main(int argc, char* argv []) {
       }
     }
   } else {
+    /* multiples of 1/8 (init_random_matrix) sum exactly in F32/F64 in any order, i.e., the result equals the reference */
+    const int l_exact = ( ((l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) || (l_gemm_def.c_type == LIBXSMM_DATATYPE_F64)) &&
+                          (l_gemm_def.a_type == l_gemm_def.b_type) && (l_gemm_def.comp_type != LIBXSMM_DATATYPE_F16) &&
+                          ((l_gemm_def.a_type == LIBXSMM_DATATYPE_F32) || (l_gemm_def.a_type == LIBXSMM_DATATYPE_F64) ||
+                           (l_gemm_def.a_type == LIBXSMM_DATATYPE_BF32) || (l_gemm_def.a_type == LIBXSMM_DATATYPE_BF16) ||
+                           (l_gemm_def.a_type == LIBXSMM_DATATYPE_BF8) || (l_gemm_def.a_type == LIBXSMM_DATATYPE_HF8)) &&
+                          (l_gemm_def.is_Amxfp4Bbf16_gemm == 0) && (l_gemm_def.is_Anvfp4Bbf16_gemm == 0) &&
+                          (l_gemm_def.is_Amxhf8Bbf16_gemm == 0) ) ? 1 : 0;
     if (l_gemm_def.unary_postop == SIGMOID) {
+      /* absolute error for F32/F64 C */
       if ( l_total_max_error >= 0.0007 ) {
         return EXIT_FAILURE;
       } else {
         return libxsmm_return_success_code(is_reference_kernel);
       }
     } else if ( (l_gemm_def.unary_postop == RELU_BITMASK) || (l_gemm_def.unary_postop == RELU_NOBITMASK) ) {
-      if ( l_total_max_error_bitmask >= 0.00002 || l_total_max_error >= 0.000012 ) {
+      if ( (l_exact != 0) ? ((l_total_max_error_bitmask > 0.0) || (l_total_max_error > 0.0))
+                          : ((l_total_max_error_bitmask >= 0.00002) || (l_total_max_error >= 0.000012)) ) {
         return EXIT_FAILURE;
       } else {
         return libxsmm_return_success_code(is_reference_kernel);
       }
     } else {
-      if ( l_total_max_error >= 0.000012 ) {
+      if ( (l_exact != 0) ? (l_total_max_error > 0.0) : (l_total_max_error >= 0.000012) ) {
         return EXIT_FAILURE;
       } else {
         return libxsmm_return_success_code(is_reference_kernel);
