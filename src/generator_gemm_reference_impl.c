@@ -3144,6 +3144,11 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
     if ( ((l_colbias != 0) || (l_act != 0)) && ((l_c_ok == 0) || ((l_colbias != 0) && (l_aux_ok == 0))) ) {
       return 0;
     }
+    /* store_cp with I8xI8 (I32 accumulation) is implemented for F32 C only */
+    if ( (l_act != 0) && (0 != (i_xgemm_desc->internal_flags_2 & 0x4)) && (LIBXSMM_DATATYPE_F32 != l_c) &&
+         (LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ) {
+      return 0;
+    }
     /* BF16 inputs with an F16 column bias are not implemented (as in the JIT) */
     if ( (l_colbias != 0) && (LIBXSMM_DATATYPE_F16 == l_aux) &&
          (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) ) {
