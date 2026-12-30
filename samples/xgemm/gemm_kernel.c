@@ -4279,8 +4279,9 @@ int main(int argc, char* argv []) {
       l_lda_in = l_lda;
       l_ldb_in = l_ldb;
       l_ldc_in = l_ldc;
-      /* sums of products (up to 1), prior C and bias (up to 5/8) in units of 1/64 stay below 2^24 */
-      if ( (double)l_k * l_br > 262142.0 ) {
+      /* in units of 1/64 below 2^24: products (up to 1 each), prior C (up to 5/8), and bias
+         (up to 5/8, or twice the largest result with bias and ReLU bitmask): 3*K*br + 2 */
+      if ( 3.0 * l_k * l_br + 2.0 > 262144.0 ) {
         l_exact_len = 0;
       }
 #if !defined(LIBXSMM_PARALLEL_KERNEL_TEST)
