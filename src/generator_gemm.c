@@ -266,6 +266,14 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     return;
   }
 
+  /* AArch64 kernels load the column bias with C's predicates (SVE) or as F32 (ASIMD): a bias of another type is not implemented */
+  if ( (io_generated_code->arch >= LIBXSMM_AARCH64_V81) && (io_generated_code->arch <= LIBXSMM_AARCH64_ALLFEAT) &&
+       ( libxsmm_gemm_descriptor_get_meltw_operation(&l_xgemm_desc_mod) == LIBXSMM_MELTW_OPERATION_BINARY ) &&
+       ( (int)l_xgemm_desc_mod.meltw_datatype_aux != LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc_mod.datatype ) ) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
+    return;
+  }
+
 
   if ( l_is_Amxfp4_Bbf16_gemm > 0 ) {
     if (io_generated_code->arch >= LIBXSMM_X86_AVX2 && io_generated_code->arch < LIBXSMM_X86_AVX512_SPR) {
