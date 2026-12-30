@@ -4997,6 +4997,11 @@ void libxsmm_x86_instruction_close_stream_gemm( libxsmm_generated_code*       io
 #endif
     }
 
+    /* the Windows register restore may have consumed the reserve */
+    if (l_max_size < (l_code_size + 4)) {
+      LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_BUFFER_TOO_SMALL );
+      return;
+    }
     /* VZEROUPPER: no AVX-SSE transition penalty in legacy-SSE callers (#1157) */
     if ( (LIBXSMM_X86_AVX <= io_generated_code->arch) && (LIBXSMM_X86_ALLFEAT >= io_generated_code->arch) ) {
       l_code_buffer[l_code_size++] = 0xc5;
@@ -5411,6 +5416,11 @@ void libxsmm_x86_instruction_close_stream_alt( libxsmm_generated_code* io_genera
 #endif
     }
 
+    /* the Windows register restore may have consumed the reserve */
+    if (l_max_size < (l_code_size + 4)) {
+      LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_BUFFER_TOO_SMALL );
+      return;
+    }
     /* VZEROUPPER: no AVX-SSE transition penalty in legacy-SSE callers (#1157) */
     if ( (LIBXSMM_X86_AVX <= io_generated_code->arch) && (LIBXSMM_X86_ALLFEAT >= io_generated_code->arch) ) {
       l_code_buffer[l_code_size++] = 0xc5;
