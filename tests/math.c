@@ -11,6 +11,9 @@
 #include <libxsmm_intrinsics_x86.h>
 #include <libxsmm_utils.h>
 #include <libxsmm.h>
+#if defined(__STDC_VERSION__) && (199901L <= __STDC_VERSION__) /*C99*/
+# include <fenv.h>
+#endif
 
 #define N 1000000
 
@@ -413,10 +416,25 @@ int main(int argc, char* argv[])
   if (libxsmm_convert_f64_to_f16(ldexp(1.0, -25) + ldexp(1.0, -60)) != 0x0001) exit(EXIT_FAILURE);
   if (libxsmm_convert_f64_to_f16(1.0 + ldexp(1.0, -11) + ldexp(1.0, -40)) != 0x3c01) exit(EXIT_FAILURE);
   if (libxsmm_convert_f64_to_f16(1.0 + ldexp(1.0, -11)) != 0x3c00) exit(EXIT_FAILURE);
+#if defined(FE_UPWARD)
+  { /* RNE whatever the rounding mode */
+    const int mode = fegetround();
+    libxsmm_float16 h;
+    fesetround(FE_UPWARD);
+    h = libxsmm_convert_f64_to_f16(1.0001);
+    fesetround(mode);
+    if (0x3c00 != h) exit(EXIT_FAILURE);
+  }
+#endif
 
   { /* F16 FMA rounds once: K=2, A=[2^-12, 1.5], B=[2^-12, 1366/2048] gives 0x3c01 (0x3c00 when rounded via F32) */
     const float acc = libxsmm_fma_f16((float)ldexp(1.0, -12), (float)ldexp(1.0, -12), 0.f);
     if (libxsmm_convert_f32_to_f16(libxsmm_fma_f16(1.5f, 1366.f / 2048.f, acc)) != 0x3c01) exit(EXIT_FAILURE);
+  }
+  { /* an accumulator that overflowed stays infinite */
+    const float inf = libxsmm_fma_f16(65504.f, 2.f, 0.f), ninf = libxsmm_fma_f16(-65504.f, 2.f, 0.f);
+    if (0x7c00 != libxsmm_convert_f32_to_f16(libxsmm_fma_f16(1.f, 1.f, inf))) exit(EXIT_FAILURE);
+    if (0xfc00 != libxsmm_convert_f32_to_f16(libxsmm_fma_f16(1.f, 1.f, ninf))) exit(EXIT_FAILURE);
   }
 #if defined(__SIZEOF_INT128__)
   { /* F16 FMA against the exact model: random operands, cancellation, and operands of similar magnitude */

@@ -927,7 +927,9 @@ LIBXSMM_API libxsmm_float16 libxsmm_convert_f64_to_f16(double in)
     frexp(a, &e);
     { /* scale by the F16 quantum (2^-24 for subnormals): exact, and the integer rounding is the only one */
       const int q = LIBXSMM_MAX(e - 11, -24);
-      const double r = ldexp(libxsmm_nearbyint(ldexp(a, -q)), q);
+      const double x = ldexp(a, -q), f = floor(x), d = x - f;
+      /* round to nearest even regardless of the floating-point rounding mode */
+      const double r = ldexp((0.5 < d || (LIBXSMM_FEQ(0.5, d) && LIBXSMM_NEQ(0, fmod(f, 2.0)))) ? (f + 1.0) : f, q);
       /* r is an F16 value (or above 65504, which converts to infinity) */
       const libxsmm_float16 h = libxsmm_convert_f32_to_f16((float)r);
       return (libxsmm_float16)((0 > in) ? (h | 0x8000) : h);
@@ -943,7 +945,8 @@ LIBXSMM_API float libxsmm_fma_f16(float a, float b, float c)
   /* TwoSum: s + e is exact */
   t = s - p;
   e = (p - (s - t)) + (c - t);
-  if (LIBXSMM_NEQ(0, e)) { /* round to odd: then rounding s to F16 equals rounding s + e */
+  /* a non-finite sum (e.g., an accumulator that overflowed) has no residual */
+  if (LIBXSMM_FEQ(0, s - s) && LIBXSMM_NEQ(0, e)) { /* round to odd: then rounding s to F16 equals rounding s + e */
     union { double d; unsigned long long u; } v;
     v.d = s;
     if (0 == (v.u & 1)) {

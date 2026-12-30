@@ -4047,7 +4047,9 @@ int main(int argc, char* argv []) {
   l_gemm_def.c_type = l_dtype_c;
   { /* the gold models the F16 accumulation of the kernel the library dispatches for the target */
     libxsmm_descriptor_blob l_blob;
-    const libxsmm_gemm_descriptor *const l_desc = libxsmm_gemm_descriptor_init( &l_blob, l_dtype_a, l_dtype_b, l_dtype_comp, l_dtype_c,
+    /* VNNI BF8 x F16 keeps A as F16 for the gold, but dispatches BF8 */
+    const libxsmm_gemm_descriptor *const l_desc = libxsmm_gemm_descriptor_init( &l_blob,
+      (0 != l_gemm_def.is_Abf8Bf16_gemm) ? LIBXSMM_DATATYPE_BF8 : l_dtype_a, l_dtype_b, l_dtype_comp, l_dtype_c,
       1, 1, 1, 1, 1, 1, (0 != l_vnni_a) ? LIBXSMM_GEMM_FLAG_VNNI_A : 0, 0 );
     l_gemm_def.f16_acc = (NULL != l_desc) ? libxsmm_generator_gemm_f16_acc( (unsigned int)libxsmm_get_target_archid(), l_desc ) : LIBXSMM_GEMM_F16_ACC_NONE;
   }
