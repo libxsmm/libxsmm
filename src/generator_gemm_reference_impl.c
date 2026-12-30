@@ -328,8 +328,9 @@ unsigned char libxsmm_calculate_zpt(libxsmm_blasint i_br, libxsmm_blasint i_m, c
 LIBXSMM_API_INTERN
 void libxsmm_ref_allocate_c_scratch(libxsmm_gemm_def* i_gemm_def) {
   i_gemm_def->fuse_via_scratch = 0;
-  if ( (i_gemm_def->fuse_colbias_add > 0 || i_gemm_def->fuse_relu > 0 || i_gemm_def->fuse_sigmoid > 0) &&
-       (i_gemm_def->c_type != LIBXSMM_DATATYPE_F32) ) {
+  /* the bias is added after the products: D may alias C, so an F32 C accumulates in scratch as well */
+  if ( (i_gemm_def->fuse_colbias_add > 0) ||
+       ((i_gemm_def->fuse_relu > 0 || i_gemm_def->fuse_sigmoid > 0) && (i_gemm_def->c_type != LIBXSMM_DATATYPE_F32)) ) {
     i_gemm_def->fuse_via_scratch = 1;
     i_gemm_def->c_scratch = (void*) malloc((size_t)i_gemm_def->ldc * i_gemm_def->n * 4);
   }

@@ -435,6 +435,11 @@ int main(int argc, char* argv[])
     const float inf = libxsmm_fma_f16(65504.f, 2.f, 0.f), ninf = libxsmm_fma_f16(-65504.f, 2.f, 0.f);
     if (0x7c00 != libxsmm_convert_f32_to_f16(libxsmm_fma_f16(1.f, 1.f, inf))) exit(EXIT_FAILURE);
     if (0xfc00 != libxsmm_convert_f32_to_f16(libxsmm_fma_f16(1.f, 1.f, ninf))) exit(EXIT_FAILURE);
+#if defined(FE_INVALID)
+    feclearexcept(FE_INVALID);
+    libxsmm_fma_f16(1.f, 1.f, ninf);
+    if (0 != fetestexcept(FE_INVALID)) exit(EXIT_FAILURE);
+#endif
   }
 #if defined(__SIZEOF_INT128__)
   { /* F16 FMA against the exact model: random operands, cancellation, and operands of similar magnitude */

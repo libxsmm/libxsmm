@@ -941,17 +941,18 @@ LIBXSMM_API libxsmm_float16 libxsmm_convert_f64_to_f16(double in)
 LIBXSMM_API float libxsmm_fma_f16(float a, float b, float c)
 {
   const double p = (double)a * b; /* exact: 11-bit significands */
-  double s = p + c, t, e;
-  /* TwoSum: s + e is exact */
-  t = s - p;
-  e = (p - (s - t)) + (c - t);
-  /* a non-finite sum (e.g., an accumulator that overflowed) has no residual */
-  if (LIBXSMM_FEQ(0, s - s) && LIBXSMM_NEQ(0, e)) { /* round to odd: then rounding s to F16 equals rounding s + e */
-    union { double d; unsigned long long u; } v;
-    v.d = s;
-    if (0 == (v.u & 1)) {
-      v.u = ((0 < e) == (0 < s)) ? (v.u + 1) : (v.u - 1);
-      s = v.d;
+  double s = p + c;
+  /* an infinite sum (e.g., an accumulator that overflowed) has no residual, a zero needs none */
+  if (LIBXSMM_NEQ(s, s * 2)) {
+    /* TwoSum: s + e is exact */
+    const double t = s - p, e = (p - (s - t)) + (c - t);
+    if (LIBXSMM_NEQ(0, e)) { /* round to odd: then rounding s to F16 equals rounding s + e */
+      union { double d; unsigned long long u; } v;
+      v.d = s;
+      if (0 == (v.u & 1)) {
+        v.u = ((0 < e) == (0 < s)) ? (v.u + 1) : (v.u - 1);
+        s = v.d;
+      }
     }
   }
   return libxsmm_convert_f16_to_f32(libxsmm_convert_f64_to_f16(s));

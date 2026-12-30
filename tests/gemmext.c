@@ -102,6 +102,68 @@ LIBXSMM_INLINE int gemmext_check(libxsmm_gemmfunction_ext kernel, libxsmm_blasin
 }
 
 
+/* full-matrix D aliasing C (in-place bias add), e.g., served by the reference fallback */
+LIBXSMM_INLINE int gemmext_alias(libxsmm_blasint m, libxsmm_blasint n, libxsmm_blasint k)
+{
+  const libxsmm_gemm_shape shape = libxsmm_create_gemm_shape(m, n, k, m, k, m,
+    LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32);
+  float *const a = (float*)malloc(sizeof(float) * m * k);
+  float *const b = (float*)malloc(sizeof(float) * k * n);
+  float *const c = (float*)malloc(sizeof(float) * m * n);
+  float *const d = (float*)malloc(sizeof(float) * m * n);
+  libxsmm_gemm_batch_reduce_config brconfig;
+  libxsmm_gemm_ext_unary_argops argops;
+  libxsmm_gemm_ext_binary_postops postops;
+  libxsmm_gemm_ext_param param;
+  libxsmm_gemmfunction_ext kernel;
+  int result = EXIT_SUCCESS;
+  libxsmm_blasint i, j, l;
+
+  memset(&brconfig, 0, sizeof(brconfig));
+  memset(&argops, 0, sizeof(argops));
+  memset(&postops, 0, sizeof(postops));
+  brconfig.br_type = LIBXSMM_GEMM_BATCH_REDUCE_NONE;
+  postops.d_in_type = LIBXSMM_DATATYPE_F32;
+  postops.d_binary_type = LIBXSMM_MELTW_TYPE_BINARY_ADD;
+  postops.d_binary_flags = LIBXSMM_MELTW_FLAG_BINARY_NONE;
+  postops.ldd = m;
+  kernel = libxsmm_dispatch_brgemm_ext(shape, LIBXSMM_GEMM_FLAGS('N', 'N') | LIBXSMM_GEMM_FLAG_BETA_0,
+    LIBXSMM_GEMM_PREFETCH_NONE, brconfig, argops, postops);
+  if (NULL == kernel || NULL == a || NULL == b || NULL == c || NULL == d) {
+    fprintf(stderr, "ERROR: full-matrix D m=%i n=%i k=%i could not be set up!\n", (int)m, (int)n, (int)k);
+    free(a); free(b); free(c); free(d);
+    return EXIT_FAILURE;
+  }
+  gemmext_fill(a, (size_t)m * k, 4u);
+  gemmext_fill(b, (size_t)k * n, 5u);
+  gemmext_fill(c, (size_t)m * n, 6u);
+  memcpy(d, c, sizeof(float) * m * n);
+
+  memset(&param, 0, sizeof(param));
+  param.a.primary = a;
+  param.b.primary = b;
+  param.c.primary = c;
+  param.d.primary = c;
+  kernel(&param);
+
+  for (j = 0; j < n && EXIT_SUCCESS == result; ++j) {
+    for (i = 0; i < m; ++i) {
+      double expect = d[j * m + i];
+      for (l = 0; l < k; ++l) expect += (double)a[l * m + i] * b[j * k + l];
+      if (!(LIBXSMM_ABS(expect - c[j * m + i]) <= GEMMEXT_EPSILON)) { /* also rejects NaN */
+        fprintf(stderr, "ERROR: full-matrix D aliasing C m=%i n=%i k=%i mismatch at (%i,%i): %f != %f\n",
+          (int)m, (int)n, (int)k, (int)i, (int)j, expect, c[j * m + i]);
+        result = EXIT_FAILURE;
+        break;
+      }
+    }
+  }
+
+  free(a); free(b); free(c); free(d);
+  return result;
+}
+
+
 /* dispatch all variants of a shape in the given order, require distinct kernels and correct results */
 LIBXSMM_INLINE int gemmext_run(libxsmm_blasint m, libxsmm_blasint n, libxsmm_blasint k, int reverse)
 {
@@ -172,6 +234,7 @@ int main(void)
   /* distinct shapes such that the reverse order starts with an empty cache for its shape */
   int result = gemmext_run(16, 8, 24, 0/*plain first*/);
   if (EXIT_SUCCESS == result) result = gemmext_run(24, 8, 16, 1/*fused first*/);
+  if (EXIT_SUCCESS == result) result = gemmext_alias(16, 8, 24);
   if (EXIT_SUCCESS == result) result = gemmext_f16_acc();
   return result;
 }
