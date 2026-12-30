@@ -3463,6 +3463,7 @@ int main(int argc, char* argv []) {
   double l_total_max_error = 0.0;
   double l_total_max_error_bitmask = 0.0;
   double l_total_max_error_scales = 0.0;
+  int l_exact_len = 1;
   int l_tc_config = 0;
   int l_reps;
   int l_binary_postop = OP_NONE;
@@ -4278,6 +4279,10 @@ int main(int argc, char* argv []) {
       l_lda_in = l_lda;
       l_ldb_in = l_ldb;
       l_ldc_in = l_ldc;
+      /* sums of products (up to 1), prior C and bias (up to 5/8) in units of 1/64 stay below 2^24 */
+      if ( (double)l_k * l_br > 262142.0 ) {
+        l_exact_len = 0;
+      }
 #if !defined(LIBXSMM_PARALLEL_KERNEL_TEST)
     }
 #endif
@@ -5898,14 +5903,14 @@ int main(int argc, char* argv []) {
       }
     }
   } else {
-    /* multiples of 1/8 (init_random_matrix) sum exactly in F32/F64 in any order, i.e., the result equals the reference */
-    const int l_exact = ( ((l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) || (l_gemm_def.c_type == LIBXSMM_DATATYPE_F64)) &&
-                          (l_gemm_def.a_type == l_gemm_def.b_type) && (l_gemm_def.comp_type != LIBXSMM_DATATYPE_F16) &&
-                          ((l_gemm_def.a_type == LIBXSMM_DATATYPE_F32) || (l_gemm_def.a_type == LIBXSMM_DATATYPE_F64) ||
-                           (l_gemm_def.a_type == LIBXSMM_DATATYPE_BF32) || (l_gemm_def.a_type == LIBXSMM_DATATYPE_BF16) ||
-                           (l_gemm_def.a_type == LIBXSMM_DATATYPE_BF8) || (l_gemm_def.a_type == LIBXSMM_DATATYPE_HF8)) &&
-                          (l_gemm_def.is_Amxfp4Bbf16_gemm == 0) && (l_gemm_def.is_Anvfp4Bbf16_gemm == 0) &&
-                          (l_gemm_def.is_Amxhf8Bbf16_gemm == 0) ) ? 1 : 0;
+    /* multiples of 1/8 (init_random_matrix) sum exactly in F32/F64 in any order, i.e., the result equals the reference;
+       original operand types (MX and quantized types are rewritten for the reference) */
+    const int l_exact = ( (l_exact_len != 0) &&
+                          ((l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) || (l_gemm_def.c_type == LIBXSMM_DATATYPE_F64)) &&
+                          (l_dtype_a == l_dtype_b) && (l_gemm_def.comp_type != LIBXSMM_DATATYPE_F16) &&
+                          ((l_dtype_a == LIBXSMM_DATATYPE_F32) || (l_dtype_a == LIBXSMM_DATATYPE_F64) ||
+                           (l_dtype_a == LIBXSMM_DATATYPE_BF32) || (l_dtype_a == LIBXSMM_DATATYPE_BF16) ||
+                           (l_dtype_a == LIBXSMM_DATATYPE_BF8) || (l_dtype_a == LIBXSMM_DATATYPE_HF8)) ) ? 1 : 0;
     if (l_gemm_def.unary_postop == SIGMOID) {
       /* absolute error for F32/F64 C */
       if ( l_total_max_error >= 0.0007 ) {
