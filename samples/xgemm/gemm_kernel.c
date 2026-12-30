@@ -4217,7 +4217,7 @@ int main(int argc, char* argv []) {
 #endif
     {
       char *l_a, *l_b, *l_c, *l_c_perf, *l_c_gold, *l_a_aux = NULL, *l_c_init = NULL;
-      char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL, *l_cp = NULL, *l_cp_gold = NULL;
+      char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL, *l_c_act = NULL, *l_c_act_gold = NULL;
       /* F16 compute with F32 or F16 C: C rows >= M and bytes past C must stay untouched */
       const int l_check_c_bounds = ( (l_gemm_def.a_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16) &&
                                      (l_gemm_def.comp_type == LIBXSMM_DATATYPE_F16) && (l_vnni_c == 0) &&
@@ -4374,12 +4374,12 @@ int main(int argc, char* argv []) {
       }
 
       if (0 != l_gemm_def.store_cp) {
-        l_cp      = (char*)libxsmm_aligned_malloc(l_c_size + C_GUARD, 64);
-        l_cp_gold = (char*)libxsmm_aligned_malloc(l_c_size, 64);
-        memset( l_cp, 0x5A, l_c_size + C_GUARD );
-        memset( l_cp_gold, 0x5A, l_c_size );
-        fusion_arguments.cp = l_cp;
-        ref_fusion_arguments.cp = l_cp_gold;
+        l_c_act      = (char*)libxsmm_aligned_malloc(l_c_size + C_GUARD, 64);
+        l_c_act_gold = (char*)libxsmm_aligned_malloc(l_c_size, 64);
+        memset( l_c_act, 0x5A, l_c_size + C_GUARD );
+        memset( l_c_act_gold, 0x5A, l_c_size );
+        fusion_arguments.cp = l_c_act;
+        ref_fusion_arguments.cp = l_c_act_gold;
       }
 
       if (l_gemm_def.trans_a == 0) {
@@ -5520,16 +5520,16 @@ int main(int argc, char* argv []) {
           const size_t l_tsize = LIBXSMM_TYPESIZE(l_gemm_def.c_type);
           libxsmm_blasint l_cn;
           int l_g;
-          error = LIBXSMM_MAX( error, check_matrix( l_gemm_def.c_type, l_cp_gold, l_cp, l_ldc, l_m, l_n ) );
+          error = LIBXSMM_MAX( error, check_matrix( l_gemm_def.c_type, l_c_act_gold, l_c_act, l_ldc, l_m, l_n ) );
           for (l_cn = 0; l_cn < l_n; ++l_cn) {
             const size_t l_off = ((size_t)l_cn * (size_t)l_ldc + (size_t)l_m) * l_tsize;
-            if (0 != memcmp(l_cp + l_off, l_cp_gold + l_off, (size_t)(l_ldc - l_m) * l_tsize)) {
+            if (0 != memcmp(l_c_act + l_off, l_c_act_gold + l_off, (size_t)(l_ldc - l_m) * l_tsize)) {
               fprintf(stderr, "ERROR: Cp written beyond row %i in column %i\n", (int)l_m, (int)l_cn);
               exit(EXIT_FAILURE);
             }
           }
           for (l_g = 0; l_g < C_GUARD; ++l_g) {
-            if (0x5A != (unsigned char)l_cp[l_c_size + l_g]) {
+            if (0x5A != (unsigned char)l_c_act[l_c_size + l_g]) {
               fprintf(stderr, "ERROR: Cp written past its end (byte %i)\n", l_g);
               exit(EXIT_FAILURE);
             }
@@ -5595,8 +5595,8 @@ int main(int argc, char* argv []) {
         libxsmm_free(l_relu_bitmask_gold);
       }
       if (0 != l_gemm_def.store_cp) {
-        libxsmm_free(l_cp);
-        libxsmm_free(l_cp_gold);
+        libxsmm_free(l_c_act);
+        libxsmm_free(l_c_act_gold);
       }
       if (l_c_gold_scf_mxfp4 != NULL) {
         libxsmm_free(l_c_gold_scf_mxfp4);
