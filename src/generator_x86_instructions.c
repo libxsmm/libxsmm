@@ -4948,7 +4948,7 @@ void libxsmm_x86_instruction_close_stream_gemm( libxsmm_generated_code*       io
     unsigned int l_code_size = io_generated_code->code_size;
     unsigned int l_max_size = io_generated_code->buffer_size;
 
-    if (l_max_size < (l_code_size + 10)) {
+    if (l_max_size < (l_code_size + 16)) {
       LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_BUFFER_TOO_SMALL );
       return;
     }
@@ -4997,6 +4997,12 @@ void libxsmm_x86_instruction_close_stream_gemm( libxsmm_generated_code*       io
 #endif
     }
 
+    /* VZEROUPPER: no AVX-SSE transition penalty in legacy-SSE callers (#1157) */
+    if ( (LIBXSMM_X86_AVX <= io_generated_code->arch) && (LIBXSMM_X86_ALLFEAT >= io_generated_code->arch) ) {
+      l_code_buffer[l_code_size++] = 0xc5;
+      l_code_buffer[l_code_size++] = 0xf8;
+      l_code_buffer[l_code_size++] = 0x77;
+    }
     /* retq */
     /* TODO: I do not know if this is the correct placement in the generation process */
     l_code_buffer[l_code_size++] = 0xc3;
@@ -5056,6 +5062,10 @@ void libxsmm_x86_instruction_close_stream_gemm( libxsmm_generated_code*       io
     }
 
     /* TODO: I do not know if this is the correct placement in the generation process */
+    if ( (LIBXSMM_X86_AVX <= io_generated_code->arch) && (LIBXSMM_X86_ALLFEAT >= io_generated_code->arch) ) {
+      l_code_length = LIBXSMM_SNPRINTF( l_new_code, l_max_code_length, "                       vzeroupper\n" );
+      libxsmm_append_code_as_string( io_generated_code, l_new_code, l_code_length );
+    }
     l_code_length = LIBXSMM_SNPRINTF( l_new_code, l_max_code_length, "                       retq\n" );
     libxsmm_append_code_as_string( io_generated_code, l_new_code, l_code_length );
   } else {
@@ -5352,7 +5362,7 @@ void libxsmm_x86_instruction_close_stream_alt( libxsmm_generated_code* io_genera
     unsigned int l_code_size = io_generated_code->code_size;
     unsigned int l_max_size = io_generated_code->buffer_size;
 
-    if (NULL == l_code_buffer || l_max_size < (l_code_size + 10)) {
+    if (NULL == l_code_buffer || l_max_size < (l_code_size + 16)) {
       LIBXSMM_HANDLE_ERROR(io_generated_code, LIBXSMM_ERR_BUFFER_TOO_SMALL);
       return;
     }
@@ -5401,6 +5411,12 @@ void libxsmm_x86_instruction_close_stream_alt( libxsmm_generated_code* io_genera
 #endif
     }
 
+    /* VZEROUPPER: no AVX-SSE transition penalty in legacy-SSE callers (#1157) */
+    if ( (LIBXSMM_X86_AVX <= io_generated_code->arch) && (LIBXSMM_X86_ALLFEAT >= io_generated_code->arch) ) {
+      l_code_buffer[l_code_size++] = 0xc5;
+      l_code_buffer[l_code_size++] = 0xf8;
+      l_code_buffer[l_code_size++] = 0x77;
+    }
     /* retq */
     /* TODO: I do not know if this is the correct placement in the generation process */
     l_code_buffer[l_code_size++] = 0xc3;
@@ -5458,6 +5474,10 @@ void libxsmm_x86_instruction_close_stream_alt( libxsmm_generated_code* io_genera
     }
 
     /* TODO: I do not know if this is the correct placement in the generation process */
+    if ( (LIBXSMM_X86_AVX <= io_generated_code->arch) && (LIBXSMM_X86_ALLFEAT >= io_generated_code->arch) ) {
+      l_code_length = LIBXSMM_SNPRINTF( l_new_code, l_max_code_length, "                       vzeroupper\n" );
+      libxsmm_append_code_as_string( io_generated_code, l_new_code, l_code_length );
+    }
     l_code_length = LIBXSMM_SNPRINTF( l_new_code, l_max_code_length, "                       retq\n" );
     libxsmm_append_code_as_string( io_generated_code, l_new_code, l_code_length );
   } else {
