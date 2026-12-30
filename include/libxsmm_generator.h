@@ -123,6 +123,21 @@ LIBXSMM_API
 void libxsmm_generator_gemm_reference_kernel(libxsmm_generated_code*        io_generated_code,
                                              const libxsmm_gemm_descriptor* i_xgemm_desc );
 
+/** Accumulation of a GEMM with F16 B (F16, I8, BF8, or I4 A) and F16 or IMPLICIT compute. */
+LIBXSMM_EXTERN_C typedef enum libxsmm_gemm_f16_acc {
+  /** F32 accumulation (or not such a GEMM) */
+  LIBXSMM_GEMM_F16_ACC_NONE = 0,
+  /** F16 accumulation, each step computed in F32 and rounded to F16 */
+  LIBXSMM_GEMM_F16_ACC_EMU = 1,
+  /** F16 accumulation, each step a fused multiply-add rounded once to F16 */
+  LIBXSMM_GEMM_F16_ACC_FMA = 2
+} libxsmm_gemm_f16_acc;
+
+/** How the JIT kernel (and its reference fallback) for the given target computes such a GEMM. */
+LIBXSMM_API
+libxsmm_gemm_f16_acc libxsmm_generator_gemm_f16_acc(unsigned int                   i_arch,
+                                                    const libxsmm_gemm_descriptor* i_xgemm_desc );
+
 /* TODO: change int based architecture value */
 LIBXSMM_API
 void libxsmm_generator_spgemm(const char*                    i_file_out,

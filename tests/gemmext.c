@@ -131,10 +131,47 @@ LIBXSMM_INLINE int gemmext_run(libxsmm_blasint m, libxsmm_blasint n, libxsmm_bla
 }
 
 
+/* F16 accumulation the JIT kernel (and its reference fallback) uses per target, see libxsmm/libxsmm#1156 */
+LIBXSMM_INLINE int gemmext_f16_acc(void)
+{
+  const struct { int arch; libxsmm_datatype a, comp; int flags; libxsmm_gemm_f16_acc acc; } cases[] = {
+    { LIBXSMM_X86_AVX512_SPR, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_IMPLICIT, 0, LIBXSMM_GEMM_F16_ACC_FMA },
+    { LIBXSMM_X86_AVX512_SPR, LIBXSMM_DATATYPE_I8, LIBXSMM_DATATYPE_F16, 0, LIBXSMM_GEMM_F16_ACC_FMA },
+    { LIBXSMM_X86_AVX512_SPR, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_F32, 0, LIBXSMM_GEMM_F16_ACC_NONE },
+    { LIBXSMM_X86_AVX512_GNR, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_F16, LIBXSMM_GEMM_FLAG_VNNI_A, LIBXSMM_GEMM_F16_ACC_NONE },
+    { LIBXSMM_X86_AVX512_GNR, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_IMPLICIT, 0, LIBXSMM_GEMM_F16_ACC_FMA },
+    { LIBXSMM_X86_AVX512_GNR, LIBXSMM_DATATYPE_BF8, LIBXSMM_DATATYPE_F16, LIBXSMM_GEMM_FLAG_VNNI_A, LIBXSMM_GEMM_F16_ACC_NONE },
+    { LIBXSMM_X86_AVX512_DMR, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_F16, 0, LIBXSMM_GEMM_F16_ACC_NONE },
+    { LIBXSMM_X86_AVX512_ACE2, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_IMPLICIT, 0, LIBXSMM_GEMM_F16_ACC_NONE },
+    { LIBXSMM_X86_AVX512_NVL, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_IMPLICIT, 0, LIBXSMM_GEMM_F16_ACC_NONE },
+    { LIBXSMM_X86_AVX512_NVL, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_F16, 0, LIBXSMM_GEMM_F16_ACC_FMA },
+    { LIBXSMM_X86_AVX512_NVL, LIBXSMM_DATATYPE_I8, LIBXSMM_DATATYPE_F16, 0, LIBXSMM_GEMM_F16_ACC_EMU },
+    { LIBXSMM_X86_AVX512_ZEN6, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_IMPLICIT, 0, LIBXSMM_GEMM_F16_ACC_NONE },
+    { LIBXSMM_X86_AVX512_SKX, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_F16, 0, LIBXSMM_GEMM_F16_ACC_EMU },
+    { LIBXSMM_X86_AVX512_SKX, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_IMPLICIT, 0, LIBXSMM_GEMM_F16_ACC_NONE },
+    { LIBXSMM_AARCH64_V81, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_IMPLICIT, 0, LIBXSMM_GEMM_F16_ACC_NONE },
+    { LIBXSMM_AARCH64_V81, LIBXSMM_DATATYPE_F16, LIBXSMM_DATATYPE_F16, 0, LIBXSMM_GEMM_F16_ACC_EMU }
+  };
+  const int ncases = (int)(sizeof(cases) / sizeof(*cases));
+  int result = EXIT_SUCCESS, i;
+  for (i = 0; i < ncases; ++i) {
+    libxsmm_descriptor_blob blob;
+    const libxsmm_gemm_descriptor *const desc = libxsmm_gemm_descriptor_init(&blob, cases[i].a, LIBXSMM_DATATYPE_F16,
+      cases[i].comp, LIBXSMM_DATATYPE_F16, 32, 32, 32, 32, 32, 32, cases[i].flags, LIBXSMM_GEMM_PREFETCH_NONE);
+    if (NULL == desc || cases[i].acc != libxsmm_generator_gemm_f16_acc((unsigned int)cases[i].arch, desc)) {
+      fprintf(stderr, "ERROR: F16 accumulation of case %i\n", i);
+      result = EXIT_FAILURE;
+    }
+  }
+  return result;
+}
+
+
 int main(void)
 {
   /* distinct shapes such that the reverse order starts with an empty cache for its shape */
   int result = gemmext_run(16, 8, 24, 0/*plain first*/);
   if (EXIT_SUCCESS == result) result = gemmext_run(24, 8, 16, 1/*fused first*/);
+  if (EXIT_SUCCESS == result) result = gemmext_f16_acc();
   return result;
 }

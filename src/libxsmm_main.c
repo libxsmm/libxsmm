@@ -204,7 +204,25 @@ LIBXSMM_APIVAR_DEFINE(LIBXSMM_LOCK_TYPE(LIBXSMM_REGLOCK)* internal_reglock_ptr);
 
 LIBXSMM_API
 void libxsmm_generator_gemm_reference_kernel( libxsmm_generated_code*        io_generated_code,
-                                              const libxsmm_gemm_descriptor* i_xgemm_desc ) {
+                                              const libxsmm_gemm_descriptor* i_xgemm_desc_in ) {
+  /* the trampoline embeds this copy: resolve the F16 accumulation as the JIT kernel for this target would */
+  libxsmm_gemm_descriptor l_xgemm_desc = *i_xgemm_desc_in;
+  const libxsmm_gemm_descriptor *const i_xgemm_desc = &l_xgemm_desc;
+  const libxsmm_gemm_f16_acc l_f16_acc = libxsmm_generator_gemm_f16_acc( io_generated_code->arch, i_xgemm_desc_in );
+  const libxsmm_datatype l_a = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc_in->datatype );
+  const libxsmm_datatype l_comp = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc_in->datatype );
+  if ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc_in->datatype )) &&
+       ((LIBXSMM_DATATYPE_F16 == l_a) || (LIBXSMM_DATATYPE_I8 == l_a) || (LIBXSMM_DATATYPE_BF8 == l_a) || (LIBXSMM_DATATYPE_I4X2 == l_a)) &&
+       ((LIBXSMM_DATATYPE_F16 == l_comp) || (LIBXSMM_DATATYPE_IMPLICIT == l_comp)) ) {
+    LIBXSMM_GEMM_SET_DESC_DATATYPE( (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_A_PREC_RAW( i_xgemm_desc_in->datatype ),
+                                    (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_B_PREC_RAW( i_xgemm_desc_in->datatype ),
+                                    (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC_RAW( i_xgemm_desc_in->datatype ),
+                                    (LIBXSMM_GEMM_F16_ACC_NONE != l_f16_acc) ? LIBXSMM_DATATYPE_F16 : LIBXSMM_DATATYPE_F32,
+                                    (unsigned char*)l_xgemm_desc.datatype );
+  }
+  if ( LIBXSMM_GEMM_F16_ACC_FMA == l_f16_acc ) {
+    l_xgemm_desc.internal_flags_2 |= LIBXSMM_GEMM_INTERNAL_FLAGS_2_F16_FMA_REFERENCE;
+  }
   if ( 0 == libxsmm_reference_gemm_supported( i_xgemm_desc ) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_UNSUP_DATATYPE );
     return;

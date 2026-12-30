@@ -216,7 +216,19 @@ typedef struct libxsmm_gemm_def {
 
   /* dynamic LD */
   unsigned int is_dynld;
+  /* F16 compute (comp_type) models a fused F16 FMA instead of F32 steps rounded to F16 */
+  unsigned int f16_fma;
 } libxsmm_gemm_def;
+
+/* one step of the F16-input accumulation (a and b are F16 values for F16 compute) */
+LIBXSMM_API_INLINE float libxsmm_ref_f16_acc_step( const libxsmm_gemm_def* i_gemm_def, float i_acc, float i_a, float i_b ) {
+  float l_acc;
+  if ( 0 != i_gemm_def->f16_fma ) {
+    return libxsmm_fma_f16( i_a, i_b, i_acc );
+  }
+  l_acc = i_acc + i_a * i_b;
+  return ( LIBXSMM_DATATYPE_F16 == i_gemm_def->comp_type ) ? libxsmm_convert_f16_to_f32( libxsmm_convert_f32_to_f16( l_acc ) ) : l_acc;
+}
 
 typedef struct libxsmm_fusion_args {
   char *colbias;
@@ -353,45 +365,17 @@ void libxsmm_ref_deallocate_c_vnni_scratch(libxsmm_gemm_def* i_gemm_def) {
 LIBXSMM_API_INTERN
 void libxsmm_ref_apply_preop(libxsmm_gemm_def* i_gemm_def, void *param, const libxsmm_gemm_descriptor *i_xgemm_desc) {
   libxsmm_gemm_ext_param *gemm_param = (libxsmm_gemm_ext_param*)param;
-  if (i_gemm_def->fuse_colbias_add > 0) {
-    const unsigned int l_nobcast = i_gemm_def->fuse_bias_add_nobcast;
-    const libxsmm_blasint l_ldd = (0 != l_nobcast) ? i_gemm_def->ldd : (libxsmm_blasint)i_xgemm_desc->m;
-    const libxsmm_datatype l_aux = (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux;
-    const libxsmm_datatype l_bias_type = ( (LIBXSMM_DATATYPE_F32 == l_aux) || (LIBXSMM_DATATYPE_F16 == l_aux) || (LIBXSMM_DATATYPE_BF16 == l_aux) ||
-                                           (LIBXSMM_DATATYPE_BF8 == l_aux) || (LIBXSMM_DATATYPE_HF8 == l_aux) ) ? l_aux : i_gemm_def->c_type;
-    if ( i_gemm_def->beta == 0 ) {
+  /* the products and beta*C accumulate in F32 (scratch for other C types); the bias follows in libxsmm_ref_apply_postop */
+  if (i_gemm_def->fuse_via_scratch > 0) {
+    if ( i_gemm_def->beta != 0 ) {
       libxsmm_meltw_unary_param unary_param;
       libxsmm_descriptor_blob blob;
-      const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, l_bias_type, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, i_xgemm_desc->m, i_xgemm_desc->n, l_ldd, i_xgemm_desc->ldc, 0, 0, (unsigned short)((0 != l_nobcast) ? LIBXSMM_MELTW_FLAG_UNARY_NONE : LIBXSMM_MELTW_FLAG_UNARY_BCAST_COL), (unsigned short)LIBXSMM_MELTW_TYPE_UNARY_IDENTITY, LIBXSMM_MELTW_OPERATION_UNARY);
-      unary_param.in.primary  = (void*)gemm_param->d.primary;
+      const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, i_gemm_def->c_type, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, i_xgemm_desc->m, i_xgemm_desc->n, i_xgemm_desc->ldc, i_xgemm_desc->ldc, 0, 0, (unsigned short)LIBXSMM_MELTW_FLAG_UNARY_NONE, (unsigned short)LIBXSMM_MELTW_TYPE_UNARY_IDENTITY, LIBXSMM_MELTW_OPERATION_UNARY);
+      unary_param.in.primary  = (void*)gemm_param->c.primary;
       unary_param.out.primary = (void*)i_gemm_def->c_scratch;
       libxsmm_reference_unary_elementwise(&unary_param, desc);
-      i_gemm_def->beta = 1.0;
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
-    } else {
-      /* Setup binary desc and call refence kernel*/
-      libxsmm_meltw_binary_param binary_param;
-      libxsmm_descriptor_blob blob;
-      const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, l_bias_type, i_gemm_def->c_type, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, i_xgemm_desc->m, i_xgemm_desc->n,
-          l_ldd, i_xgemm_desc->ldc, i_xgemm_desc->ldc, 0, (unsigned short)((0 != l_nobcast) ? LIBXSMM_MELTW_FLAG_BINARY_NONE : LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0), (unsigned short)LIBXSMM_MELTW_TYPE_BINARY_ADD, LIBXSMM_MELTW_OPERATION_BINARY);
-      binary_param.in0.primary = (void*)gemm_param->d.primary;
-      binary_param.in1.primary = (void*)gemm_param->c.primary;
-      binary_param.out.primary = (void*)i_gemm_def->c_scratch;
-      libxsmm_reference_binary_elementwise(&binary_param, desc);
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
     }
-  } else {
-    if (i_gemm_def->fuse_via_scratch > 0) {
-      if ( i_gemm_def->beta != 0 ) {
-        libxsmm_meltw_unary_param unary_param;
-        libxsmm_descriptor_blob blob;
-        const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, i_gemm_def->c_type, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, i_xgemm_desc->m, i_xgemm_desc->n, i_xgemm_desc->ldc, i_xgemm_desc->ldc, 0, 0, (unsigned short)LIBXSMM_MELTW_FLAG_UNARY_NONE, (unsigned short)LIBXSMM_MELTW_TYPE_UNARY_IDENTITY, LIBXSMM_MELTW_OPERATION_UNARY);
-        unary_param.in.primary  = (void*)gemm_param->c.primary;
-        unary_param.out.primary = (void*)i_gemm_def->c_scratch;
-        libxsmm_reference_unary_elementwise(&unary_param, desc);
-      }
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
-    }
+    i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
   }
   return;
 }
@@ -399,6 +383,21 @@ void libxsmm_ref_apply_preop(libxsmm_gemm_def* i_gemm_def, void *param, const li
 LIBXSMM_API_INTERN
 void libxsmm_ref_apply_postop(libxsmm_gemm_def* i_gemm_def, void *param, const libxsmm_gemm_descriptor *i_xgemm_desc) {
   libxsmm_gemm_ext_param *gemm_param = (libxsmm_gemm_ext_param*)param;
+  if (i_gemm_def->fuse_colbias_add > 0) {
+    const unsigned int l_nobcast = i_gemm_def->fuse_bias_add_nobcast;
+    const libxsmm_blasint l_ldd = (0 != l_nobcast) ? i_gemm_def->ldd : (libxsmm_blasint)i_xgemm_desc->m;
+    const libxsmm_datatype l_aux = (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux;
+    const libxsmm_datatype l_bias_type = ( (LIBXSMM_DATATYPE_F32 == l_aux) || (LIBXSMM_DATATYPE_F16 == l_aux) || (LIBXSMM_DATATYPE_BF16 == l_aux) ||
+                                           (LIBXSMM_DATATYPE_BF8 == l_aux) || (LIBXSMM_DATATYPE_HF8 == l_aux) ) ? l_aux : (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
+    libxsmm_meltw_binary_param binary_param;
+    libxsmm_descriptor_blob blob;
+    const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, l_bias_type, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, LIBXSMM_DATATYPE_F32, i_xgemm_desc->m, i_xgemm_desc->n,
+        l_ldd, i_xgemm_desc->ldc, i_xgemm_desc->ldc, 0, (unsigned short)((0 != l_nobcast) ? LIBXSMM_MELTW_FLAG_BINARY_NONE : LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0), (unsigned short)LIBXSMM_MELTW_TYPE_BINARY_ADD, LIBXSMM_MELTW_OPERATION_BINARY);
+    binary_param.in0.primary = (void*)gemm_param->d.primary;
+    binary_param.in1.primary = (void*)i_gemm_def->c_scratch;
+    binary_param.out.primary = (void*)i_gemm_def->c_scratch;
+    libxsmm_reference_binary_elementwise(&binary_param, desc);
+  }
   if (i_gemm_def->fuse_relu > 0) {
     const libxsmm_datatype l_c_type = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
     const libxsmm_blasint l_ldc = (libxsmm_blasint)i_xgemm_desc->ldc;
@@ -814,6 +813,8 @@ void libxsmm_setup_gemm_def(libxsmm_gemm_def* i_gemm_def, void *param, const lib
   l_gemm_def.binary_postop = l_binary_postop;
   l_gemm_def.unary_postop  = l_unary_postop;
   l_gemm_def.fuse_vnni_c = l_vnni_c;
+  l_gemm_def.f16_fma = ( (LIBXSMM_DATATYPE_F16 == l_dtype_comp) &&
+                         (0 != (i_xgemm_desc->internal_flags_2 & LIBXSMM_GEMM_INTERNAL_FLAGS_2_F16_FMA_REFERENCE)) ) ? 1 : 0;
 
   *i_gemm_def = l_gemm_def;
   return;
@@ -1975,13 +1976,6 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
     libxsmm_float16 cur_b;
     float up_c;
     libxsmm_blasint l_k_block = (i_gemm_def->vnni_a != 0) ? libxsmm_cpuid_dot_pack_factor(i_gemm_def->b_type) : 1;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (env_arch == NULL) ? 0 : (
-      env_arch == strstr(env_arch, "spr") ||
-      env_arch == strstr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2001,11 +1995,7 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
                 cur_b = f16_b[offs_b + (l_s*l_k_block+l_k2) * (long long)ldb + l_j];
               }
               b_use = libxsmm_convert_f16_to_f32(cur_b);
-              ftmp += tmp_a_f * b_use;
-              if (l_use_replacement_fma > 0) {
-                c_tmp = libxsmm_convert_f32_to_f16(ftmp);
-                ftmp = libxsmm_convert_f16_to_f32(c_tmp);
-              }
+              ftmp = libxsmm_ref_f16_acc_step(i_gemm_def, ftmp, tmp_a_f, b_use);
             }
           }
         }
@@ -2037,13 +2027,7 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
     int int_a;
     float up_c;
     libxsmm_blasint l_k_block = 2;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (env_arch == NULL) ? 0 : (
-      env_arch == strstr(env_arch, "spr") ||
-      env_arch == strstr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
+    const int l_use_replacement_fma = (i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2086,11 +2070,7 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
                 cur_b = f16_b[offs_b + ((long long)(l_s*l_k_block+l_k2)) * ldb + l_j];
               }
               b_use = libxsmm_convert_f16_to_f32(cur_b);
-              ftmp += a_use * b_use;
-              if (l_use_replacement_fma > 0) {
-                c_tmp = libxsmm_convert_f32_to_f16(ftmp);
-                ftmp = libxsmm_convert_f16_to_f32(c_tmp);
-              }
+              ftmp = libxsmm_ref_f16_acc_step(i_gemm_def, ftmp, a_use, b_use);
             }
           }
         }
@@ -2105,8 +2085,11 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
         } else {
           if ( i_gemm_def->beta == 1 ) {
             up_c = f32_c[(l_j * ldc) + l_i];
-            c_tmp = libxsmm_convert_f32_to_f16(up_c);
-            up_c = libxsmm_convert_f16_to_f32(c_tmp);
+            /* emulated F16 compute rounds an F32 C to F16 (as the JIT kernel) */
+            if ( (l_use_replacement_fma > 0) && (0 == i_gemm_def->f16_fma) ) {
+              c_tmp = libxsmm_convert_f32_to_f16(up_c);
+              up_c = libxsmm_convert_f16_to_f32(c_tmp);
+            }
             ftmp += up_c;
           }
           f32_c[(l_j * ldc) + l_i] = ftmp;
@@ -2124,13 +2107,7 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
     libxsmm_float16 cur_a, cur_b;
     float up_c;
     libxsmm_blasint l_k_block = 1;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (env_arch == NULL) ? 0 : (
-      env_arch == strstr(env_arch, "spr") ||
-      env_arch == strstr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
+    const int l_use_replacement_fma = (i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2168,11 +2145,7 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
                 cur_b = f16_b[offs_b + (long long)(l_s*l_k_block+l_k2) * ldb + l_j];
               }
               b_use = libxsmm_convert_f16_to_f32(cur_b);
-              ftmp += a_use * b_use;
-              if (l_use_replacement_fma > 0) {
-                c_tmp = libxsmm_convert_f32_to_f16(ftmp);
-                ftmp = libxsmm_convert_f16_to_f32(c_tmp);
-              }
+              ftmp = libxsmm_ref_f16_acc_step(i_gemm_def, ftmp, a_use, b_use);
             }
           }
         }
@@ -2196,13 +2169,7 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
     float c_tmp_f32;
     libxsmm_float16 cur_a, cur_b;
     libxsmm_blasint l_k_block = 1;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (env_arch == NULL) ? 0 : (
-      env_arch == strstr(env_arch, "spr") ||
-      env_arch == strstr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
+    const int l_use_replacement_fma = (i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2240,18 +2207,17 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
                 cur_b = f16_b[offs_b + ((long long)l_s*l_k_block+l_k2) * ldb + l_j];
               }
               b_use = libxsmm_convert_f16_to_f32(cur_b);
-              ftmp += a_use * b_use;
-              if (l_use_replacement_fma > 0) {
-                c_tmp = libxsmm_convert_f32_to_f16(ftmp);
-                ftmp = libxsmm_convert_f16_to_f32(c_tmp);
-              }
+              ftmp = libxsmm_ref_f16_acc_step(i_gemm_def, ftmp, a_use, b_use);
             }
           }
         }
         if ( i_gemm_def->beta == 1 ) {
           c_tmp_f32 = f32_c[(l_j * ldc) + l_i];
-          c_tmp = libxsmm_convert_f32_to_f16(c_tmp_f32);
-          c_tmp_f32 = libxsmm_convert_f16_to_f32(c_tmp);
+          /* emulated F16 compute rounds an F32 C to F16 (as the JIT kernel) */
+          if ( (l_use_replacement_fma > 0) && (0 == i_gemm_def->f16_fma) ) {
+            c_tmp = libxsmm_convert_f32_to_f16(c_tmp_f32);
+            c_tmp_f32 = libxsmm_convert_f16_to_f32(c_tmp);
+          }
           ftmp += c_tmp_f32;
         }
         f32_c[(l_j * ldc) + l_i] = ftmp;
@@ -2268,13 +2234,6 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
     libxsmm_float16 cur_a, cur_b;
     float up_c;
     libxsmm_blasint l_k_block = ( i_gemm_def->vnni_a != 0) ? libxsmm_cpuid_dot_pack_factor(i_gemm_def->a_type) : 1;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (env_arch == NULL) ? 0 : (
-      env_arch == strstr(env_arch, "spr") ||
-      env_arch == strstr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2297,11 +2256,7 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
                 cur_b = f16_b[offs_b + (l_j * ldb) + (l_s*l_k_block) + l_k2];
               }
               b_use = libxsmm_convert_f16_to_f32(cur_b);
-              ftmp += a_use * b_use;
-              if (l_use_replacement_fma > 0) {
-                c_tmp = libxsmm_convert_f32_to_f16(ftmp);
-                ftmp = libxsmm_convert_f16_to_f32(c_tmp);
-              }
+              ftmp = libxsmm_ref_f16_acc_step(i_gemm_def, ftmp, a_use, b_use);
             }
           }
         }
@@ -2321,17 +2276,8 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
     libxsmm_float16* f16_a = (libxsmm_float16*)a;
     float* f32_c = (float*)c;
     libxsmm_float16* f16_b = (libxsmm_float16*)b;
-    libxsmm_float16 c_tmp;
-    float c_tmp_f32;
     libxsmm_float16 cur_a, cur_b;
     libxsmm_blasint l_k_block = ( i_gemm_def->vnni_a != 0) ? libxsmm_cpuid_dot_pack_factor(i_gemm_def->a_type) : 1;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (env_arch == NULL) ? 0 : (
-      env_arch == strstr(env_arch, "spr") ||
-      env_arch == strstr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2354,22 +2300,12 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
                 cur_b = f16_b[offs_b + (l_j * ldb) + (l_s*l_k_block) + l_k2];
               }
               b_use = libxsmm_convert_f16_to_f32(cur_b);
-              ftmp += a_use * b_use;
-              if (l_use_replacement_fma > 0) {
-                c_tmp = libxsmm_convert_f32_to_f16(ftmp);
-                ftmp = libxsmm_convert_f16_to_f32(c_tmp);
-              }
+              ftmp = libxsmm_ref_f16_acc_step(i_gemm_def, ftmp, a_use, b_use);
             }
           }
         }
         if ( i_gemm_def->beta == 1 ) {
-          c_tmp_f32 = f32_c[(l_j * ldc) + l_i];
-          /* F16 compute adds the F32 C (and a folded F32 bias) in F32 */
-          if (i_gemm_def->comp_type != LIBXSMM_DATATYPE_F16) {
-            c_tmp = libxsmm_convert_f32_to_f16(c_tmp_f32);
-            c_tmp_f32 = libxsmm_convert_f16_to_f32(c_tmp);
-          }
-          ftmp += c_tmp_f32;
+          ftmp += f32_c[(l_j * ldc) + l_i];
         }
         f32_c[(l_j * ldc) + l_i] = ftmp;
       }
@@ -3049,16 +2985,32 @@ void libxsmm_ref_matmul( const libxsmm_gemm_def* i_gemm_def, void* a, void* b, v
 LIBXSMM_API_INTERN
 void libxsmm_ref_apply_c_vnni(libxsmm_gemm_def* i_gemm_def, void *c_ptr, const libxsmm_gemm_descriptor *i_xgemm_desc) {
   if (i_gemm_def->fuse_vnni_c > 0) {
-    unsigned short vnni_cvt_type = (unsigned short)(( LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) == LIBXSMM_DATATYPE_BF16 || LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) == LIBXSMM_DATATYPE_F16 ) ? (( libxsmm_cpuid_dot_pack_factor((libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) == 4 && (i_xgemm_desc->n % 4 == 0)) ? LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_NORM_TO_VNNI4 : LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_NORM_TO_VNNI2) : LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_NORM_TO_VNNI4);
-    libxsmm_meltw_unary_param unary_param;
-    libxsmm_descriptor_blob blob;
-    const libxsmm_meltw_descriptor *const desc = libxsmm_meltw_descriptor_init2(&blob, (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ), LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_UNSUPPORTED, LIBXSMM_DATATYPE_F32, (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ), i_xgemm_desc->m, i_xgemm_desc->n,
-        i_xgemm_desc->ldc, i_xgemm_desc->ldc, 0, 0, (unsigned short)LIBXSMM_MELTW_FLAG_UNARY_NONE, (unsigned short)vnni_cvt_type, LIBXSMM_MELTW_OPERATION_UNARY);
-    memcpy(i_gemm_def->c_vnni_scratch, c_ptr, (size_t)i_xgemm_desc->ldc * i_xgemm_desc->n * LIBXSMM_TYPESIZE((libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )));
-    unary_param.in.primary  = (void*)i_gemm_def->c_vnni_scratch;
-    unary_param.out.primary = (void*)c_ptr;
-    libxsmm_reference_unary_elementwise(&unary_param, desc);
+    const libxsmm_datatype l_c_type = (libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
+    const size_t l_ts = LIBXSMM_TYPESIZE(l_c_type);
+    const libxsmm_blasint l_pack = ( ((LIBXSMM_DATATYPE_BF16 == l_c_type) || (LIBXSMM_DATATYPE_F16 == l_c_type)) &&
+      ((4 != libxsmm_cpuid_dot_pack_factor(l_c_type)) || (0 != (i_xgemm_desc->n % 4))) ) ? 2 : 4;
+    const libxsmm_blasint l_ldc = (libxsmm_blasint)i_xgemm_desc->ldc;
+    libxsmm_blasint l_i, l_j;
+    /* pack the M active rows only: C's padding rows stay untouched (as with a JIT kernel) */
+    for (l_j = 0; l_j < (libxsmm_blasint)i_xgemm_desc->n; ++l_j) {
+      for (l_i = 0; l_i < (libxsmm_blasint)i_xgemm_desc->m; ++l_i) {
+        memcpy( (char*)c_ptr + ((size_t)(l_j / l_pack) * l_ldc * l_pack + (size_t)l_i * l_pack + (l_j % l_pack)) * l_ts,
+                (const char*)i_gemm_def->c_vnni_scratch + ((size_t)l_j * l_ldc + l_i) * l_ts, l_ts );
+      }
+    }
   }
+}
+
+/* VNNI_C: compute the flat C (beta=1 reads a flat C) in scratch */
+LIBXSMM_API_INTERN
+void* libxsmm_ref_flat_c(libxsmm_gemm_def* i_gemm_def, void *c_ptr, const libxsmm_gemm_descriptor *i_xgemm_desc) {
+  if (i_gemm_def->fuse_vnni_c > 0) {
+    if (0 != i_gemm_def->beta) {
+      memcpy(i_gemm_def->c_vnni_scratch, c_ptr, (size_t)i_xgemm_desc->ldc * i_xgemm_desc->n * LIBXSMM_TYPESIZE((libxsmm_datatype)LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )));
+    }
+    return i_gemm_def->c_vnni_scratch;
+  }
+  return c_ptr;
 }
 
 /* Packed-GEMM reference compute for a given element type (R = packed width). */
@@ -3187,7 +3139,7 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
       return 0;
     }
   }
-  /* libxsmm_ref_apply_preop adds D as a column-broadcast or a full matrix only: no other binary op or flag (e.g., stochastic rounding) */
+  /* libxsmm_ref_apply_postop adds D as a column-broadcast or a full matrix only: no other binary op or flag (e.g., stochastic rounding) */
   if ( LIBXSMM_MELTW_OPERATION_NONE != libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc ) ) {
     const unsigned int l_sup_flags = LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0 | LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_1 |
                                      LIBXSMM_MELTW_FLAG_BINARY_NTS_HINT;
@@ -3223,7 +3175,8 @@ void libxsmm_reference_gemm(void *param, const libxsmm_gemm_descriptor *i_xgemm_
     libxsmm_ref_allocate_c_scratch(&l_gemm_def);
     libxsmm_ref_allocate_c_vnni_scratch(&l_gemm_def);
     libxsmm_ref_apply_preop(&l_gemm_def, gemm_param, &l_adjusted_desc);
-    libxsmm_ref_matmul(&l_gemm_def, (void*)gemm_param->a.primary, (void*)gemm_param->b.primary, (void*)l_gemm_def.c_scratch);
+    libxsmm_ref_matmul(&l_gemm_def, (void*)gemm_param->a.primary, (void*)gemm_param->b.primary,
+      libxsmm_ref_flat_c(&l_gemm_def, l_gemm_def.c_scratch, i_xgemm_desc));
     libxsmm_ref_apply_postop(&l_gemm_def, gemm_param, &l_adjusted_desc);
     libxsmm_ref_apply_c_vnni(&l_gemm_def, (void*)gemm_param->c.primary, i_xgemm_desc);
     libxsmm_ref_deallocate_c_scratch(&l_gemm_def);
@@ -3232,7 +3185,8 @@ void libxsmm_reference_gemm(void *param, const libxsmm_gemm_descriptor *i_xgemm_
     libxsmm_gemm_param *gemm_param = (libxsmm_gemm_param*)param;
     libxsmm_setup_gemm_def(&l_gemm_def, param, i_xgemm_desc);
     libxsmm_ref_allocate_c_vnni_scratch(&l_gemm_def);
-    libxsmm_ref_matmul( &l_gemm_def, (void*)gemm_param->a.primary, (void*)gemm_param->b.primary, (void*)gemm_param->c.primary);
+    libxsmm_ref_matmul( &l_gemm_def, (void*)gemm_param->a.primary, (void*)gemm_param->b.primary,
+      libxsmm_ref_flat_c(&l_gemm_def, (void*)gemm_param->c.primary, i_xgemm_desc));
     libxsmm_ref_apply_c_vnni(&l_gemm_def, (void*)gemm_param->c.primary, i_xgemm_desc);
     libxsmm_ref_deallocate_c_vnni_scratch(&l_gemm_def);
   }

@@ -298,6 +298,8 @@ LIBXSMM_EXTERN_C LIBXSMM_PACKED(struct) libxsmm_gemm_descriptor {
  * fields c1/c2 carry the packed-width and the packed layout, respectively.
  */
 #define LIBXSMM_GEMM_INTERNAL_FLAGS_2_PACKED_REFERENCE 0x8
+/** Marker for the reference GEMM: F16 compute models a fused F16 FMA (LIBXSMM_GEMM_F16_ACC_FMA). */
+#define LIBXSMM_GEMM_INTERNAL_FLAGS_2_F16_FMA_REFERENCE 0x10
 /** Packed-GEMM reference layouts (value stored in libxsmm_gemm_descriptor.c2). */
 #define LIBXSMM_PACKED_GEMM_REFERENCE_AC_RM 0
 #define LIBXSMM_PACKED_GEMM_REFERENCE_BC_RM 1
