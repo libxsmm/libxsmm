@@ -171,6 +171,12 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
        ( !( ((LIBXSMM_MELTW_TYPE_UNARY_RELU == i_xgemm_desc->eltw_cp_param) && (0 == (i_xgemm_desc->eltw_cp_flags & LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT))) ||
              (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID == i_xgemm_desc->eltw_cp_param) ) ||
          (0 != libxsmm_is_runtime_set_ldc_gemm( i_xgemm_desc )) ||
+         /* the activation helpers compute F32 lanes */
+         ( (LIBXSMM_DATATYPE_F32 != LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) &&
+           (LIBXSMM_DATATYPE_F16 != LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) &&
+           (LIBXSMM_DATATYPE_BF16 != LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) &&
+           (LIBXSMM_DATATYPE_BF8 != LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) &&
+           (LIBXSMM_DATATYPE_HF8 != LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype )) ) ||
          /* AArch64 and RV64 write the activation into C (reference fallback) */
          (io_generated_code->arch > LIBXSMM_X86_ALLFEAT) ) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );

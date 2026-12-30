@@ -6194,7 +6194,8 @@ void libxsmm_generator_gemm_store_C_part( libxsmm_generated_code*             io
             if (l_store_cp != 0) {
               libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VMOVDQU64, vname_cvt, l_vreg, LIBXSMM_X86_VEC_REG_UNDEF, l_c_vreg );
               if (l_c_is_f16 != 0) {
-                libxsmm_x86_instruction_vec_compute_2reg_mask_sae_imm8( io_generated_code, LIBXSMM_X86_INSTR_VCVTPS2PH, vname_cvt, l_c_vreg, l_c_vreg, 0, 1, 1, 0x00 );
+                libxsmm_x86_instruction_vec_compute_2reg_mask_sae_imm8( io_generated_code, LIBXSMM_X86_INSTR_VCVTPS2PH, vname_cvt, l_c_vreg, l_c_vreg, 0,
+                    (io_generated_code->arch < LIBXSMM_X86_AVX512_SKX) ? 0 : 1, (io_generated_code->arch < LIBXSMM_X86_AVX512_SKX) ? 0 : 1, 0x00 );
               }
               libxsmm_x86_instruction_unified_vec_move( io_generated_code, l_vstore,
                                                         i_gp_reg_mapping->gp_reg_c, l_idx_register, l_scale, l_offset,
