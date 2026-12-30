@@ -160,6 +160,18 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
     return;
   }
+  /* VNNI C is supported without an activation only */
+  if ( ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_C) != 0) && (LIBXSMM_MELTW_OPERATION_NONE != i_xgemm_desc->eltw_cp_op) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
+    return;
+  }
+  /* BF16 inputs with an F16 column bias are not implemented */
+  if ( (LIBXSMM_DATATYPE_BF16 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype )) &&
+       (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) &&
+       (LIBXSMM_DATATYPE_F16 == (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
+    return;
+  }
 
   /* Support this precision only in avx2 for now  */
   if ( l_is_Amxfp4_Bfp32_gemm > 0 ) {
