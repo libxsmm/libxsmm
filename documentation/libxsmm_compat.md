@@ -16,23 +16,7 @@ Version 2 remains feature wise compatible, i.e., equivalent but new API calls ar
 
 ## x86-64
 
-Since version 2.0, LIBXSMM focuses on the x86-64-v3 microarchitecture level (AVX2, FMA, and VEX-encoded instructions), which is the default baseline of many Linux distributions. Older x86-64 CPUs are still supported, but code paths are tuned for and validated against x86-64-v3 and newer.
-
-JIT-generated kernels may leave the upper halves of the YMM/ZMM registers dirty, i.e., they do not execute `VZEROUPPER` before returning. On some CPUs, subsequent legacy (non-VEX) SSE code then runs significantly slower (AVX-SSE transition penalty). This affects applications that mix LIBXSMM with code built for a pre-x86-64-v3 baseline, e.g., a math library whose SSE code path is selected. In this case, the caller is responsible for executing `VZEROUPPER` after calling LIBXSMM kernels, for instance:
-
-```C
-/* GCC/Clang: AVX must be enabled for this function if the translation unit targets a pre-x86-64-v3 baseline */
-__attribute__((target("avx"))) static void zero_upper(void) { __builtin_ia32_vzeroupper(); }
-/* ... */
-/* query once: VZEROUPPER is only valid (and only needed) if kernels target AVX or later */
-const int archid = libxsmm_get_target_archid();
-const int avx = (LIBXSMM_X86_AVX <= archid && LIBXSMM_X86_ALLFEAT > archid);
-/* ... */
-kernel(&param);
-if (avx) zero_upper(); /* with AVX enabled at compile-time: _mm256_zeroupper() */
-```
-
-Compiling the caller for x86-64-v3 (e.g., `-march=x86-64-v3`) is not sufficient on its own: compilers do not insert `VZEROUPPER` after an (indirect) call since the ABI assumes the callee returns with clean upper state. Explicit cleanup can only be omitted if all code executed after the kernel, including called libraries, is VEX-encoded (e.g., everything is built for x86-64-v3); otherwise retain the cleanup before entering legacy SSE code.
+Since version 2.0, LIBXSMM focuses on the x86-64-v3 microarchitecture level (AVX2, FMA, and VEX-encoded instructions), which is the default baseline of many Linux distributions. Older x86-64 CPUs are still supported, but code paths are tuned for and validated against x86-64-v3 and newer. JIT-generated kernels (AVX and later) execute `VZEROUPPER` before returning, i.e., they can be mixed with legacy (non-VEX) SSE code without AVX-SSE transition penalties.
 
 ### Enabling x86-64-v3
 
@@ -42,7 +26,7 @@ Whether a CPU supports x86-64-v3 can be checked with glibc 2.33 or later:
 /lib64/ld-linux-x86-64.so.2 --help | grep x86-64-v
 ```
 
-Several Linux distributions offer system libraries built for x86-64-v3, which reduces the legacy SSE code mixed with LIBXSMM:
+Several Linux distributions offer system libraries built for x86-64-v3:
 
 * **RHEL 10** and derivatives (CentOS Stream 10, AlmaLinux 10, Rocky Linux 10) are entirely built for x86-64-v3, i.e., nothing needs to be enabled (RHEL 9 targets x86-64-v2).
 * **Ubuntu** offers `amd64v3` package variants as an opt-in since 25.10 (all packages are rebuilt for 26.04 LTS). Note that an installation with `amd64v3` packages cannot be moved to a machine without x86-64-v3 support. See [Introducing architecture variants](https://discourse.ubuntu.com/t/introducing-architecture-variants-amd64v3-now-available-in-ubuntu-25-10/71312):
