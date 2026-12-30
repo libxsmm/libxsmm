@@ -165,9 +165,14 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
     return;
   }
-  /* an activation stored to Cp (store_cp) is not implemented; storing a VNNI copy of C to Cp is */
+  /* an activation stored to Cp (store_cp, C's type and ldc): ReLU without bitmask or sigmoid; storing a VNNI copy of C to Cp is separate */
   if ( ((i_xgemm_desc->internal_flags_2 & 0x4) != 0) && (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) &&
-       (LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_NORM_TO_VNNI2 != i_xgemm_desc->eltw_cp_param) ) {
+       (LIBXSMM_MELTW_TYPE_UNARY_TRANSFORM_NORM_TO_VNNI2 != i_xgemm_desc->eltw_cp_param) &&
+       ( !( ((LIBXSMM_MELTW_TYPE_UNARY_RELU == i_xgemm_desc->eltw_cp_param) && (0 == (i_xgemm_desc->eltw_cp_flags & LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT))) ||
+             (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID == i_xgemm_desc->eltw_cp_param) ) ||
+         (0 != libxsmm_is_runtime_set_ldc_gemm( i_xgemm_desc )) ||
+         /* AArch64 and RV64 write the activation into C (reference fallback) */
+         (io_generated_code->arch > LIBXSMM_X86_ALLFEAT) ) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
     return;
   }

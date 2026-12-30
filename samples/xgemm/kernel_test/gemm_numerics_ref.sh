@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # GEMM numerics against the reference (libxsmm/libxsmm#1156): F16 accumulation is bit-exact against the per-target
 # model (GEMM_KERNEL_EXACT), the fused bias (another type, or a full matrix D) is added in F32 after beta*C and the
-# products, and VNNI C with ldc > M leaves the padding rows untouched. Exit code 254 (reference kernel) is no error.
+# products, VNNI C with ldc > M leaves the padding rows untouched, and store_cp (GEMM_KERNEL_STORE_CP) keeps C before the
+# activation and writes the activation to Cp. Exit code 254 (reference kernel) is no error.
 
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 TESTFILE=$(mktemp)
@@ -65,5 +66,13 @@ for BETA in 0 1; do
     done
   done
   run ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel" BF16 BF16 F32 BF16 "${TESTFILE}" 1 ${BETA} 0 0 0 0 0 0 1 nobr 1 1 1 1 0
+  # store_cp: C before, Cp after the activation (flat and VNNI A, F16 split store)
+  for UNARY_POSTOP in 1 3; do
+    for PREC in F32:F32:F32:F32:0 BF16:BF16:F32:BF16:0 BF16:BF16:F32:BF16:1 BF16:BF16:F32:F32:1 F16:F16:F16:F16:0 F16:F16:F16:F32:0; do
+      IFS=: read -r PREC_A PREC_B PREC_COMP PREC_C AVNNI <<< "${PREC}"
+      run env GEMM_KERNEL_STORE_CP=1 ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel_fused" ${PREC_A} ${PREC_B} ${PREC_COMP} ${PREC_C} "${TESTFILE}" \
+        1 ${BETA} 0 0 0 0 ${AVNNI} 0 0 nobr 1 1 1 1 0 1 ${UNARY_POSTOP}
+    done
+  done
 done
 exit ${RESULT}

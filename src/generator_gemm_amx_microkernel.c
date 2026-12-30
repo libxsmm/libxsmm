@@ -680,8 +680,8 @@ void libxsmm_generator_gemm_amx_paired_tilestore( libxsmm_generated_code*       
   if (fuse_relu == 1) {
     libxsmm_generator_gemm_getval_stack_var( io_generated_code, i_micro_kernel_config, LIBXSMM_GEMM_STACK_VAR_ELT_OUTPUT_PTR, gp_reg_relu );
   }
-  if (vnni_cvt_output_ext_buf == 1) {
-    libxsmm_generator_gemm_getval_stack_var( io_generated_code, i_micro_kernel_config, LIBXSMM_GEMM_STACK_VAR_ELT_OUTPUT_PTR, gp_vnni_out_ext_buf );
+  if ((overwrite_C == 0) || (vnni_cvt_output_ext_buf == 1)) {
+    libxsmm_generator_gemm_getval_stack_var( io_generated_code, i_micro_kernel_config, LIBXSMM_GEMM_STACK_VAR_ELT_OUTPUT_PTR, gp_reg_outptr );
   }
 
   if (use_gemm_scratch > 0) {

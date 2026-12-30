@@ -423,15 +423,21 @@ LIBXSMM_API_INTERN void libxsmm_generator_gemm_sse_avx_avx2_avx512_kernel( libxs
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
     return;
   }
-  /* the F16 split store writes an activation into C and treats the Cp pointer as ReLU bitmask: no separate Cp,
-     and the per-column bitmask offset has to fit a 32-bit displacement */
+  /* the F16 split store treats the Cp pointer as ReLU bitmask: the per-column bitmask offset has to fit a 32-bit displacement */
   if ( (libxsmm_x86_is_f16_split_store( io_generated_code->arch, l_xgemm_desc ) != 0) &&
        (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_A_PREC( l_xgemm_desc->datatype )) &&
        (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( l_xgemm_desc->datatype )) &&
        (LIBXSMM_MELTW_OPERATION_UNARY == l_xgemm_desc->eltw_cp_op) &&
-       ( ((l_xgemm_desc->internal_flags_2 & 0x4) != 0) ||
-         ( ((l_xgemm_desc->eltw_cp_flags & LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT) != 0) &&
-           ((((unsigned long long)l_xgemm_desc->n * l_xgemm_desc->ldcp) / 8) > 0x7fffffffULL) ) ) ) {
+       ((l_xgemm_desc->eltw_cp_flags & LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT) != 0) &&
+       ((((unsigned long long)l_xgemm_desc->n * l_xgemm_desc->ldcp) / 8) > 0x7fffffffULL) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
+    return;
+  }
+  /* store_cp: I8 x I8 with F32 C adds C after the activation step, ACE has its own store */
+  if ( ((l_xgemm_desc->internal_flags_2 & 0x4) != 0) && (LIBXSMM_MELTW_OPERATION_UNARY == l_xgemm_desc->eltw_cp_op) &&
+       ( ((LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( l_xgemm_desc->datatype )) &&
+          (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc->datatype ))) ||
+         (libxsmm_generator_gemm_avx512_use_ace(io_generated_code, l_xgemm_desc) != 0) ) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_ARCH_PREC );
     return;
   }

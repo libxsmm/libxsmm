@@ -123,6 +123,8 @@ typedef struct gemm_def {
   /* binary post-op D: datatype, and full MxN matrix (ld bop_ld) instead of a column broadcast */
   libxsmm_datatype bias_type;
   unsigned int bias_full;
+  /* the activation goes to Cp (C's type and ldc), C keeps the result before the activation */
+  unsigned int store_cp;
 } gemm_def;
 
 /* one step of the F16-input accumulation (a and b are F16 values for F16 accumulation) */
@@ -143,6 +145,7 @@ LIBXSMM_INLINE float gold_f16_acc_step( const gemm_def* i_gemm_def, float i_acc,
 typedef struct fusion_args {
   char *colbias;
   char *relu_bitmask;
+  char *cp;
 } fusion_args;
 
 LIBXSMM_INLINE
@@ -2535,8 +2538,24 @@ void ref_fused_matmul( gemm_def* i_gemm_def_in, void* l_a, void* l_b, void* l_c_
   }
 
   if ( i_gemm_def->unary_postop == SIGMOID ) {
+    if (0 != i_gemm_def->store_cp) {
+      for (j = 0; j < n; j++) {
+        for (i = 0; i < m; i++) {
+          gold_set_f32( l_c_type, l_c_gold, (size_t)j*ldc+i, l_t[j*ldc+i] );
+        }
+      }
+      l_c_gold = ref_fusion_arguments->cp;
+    }
     apply_sigmoid(i_gemm_def, l_t);
   } else if ( (i_gemm_def->unary_postop == RELU_NOBITMASK) || (i_gemm_def->unary_postop == RELU_BITMASK) ) {
+    if (0 != i_gemm_def->store_cp) {
+      for (j = 0; j < n; j++) {
+        for (i = 0; i < m; i++) {
+          gold_set_f32( l_c_type, l_c_gold, (size_t)j*ldc+i, l_t[j*ldc+i] );
+        }
+      }
+      l_c_gold = ref_fusion_arguments->cp;
+    }
     apply_relu(i_gemm_def, l_t, ref_fusion_arguments->relu_bitmask, ( i_gemm_def->unary_postop == RELU_NOBITMASK ) ? 0 : 1);
   }
 
@@ -2909,6 +2928,7 @@ double jit_matmul( const gemm_def*    i_gemm_def,
       l_argops.cp_unary_type  = LIBXSMM_MELTW_TYPE_UNARY_RELU;
       l_argops.cp_unary_flags = LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT;
     }
+    l_argops.store_cp = (0 != i_gemm_def->store_cp) ? 1 : 0;
   }
 
   l_start = libxsmm_timer_tick();
@@ -2951,6 +2971,9 @@ double jit_matmul( const gemm_def*    i_gemm_def,
   if (i_gemm_def->unary_postop != OP_NONE ) {
     if (i_gemm_def->unary_postop == RELU_BITMASK) {
       gemm_param.c.secondary  =  i_fusion_arguments->relu_bitmask;
+    }
+    if (0 != i_gemm_def->store_cp) {
+      gemm_param.c.secondary  =  i_fusion_arguments->cp;
     }
   }
 #else
@@ -3326,6 +3349,8 @@ int main(int argc, char* argv []) {
   const char *const l_env_bias_type = getenv("GEMM_KERNEL_BIAS_TYPE");
   const char *const l_env_bias_full = getenv("GEMM_KERNEL_BIAS_FULL");
   const unsigned int l_bias_full = ( (NULL != l_env_bias_full) && ('\0' != *l_env_bias_full) && ('0' != *l_env_bias_full) ) ? 1 : 0;
+  const char *const l_env_store_cp = getenv("GEMM_KERNEL_STORE_CP");
+  const unsigned int l_store_cp = ( (NULL != l_env_store_cp) && ('\0' != *l_env_store_cp) && ('0' != *l_env_store_cp) ) ? 1 : 0;
   /* ReLU bitmask stride from M instead of ldc (ldcp independent of a padded C) */
   const char *const l_env_mask_ld_m = getenv("GEMM_KERNEL_MASK_LD_M");
   const int l_mask_ld_m = ( (NULL != l_env_mask_ld_m) && ('\0' != *l_env_mask_ld_m) && ('0' != *l_env_mask_ld_m) ) ? 1 : 0;
@@ -3924,6 +3949,10 @@ int main(int argc, char* argv []) {
     fprintf(stderr, "Warning: beta needs to be 0.0 when C_vnni fusion is requested... setting beta to 0.0...\n");
     l_beta = 0.0;
   }
+  if ( (0 != l_store_cp) && (l_unary_postop != RELU_NOBITMASK) && (l_unary_postop != SIGMOID) ) {
+    fprintf(stderr, "ERROR: GEMM_KERNEL_STORE_CP requires ReLU without bitmask or sigmoid\n");
+    exit(EXIT_FAILURE);
+  }
 
   /* check MXFP4 C constraints */
   if ( l_gemm_def.is_Cmxfp4 > 0 ) {
@@ -4055,6 +4084,7 @@ int main(int argc, char* argv []) {
   }
   l_gemm_def.bias_type = (NULL != l_env_bias_type && '\0' != *l_env_bias_type) ? char_to_libxsmm_datatype( l_env_bias_type ) : l_dtype_c;
   l_gemm_def.bias_full = l_bias_full;
+  l_gemm_def.store_cp = l_store_cp;
   l_gemm_def.alpha = l_alpha;
   l_gemm_def.beta = l_beta;
   l_gemm_def.trans_a = l_trans_a;
@@ -4187,7 +4217,7 @@ int main(int argc, char* argv []) {
 #endif
     {
       char *l_a, *l_b, *l_c, *l_c_perf, *l_c_gold, *l_a_aux = NULL, *l_c_init = NULL;
-      char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL;
+      char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL, *l_cp = NULL, *l_cp_gold = NULL;
       /* F16 compute with F32 or F16 C: C rows >= M and bytes past C must stay untouched */
       const int l_check_c_bounds = ( (l_gemm_def.a_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16) &&
                                      (l_gemm_def.comp_type == LIBXSMM_DATATYPE_F16) && (l_vnni_c == 0) &&
@@ -4341,6 +4371,15 @@ int main(int argc, char* argv []) {
         memcpy(l_relu_bitmask_gold, l_relu_bitmask, sizeof(char) * mask_ld * l_n);
         fusion_arguments.relu_bitmask = l_relu_bitmask;
         ref_fusion_arguments.relu_bitmask = l_relu_bitmask_gold;
+      }
+
+      if (0 != l_gemm_def.store_cp) {
+        l_cp      = (char*)libxsmm_aligned_malloc(l_c_size + C_GUARD, 64);
+        l_cp_gold = (char*)libxsmm_aligned_malloc(l_c_size, 64);
+        memset( l_cp, 0x5A, l_c_size + C_GUARD );
+        memset( l_cp_gold, 0x5A, l_c_size );
+        fusion_arguments.cp = l_cp;
+        ref_fusion_arguments.cp = l_cp_gold;
       }
 
       if (l_gemm_def.trans_a == 0) {
@@ -5477,6 +5516,25 @@ int main(int argc, char* argv []) {
             }
           }
         }
+        if (0 != l_gemm_def.store_cp) {
+          const size_t l_tsize = LIBXSMM_TYPESIZE(l_gemm_def.c_type);
+          libxsmm_blasint l_cn;
+          int l_g;
+          error = LIBXSMM_MAX( error, check_matrix( l_gemm_def.c_type, l_cp_gold, l_cp, l_ldc, l_m, l_n ) );
+          for (l_cn = 0; l_cn < l_n; ++l_cn) {
+            const size_t l_off = ((size_t)l_cn * (size_t)l_ldc + (size_t)l_m) * l_tsize;
+            if (0 != memcmp(l_cp + l_off, l_cp_gold + l_off, (size_t)(l_ldc - l_m) * l_tsize)) {
+              fprintf(stderr, "ERROR: Cp written beyond row %i in column %i\n", (int)l_m, (int)l_cn);
+              exit(EXIT_FAILURE);
+            }
+          }
+          for (l_g = 0; l_g < C_GUARD; ++l_g) {
+            if (0x5A != (unsigned char)l_cp[l_c_size + l_g]) {
+              fprintf(stderr, "ERROR: Cp written past its end (byte %i)\n", l_g);
+              exit(EXIT_FAILURE);
+            }
+          }
+        }
         if (l_gemm_def.is_Cmxfp4 > 0 && l_c_gold_scf_mxfp4 != NULL) {
           libxsmm_blasint l_scf_ld = l_ldc / 32;
           libxsmm_blasint l_scf_m = l_m / 32;
@@ -5535,6 +5593,10 @@ int main(int argc, char* argv []) {
       if (l_gemm_def.unary_postop == RELU_BITMASK) {
         libxsmm_free(l_relu_bitmask);
         libxsmm_free(l_relu_bitmask_gold);
+      }
+      if (0 != l_gemm_def.store_cp) {
+        libxsmm_free(l_cp);
+        libxsmm_free(l_cp_gold);
       }
       if (l_c_gold_scf_mxfp4 != NULL) {
         libxsmm_free(l_c_gold_scf_mxfp4);
