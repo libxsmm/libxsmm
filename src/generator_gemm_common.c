@@ -172,7 +172,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_x86_has_f16_arith ( unsigned int i_arch,
             (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype ))) ) ? 1 : 0;
 }
 
-/* native F16 compute storing each F16 accumulator as two F32 halves: F32 C, or F16xF16 with F16 C and a fused activation or a non-F16 bias (computed in F32) */
+/* native F16 compute storing each F16 accumulator as two F32 halves: F32 C, or F16xF16 with F16 C and a fused activation,
+   a non-F16 bias, or an F16 bias with beta=1 (C and bias are added in F32 before a single rounding) */
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_split_store ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
   const int l_c_prec = LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
   if ( (LIBXSMM_DATATYPE_F16 != LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) || (libxsmm_x86_has_f16_arith( i_arch, i_xgemm_desc ) == 0) ) {
@@ -188,7 +189,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_split_store ( unsigned int i_
            ( ( (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) &&
                ((LIBXSMM_MELTW_TYPE_UNARY_RELU == i_xgemm_desc->eltw_cp_param) || (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID == i_xgemm_desc->eltw_cp_param)) ) ||
              ( (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) &&
-               (LIBXSMM_DATATYPE_F16 != (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux) ) ) ) ? 1 : 0;
+               ( (LIBXSMM_DATATYPE_F16 != (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux) ||
+                 (0 == (LIBXSMM_GEMM_FLAG_BETA_0 & i_xgemm_desc->flags)) ) ) ) ) ? 1 : 0;
 }
 
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Amxfp4_Bmxfp4_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc ) {
