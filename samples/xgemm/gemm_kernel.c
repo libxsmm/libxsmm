@@ -146,6 +146,7 @@ typedef struct fusion_args {
   char *colbias;
   char *relu_bitmask;
   char *cp;
+  char *cp_perf;
 } fusion_args;
 
 LIBXSMM_INLINE
@@ -3107,6 +3108,9 @@ double jit_matmul( const gemm_def*    i_gemm_def,
   }
   /* run performance */
   gemm_param.c.primary = (void*)o_c_perf;
+  if (0 != i_gemm_def->store_cp) {
+    gemm_param.c.secondary = i_fusion_arguments->cp_perf;
+  }
   l_start = libxsmm_timer_tick();
   if (i_gemm_def->br_type == 0) {
     gemm_param.a.primary = (void*)(uintptr_t)i_a;
@@ -4217,7 +4221,7 @@ int main(int argc, char* argv []) {
 #endif
     {
       char *l_a, *l_b, *l_c, *l_c_perf, *l_c_gold, *l_a_aux = NULL, *l_c_init = NULL;
-      char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL, *l_c_act = NULL, *l_c_act_gold = NULL;
+      char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL, *l_c_act = NULL, *l_c_act_gold = NULL, *l_c_act_perf = NULL;
       /* F16 compute with F32 or F16 C: C rows >= M and bytes past C must stay untouched */
       const int l_check_c_bounds = ( (l_gemm_def.a_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16) &&
                                      (l_gemm_def.comp_type == LIBXSMM_DATATYPE_F16) && (l_vnni_c == 0) &&
@@ -4377,8 +4381,10 @@ int main(int argc, char* argv []) {
         l_c_act      = (char*)libxsmm_aligned_malloc(l_c_size + C_GUARD, 64);
         l_c_act_gold = (char*)libxsmm_aligned_malloc(l_c_size, 64);
         memset( l_c_act, 0x5A, l_c_size + C_GUARD );
+        l_c_act_perf = (char*)libxsmm_aligned_malloc(l_c_size, 64);
         memset( l_c_act_gold, 0x5A, l_c_size );
         fusion_arguments.cp = l_c_act;
+        fusion_arguments.cp_perf = l_c_act_perf;
         ref_fusion_arguments.cp = l_c_act_gold;
       }
 
@@ -5597,6 +5603,7 @@ int main(int argc, char* argv []) {
       if (0 != l_gemm_def.store_cp) {
         libxsmm_free(l_c_act);
         libxsmm_free(l_c_act_gold);
+        libxsmm_free(l_c_act_perf);
       }
       if (l_c_gold_scf_mxfp4 != NULL) {
         libxsmm_free(l_c_gold_scf_mxfp4);
