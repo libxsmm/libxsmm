@@ -5679,6 +5679,8 @@ void libxsmm_generator_gemm_amx_kernel_wrapper( libxsmm_generated_code* io_gener
   /* zeroed: the x86 encoders OR bits into the buffer; binary code only (string appends reallocate generated_code) */
   char *const l_scratch = (1 < io_generated_code->code_type && 0 == (l_c_hints & i_xgemm_desc_const->flags) && NULL != io_generated_code->generated_code)
     ? (char*)calloc(l_scratch_size, 1) : NULL;
+  /* AMX accumulates in F32: the reference fallback and the tests have to model it the same way */
+  LIBXSMM_ASSERT( LIBXSMM_GEMM_F16_ACC_NONE == libxsmm_generator_gemm_f16_acc( io_generated_code->arch, i_xgemm_desc_const ) );
   if ( NULL == l_scratch ) {
     internal_generator_gemm_amx_kernel_wrapper( io_generated_code, i_xgemm_desc_const );
   } else {

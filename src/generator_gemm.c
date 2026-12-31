@@ -39,6 +39,39 @@ LIBXSMM_API_INLINE int libxsmm_generator_gemm_shape_fits_int32( const libxsmm_ge
            libxsmm_operand_fits_int32( l_ldc, l_n, l_size_c ) ) ? 1 : 0;
 }
 
+/* mirrors the x86 backend choice below: the ACE and AMX tile ops accumulate in F32 whatever the compute type */
+LIBXSMM_API
+libxsmm_gemm_f16_acc libxsmm_generator_gemm_f16_acc( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
+  const int l_a = LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype );
+  const int l_comp = LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype );
+  const unsigned int l_vnni_a = ((i_xgemm_desc->flags & LIBXSMM_GEMM_FLAG_VNNI_A) != 0) ? 1 : 0;
+  libxsmm_generated_code l_code;
+  if ( (LIBXSMM_DATATYPE_F16 != LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) ||
+       ((LIBXSMM_DATATYPE_F16 != l_a) && (LIBXSMM_DATATYPE_I8 != l_a) && (LIBXSMM_DATATYPE_BF8 != l_a) && (LIBXSMM_DATATYPE_I4X2 != l_a)) ||
+       ((LIBXSMM_DATATYPE_F16 != l_comp) && (LIBXSMM_DATATYPE_IMPLICIT != l_comp)) ) {
+    return LIBXSMM_GEMM_F16_ACC_NONE;
+  }
+  /* no F16 arithmetic in the other JIT backends: only the reference computes F16 there */
+  if ( (i_arch < LIBXSMM_X86_GENERIC) || (i_arch > LIBXSMM_X86_ALLFEAT) ) {
+    return (LIBXSMM_DATATYPE_F16 == l_comp) ? LIBXSMM_GEMM_F16_ACC_EMU : LIBXSMM_GEMM_F16_ACC_NONE;
+  }
+  memset( &l_code, 0, sizeof(l_code) );
+  l_code.arch = i_arch;
+  if ( (libxsmm_generator_gemm_avx512_use_ace( &l_code, i_xgemm_desc ) != 0) && (libxsmm_x86_is_16bit_ace_gemm( i_arch, i_xgemm_desc ) != 0) ) {
+    return LIBXSMM_GEMM_F16_ACC_NONE;
+  }
+  if ( (i_arch >= LIBXSMM_X86_AVX512_GNR) && (i_arch < LIBXSMM_X86_ALLFEAT) &&
+       ( ( (LIBXSMM_DATATYPE_F16 == l_a) && (i_arch != LIBXSMM_X86_AVX512_ACE1) && ((l_vnni_a != 0) || (i_arch >= LIBXSMM_X86_AVX512_DMR)) ) ||
+         ( (LIBXSMM_DATATYPE_BF8 == l_a) && (l_vnni_a != 0) ) ) ) {
+    return LIBXSMM_GEMM_F16_ACC_NONE;
+  }
+  if ( (LIBXSMM_DATATYPE_IMPLICIT == l_comp) &&
+       ((i_arch < LIBXSMM_X86_AVX512_SPR) || (libxsmm_generator_gemm_avx512_use_ace( &l_code, i_xgemm_desc ) != 0)) ) {
+    return LIBXSMM_GEMM_F16_ACC_NONE;
+  }
+  return (libxsmm_x86_has_f16_arith( i_arch, i_xgemm_desc ) != 0) ? LIBXSMM_GEMM_F16_ACC_FMA : LIBXSMM_GEMM_F16_ACC_EMU;
+}
+
 LIBXSMM_API
 void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_code,
                                     const libxsmm_gemm_descriptor* i_xgemm_desc ) {
@@ -229,6 +262,14 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
          ( l_xgemm_desc_mod.eltw_ap_op != LIBXSMM_MELTW_OPERATION_NONE ) ||
          ( l_xgemm_desc_mod.eltw_bp_op != LIBXSMM_MELTW_OPERATION_NONE ) ||
          ( l_xgemm_desc_mod.eltw_cp_op != LIBXSMM_MELTW_OPERATION_NONE ) ) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
+    return;
+  }
+
+  /* AArch64 kernels load the column bias with C's predicates (SVE) or as F32 (ASIMD): a bias of another type is not implemented */
+  if ( (io_generated_code->arch >= LIBXSMM_AARCH64_V81) && (io_generated_code->arch <= LIBXSMM_AARCH64_ALLFEAT) &&
+       ( libxsmm_gemm_descriptor_get_meltw_operation(&l_xgemm_desc_mod) == LIBXSMM_MELTW_OPERATION_BINARY ) &&
+       ( (int)l_xgemm_desc_mod.meltw_datatype_aux != LIBXSMM_GEMM_GETENUM_C_PREC( l_xgemm_desc_mod.datatype ) ) ) {
     LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
     return;
   }
