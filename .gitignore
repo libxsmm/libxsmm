@@ -29,6 +29,7 @@ bin
 tmp
 obj
 .shell.sh
+.shell.sh.*
 .couscous
 .vscode
 .state
