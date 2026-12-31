@@ -5643,7 +5643,8 @@ int main(int argc, char* argv []) {
     if ( (l_total_max_error < error) && (l_run_check == 1) && (l_retry_case == 0) ) {
       l_total_max_error = error;
     }
-    if ( ((l_zero_a != 0) || ((l_exact_f16 != 0) && (LIBXSMM_GEMM_F16_ACC_NONE != l_gemm_def.f16_acc))) &&
+    /* sigmoid is a rational approximation that differs by a few ulp between kernels: not exact */
+    if ( ((l_zero_a != 0) || ((l_exact_f16 != 0) && (LIBXSMM_GEMM_F16_ACC_NONE != l_gemm_def.f16_acc))) && (SIGMOID != l_unary_postop) &&
          (l_run_check == 1) && ((0.0 != error) || (0.0 != error_bitmask)) ) {
       fprintf(stderr, "ERROR: %s requires an exact result (error %g, bitmask error %g)\n", (0 != l_zero_a) ? "GEMM_KERNEL_ZERO_A" : "GEMM_KERNEL_EXACT", error, error_bitmask);
       exit(EXIT_FAILURE);

@@ -172,7 +172,8 @@ LIBXSMM_API_INTERN unsigned int libxsmm_x86_has_f16_arith ( unsigned int i_arch,
             (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype ))) ) ? 1 : 0;
 }
 
-/* native F16 compute storing each F16 accumulator as two F32 halves: F32 C, or F16xF16 with F16 C and a fused activation (computed in F32) */
+/* native F16 compute storing each F16 accumulator as two F32 halves: F32 C, or F16xF16 with F16 C and a fused activation,
+   a non-F16 bias, or an F16 bias with beta=1 (C and bias are added in F32 before a single rounding) */
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_split_store ( unsigned int i_arch, const libxsmm_gemm_descriptor* i_xgemm_desc ) {
   const int l_c_prec = LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype );
   if ( (LIBXSMM_DATATYPE_F16 != LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) || (libxsmm_x86_has_f16_arith( i_arch, i_xgemm_desc ) == 0) ) {
@@ -185,8 +186,11 @@ LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_f16_split_store ( unsigned int i_
            (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) &&
            (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) &&
            ((LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI & i_xgemm_desc->flags) == LIBXSMM_GEMM_FLAG_USE_XGEMM_EXT_ABI) &&
-           (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) &&
-           ((LIBXSMM_MELTW_TYPE_UNARY_RELU == i_xgemm_desc->eltw_cp_param) || (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID == i_xgemm_desc->eltw_cp_param)) ) ? 1 : 0;
+           ( ( (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) &&
+               ((LIBXSMM_MELTW_TYPE_UNARY_RELU == i_xgemm_desc->eltw_cp_param) || (LIBXSMM_MELTW_TYPE_UNARY_SIGMOID == i_xgemm_desc->eltw_cp_param)) ) ||
+             ( (LIBXSMM_MELTW_OPERATION_BINARY == libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) &&
+               ( (LIBXSMM_DATATYPE_F16 != (libxsmm_datatype)i_xgemm_desc->meltw_datatype_aux) ||
+                 (0 == (LIBXSMM_GEMM_FLAG_BETA_0 & i_xgemm_desc->flags)) ) ) ) ) ? 1 : 0;
 }
 
 LIBXSMM_API_INTERN unsigned int libxsmm_x86_is_Amxfp4_Bmxfp4_gemm ( const libxsmm_gemm_descriptor* i_xgemm_desc ) {
@@ -1517,7 +1521,7 @@ void libxsmm_generator_gemm_add_colbias_to_2D_block( libxsmm_generated_code*    
               LIBXSMM_X86_GP_REG_UNDEF, 0,
               (l_m * (i_micro_kernel_config->vector_length)) * 2,
               l_vname,
-              0, (colbias_precision == LIBXSMM_DATATYPE_BF16) ? 2 : 1, 1, 0 );
+              0, 1, 1, 0 );
         }
       } else {
         char l_vname = ( i_micro_kernel_config->instruction_set < LIBXSMM_X86_AVX ) ? 'x' :
@@ -1563,13 +1567,13 @@ void libxsmm_generator_gemm_add_colbias_to_2D_block( libxsmm_generated_code*    
               i_gp_reg_mapping->gp_reg_help_2,
               LIBXSMM_X86_GP_REG_UNDEF, 0,
               l_m * (i_micro_kernel_config->vector_length),
-              ( ( i_micro_kernel_config->instruction_set >= LIBXSMM_X86_AVX512_VL256_SKX) && ( i_micro_kernel_config->instruction_set < LIBXSMM_X86_AVX512_SKX ) ) ? 'y' : 'z',
-              0, 2, 1, 0 );
+              'x',
+              0, 1, 1, 0 );
         }
       } else {
         libxsmm_x86_instruction_vec_move( io_generated_code,
             i_micro_kernel_config->instruction_set,
-            ( io_generated_code->arch < LIBXSMM_X86_AVX512_SKX) ? LIBXSMM_X86_INSTR_VMOVSD : i_micro_kernel_config->c_vmove_instruction,
+            ( io_generated_code->arch < LIBXSMM_X86_AVX512_SKX) ? LIBXSMM_X86_INSTR_VMOVSD : LIBXSMM_X86_INSTR_VMOVUPS,
             i_gp_reg_mapping->gp_reg_help_2,
             LIBXSMM_X86_GP_REG_UNDEF, 0,
             l_m * (i_micro_kernel_config->vector_length),
@@ -1599,13 +1603,13 @@ void libxsmm_generator_gemm_add_colbias_to_2D_block( libxsmm_generated_code*    
               i_gp_reg_mapping->gp_reg_help_2,
               LIBXSMM_X86_GP_REG_UNDEF, 0,
               l_m * (i_micro_kernel_config->vector_length),
-              ( ( i_micro_kernel_config->instruction_set >= LIBXSMM_X86_AVX512_VL256_SKX) && ( i_micro_kernel_config->instruction_set < LIBXSMM_X86_AVX512_SKX ) ) ? 'y' : 'z',
-              0, 2, 1, 0 );
+              'x',
+              0, 1, 1, 0 );
         }
       } else {
         libxsmm_x86_instruction_vec_move( io_generated_code,
             i_micro_kernel_config->instruction_set,
-            ( io_generated_code->arch < LIBXSMM_X86_AVX512_SKX) ? LIBXSMM_X86_INSTR_VMOVSD : i_micro_kernel_config->c_vmove_instruction,
+            ( io_generated_code->arch < LIBXSMM_X86_AVX512_SKX) ? LIBXSMM_X86_INSTR_VMOVSD : LIBXSMM_X86_INSTR_VMOVUPS,
             i_gp_reg_mapping->gp_reg_help_2,
             LIBXSMM_X86_GP_REG_UNDEF, 0,
             l_m * (i_micro_kernel_config->vector_length),
@@ -1628,7 +1632,8 @@ void libxsmm_generator_gemm_add_colbias_to_2D_block( libxsmm_generated_code*    
                                           mask_gpr, LIBXSMM_X86_GP_REG_UNDEF, 0, 0, 'y', aux_vreg, 0, 0, 0 );
       }
 
-      libxsmm_x86_instruction_unified_vec_move( io_generated_code, i_micro_kernel_config->c_vmove_instruction,
+      libxsmm_x86_instruction_unified_vec_move( io_generated_code,
+          ( i_micro_kernel_config->instruction_set < LIBXSMM_X86_AVX ) ? LIBXSMM_X86_INSTR_MOVUPS : LIBXSMM_X86_INSTR_VMOVUPS,
           i_gp_reg_mapping->gp_reg_help_2, LIBXSMM_X86_GP_REG_UNDEF, 0,
           ((l_m * (i_micro_kernel_config->vector_length))) * 4,
           i_micro_kernel_config->vector_name,
@@ -5205,9 +5210,7 @@ void libxsmm_generator_gemm_add_C_late( libxsmm_generated_code*             io_g
     } else if ( (LIBXSMM_DATATYPE_I8 == LIBXSMM_GEMM_GETENUM_AB_COMMON_PREC( i_xgemm_desc->datatype ) ) && (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype ) ) && l_is_Amxfp4_Bi8_gemm == 0) {
       /* C is added after the scaled I32 -> F32 conversion in libxsmm_generator_gemm_store_C */
     } else {
-      if (LIBXSMM_DATATYPE_F32 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype) &&
-          LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype) &&
-          libxsmm_x86_has_f16_arith( io_generated_code->arch, i_xgemm_desc ) != 0) {
+      if (libxsmm_x86_is_f16_split_store( io_generated_code->arch, i_xgemm_desc ) != 0) {
         /* C is added after the F16 -> F32 conversion in libxsmm_generator_gemm_store_C */
       } else {
         const unsigned int l_c_is_f16 = (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_C_PREC( i_xgemm_desc->datatype)) ? 1 : 0;
@@ -5312,9 +5315,13 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
   /* the split store fuses bias and activation for F16xF16 only (mixed inputs as before) */
   const unsigned int l_f16_split_fuse = ( (l_f16_split != 0) &&
       (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) && (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) ) ? 1 : 0;
-  /* the split store adds an F32 column bias to each converted half (an F16 bias is added to the F16 accumulators) */
-  const unsigned int l_f16_split_f32_bias = ( (l_f16_split_fuse != 0) && (i_micro_kernel_config->fused_colbias == 1) &&
-                                              (LIBXSMM_DATATYPE_F32 == i_micro_kernel_config->colbias_dtype) ) ? 1 : 0;
+  /* the split store adds the column bias in F32 to each converted half */
+  const unsigned int l_f16_split_bias = ( (l_f16_split_fuse != 0) && (i_micro_kernel_config->fused_colbias == 1) &&
+                                              ( (LIBXSMM_DATATYPE_F32 == i_micro_kernel_config->colbias_dtype) ||
+                                                (LIBXSMM_DATATYPE_F16 == i_micro_kernel_config->colbias_dtype) ||
+                                                (LIBXSMM_DATATYPE_BF16 == i_micro_kernel_config->colbias_dtype) ||
+                                                (LIBXSMM_DATATYPE_BF8 == i_micro_kernel_config->colbias_dtype) ||
+                                                (LIBXSMM_DATATYPE_HF8 == i_micro_kernel_config->colbias_dtype) ) ) ? 1 : 0;
   /* AVX-512 F16C emulation keeps F16 accumulators: promote them to F32 before adding C (F32 C) or fusing bias/activation (F16 C) */
   const unsigned int l_f16_emu_promote = ( (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype )) &&
       (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_A_PREC( i_xgemm_desc->datatype )) && (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_B_PREC( i_xgemm_desc->datatype )) &&
@@ -5495,7 +5502,8 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
 
     /* Check if we have to add bias */
     if (LIBXSMM_GEMM_FUSED_COLBIAS(i_micro_kernel_config, LIBXSMM_DATATYPE_F32) ||
-        LIBXSMM_GEMM_FUSED_COLBIAS(i_micro_kernel_config, LIBXSMM_DATATYPE_BF16)) {
+        LIBXSMM_GEMM_FUSED_COLBIAS(i_micro_kernel_config, LIBXSMM_DATATYPE_BF16) ||
+        ((l_is_ABF16_BBF16_flat_cpx_gemm != 0) && (i_micro_kernel_config->fused_colbias == 1))) {
       libxsmm_generator_gemm_add_colbias_to_2D_block( io_generated_code, i_gp_reg_mapping, i_micro_kernel_config,
           i_micro_kernel_config->colbias_dtype, LIBXSMM_DATATYPE_F32, l_vec_reg_acc_start, l_m_blocking, i_n_blocking, i_m_blocking % i_micro_kernel_config->vector_length );
     }
@@ -5511,7 +5519,7 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
     }
     libxsmm_generator_gemm_add_C_late( io_generated_code, i_gp_reg_mapping, i_micro_kernel_config, i_xgemm_desc, i_m_blocking, i_n_blocking, l_f16_emu_promote );
     /* I8 -> F32 adds the bias after the scaled conversion below */
-    if ( (i_micro_kernel_config->fused_colbias == 1) && (l_is_i8_f32_gemm == 0) && (l_f16_split_f32_bias == 0) ) {
+    if ( (i_micro_kernel_config->fused_colbias == 1) && (l_is_i8_f32_gemm == 0) && (l_f16_split_bias == 0) ) {
       libxsmm_generator_gemm_add_colbias_to_2D_block( io_generated_code, i_gp_reg_mapping, i_micro_kernel_config,
           i_micro_kernel_config->colbias_dtype,
           (LIBXSMM_GEMM_FUSED_COLBIAS(i_micro_kernel_config, LIBXSMM_DATATYPE_F16) && (LIBXSMM_DATATYPE_F16 == LIBXSMM_GEMM_GETENUM_COMP_PREC( i_xgemm_desc->datatype)) &&
@@ -6095,8 +6103,7 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
       const unsigned int l_fused_relu = ( (l_f16_split_fuse != 0) &&
           ((i_micro_kernel_config->fused_relu_nobitmask == 1) || (i_micro_kernel_config->fused_relu == 1)) ) ? 1 : 0;
       const unsigned int l_fused_sigmoid = ((l_f16_split_fuse != 0) && (l_fused_relu == 0) && (i_micro_kernel_config->fused_sigmoid == 1)) ? 1 : 0;
-      /* F16 C is added to the F16 accumulators by libxsmm_generator_gemm_add_C_late */
-      const unsigned int l_beta1 = ( (0 == (LIBXSMM_GEMM_FLAG_BETA_0 & i_xgemm_desc->flags)) && (l_c_is_f16 == 0) ) ? 1 : 0;
+      const unsigned int l_beta1 = (0 == (LIBXSMM_GEMM_FLAG_BETA_0 & i_xgemm_desc->flags)) ? 1 : 0;
       const unsigned int l_rt_ldc = (libxsmm_is_runtime_set_ldc_gemm( i_xgemm_desc ) != 0) ? 1 : 0;
       const int l_idx_register = (l_rt_ldc != 0) ? i_gp_reg_mapping->gp_reg_kloop : LIBXSMM_X86_GP_REG_UNDEF;
       const int l_scale = (l_rt_ldc != 0) ? i_micro_kernel_config->datatype_size_out : 0;
@@ -6107,7 +6114,7 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
       if (l_rt_ldc != 0) {
         libxsmm_x86_instruction_alu_imm( io_generated_code, LIBXSMM_X86_INSTR_MOVQ, i_gp_reg_mapping->gp_reg_kloop, 0 );
       }
-      if (l_f16_split_f32_bias != 0) {
+      if (l_f16_split_bias != 0) {
         libxsmm_generator_gemm_getval_stack_var( io_generated_code, i_micro_kernel_config, LIBXSMM_GEMM_STACK_VAR_ELT_BIAS_PTR, bias_gpr );
       }
       for ( l_n = 0; l_n < i_n_blocking; l_n++ ) {
@@ -6144,14 +6151,31 @@ void libxsmm_generator_gemm_store_C( libxsmm_generated_code*             io_gene
             if (l_beta1 != 0) {
               libxsmm_x86_instruction_unified_vec_move( io_generated_code, i_micro_kernel_config->c_vmove_instruction,
                                                         i_gp_reg_mapping->gp_reg_c, l_idx_register, l_scale, l_offset,
-                                                        vname_cvt, l_c_vreg, (l_masked != 0) ? i_micro_kernel_config->use_masking_a_c : 0, 2 + l_h, 0);
+                                                        (l_c_is_f16 != 0) ? vname_f16 : vname_cvt, l_c_vreg, (l_masked != 0) ? i_micro_kernel_config->use_masking_a_c : 0, 2 + l_h, 0);
+              if (l_c_is_f16 != 0) {
+                libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, vname_cvt, l_c_vreg, l_c_vreg );
+              }
               libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VADDPS, vname_cvt, l_c_vreg, l_vreg, l_vreg );
             }
 
-            if (l_f16_split_f32_bias != 0) {
-              libxsmm_x86_instruction_unified_vec_move( io_generated_code, LIBXSMM_X86_INSTR_VMOVUPS,
-                                                        bias_gpr, LIBXSMM_X86_GP_REG_UNDEF, 0, (l_half * l_half_vlen) * 4,
-                                                        vname_cvt, l_c_vreg, (l_masked != 0) ? i_micro_kernel_config->use_masking_a_c : 0, 2 + l_h, 0);
+            if (l_f16_split_bias != 0) {
+              const unsigned int l_bias_size = LIBXSMM_TYPESIZE(i_micro_kernel_config->colbias_dtype);
+              /* an unmasked 8-element half of 8-bit values is only eight bytes */
+              const unsigned int l_bias_vmove = (4 == l_bias_size) ? LIBXSMM_X86_INSTR_VMOVUPS : ((2 == l_bias_size) ? LIBXSMM_X86_INSTR_VMOVDQU16 :
+                                                ( ((l_masked == 0) && ('y' == vname_cvt)) ? LIBXSMM_X86_INSTR_VMOVSD : LIBXSMM_X86_INSTR_VMOVDQU8 ));
+              libxsmm_x86_instruction_unified_vec_move( io_generated_code, l_bias_vmove,
+                                                        bias_gpr, LIBXSMM_X86_GP_REG_UNDEF, 0, (l_half * l_half_vlen) * l_bias_size,
+                                                        (4 == l_bias_size) ? vname_cvt : ((2 == l_bias_size) ? vname_f16 : 'x'), l_c_vreg,
+                                                        (l_masked != 0) ? i_micro_kernel_config->use_masking_a_c : 0, 2 + l_h, 0);
+              if (LIBXSMM_DATATYPE_F16 == i_micro_kernel_config->colbias_dtype) {
+                libxsmm_x86_instruction_vec_compute_2reg( io_generated_code, LIBXSMM_X86_INSTR_VCVTPH2PS, vname_cvt, l_c_vreg, l_c_vreg );
+              } else if (LIBXSMM_DATATYPE_BF16 == i_micro_kernel_config->colbias_dtype) {
+                libxsmm_generator_cvtbf16ps_sse_avx2_avx512( io_generated_code, vname_cvt, l_c_vreg, l_c_vreg );
+              } else if (LIBXSMM_DATATYPE_BF8 == i_micro_kernel_config->colbias_dtype) {
+                libxsmm_generator_cvtbf8ps_avx512( io_generated_code, vname_cvt, l_c_vreg, l_c_vreg );
+              } else if (LIBXSMM_DATATYPE_HF8 == i_micro_kernel_config->colbias_dtype) {
+                libxsmm_generator_cvthf8ps_avx512( io_generated_code, vname_cvt, l_c_vreg, l_c_vreg );
+              }
               libxsmm_x86_instruction_vec_compute_3reg( io_generated_code, LIBXSMM_X86_INSTR_VADDPS, vname_cvt, l_c_vreg, l_vreg, l_vreg );
             }
 

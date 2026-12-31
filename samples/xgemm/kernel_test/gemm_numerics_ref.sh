@@ -45,6 +45,15 @@ for BETA in 0 1; do
       run env GEMM_KERNEL_EXACT=1 ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel" F16 F16 ${PREC_COMP} ${PREC_C} "${EXACTFILE}" \
         1 ${BETA} 0 0 0 0 0 0 0 nobr 1 1 1 1 0
     done
+    # column bias of any type is added in F32 (exact for F16 accumulation)
+    for PREC_COMP in F16 F32; do
+      for BIAS_TYPE in F32 F16 BF16 BF8 HF8; do
+        for UNARY_POSTOP in 0 1; do
+          run env GEMM_KERNEL_EXACT=1 GEMM_KERNEL_BIAS_TYPE=${BIAS_TYPE} ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel_fused" F16 F16 ${PREC_COMP} ${PREC_C} \
+            "${EXACTFILE}" 1 ${BETA} 0 0 0 0 0 0 0 nobr 1 1 1 1 0 1 ${UNARY_POSTOP}
+        done
+      done
+    done
   done
   for UNARY_POSTOP in 0 1 3; do
     run env GEMM_KERNEL_BIAS_TYPE=F32 ${BIN_INSTR_TOOL} "${HERE}/../gemm_kernel_fused" BF16 BF16 F32 BF16 "${TESTFILE}" \
