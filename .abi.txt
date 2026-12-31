@@ -20,6 +20,7 @@ libxsmm_convert_f32_to_bf8_rne
 libxsmm_convert_f32_to_bf8_stochastic
 libxsmm_convert_f32_to_f16
 libxsmm_convert_f32_to_hf8_rne
+libxsmm_convert_f64_to_f16
 libxsmm_convert_hf8_f32
 libxsmm_convert_hf8_to_f32
 libxsmm_coprime
@@ -107,6 +108,7 @@ libxsmm_dsqrt
 libxsmm_dvalue
 libxsmm_finalize
 libxsmm_finalize_
+libxsmm_fma_f16
 libxsmm_free
 libxsmm_fsspmdm_create
 libxsmm_fsspmdm_destroy
@@ -117,6 +119,7 @@ libxsmm_gemm_descriptor_init_brgemm
 libxsmm_gemm_descriptor_init_brgemm_ext
 libxsmm_gemm_descriptor_init_gemm
 libxsmm_generator_gemm_directasm
+libxsmm_generator_gemm_f16_acc
 libxsmm_generator_gemm_inlineasm
 libxsmm_generator_gemm_kernel
 libxsmm_generator_gemm_reference_kernel
