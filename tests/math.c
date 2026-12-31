@@ -11,6 +11,9 @@
 #include <libxsmm_intrinsics_x86.h>
 #include <libxsmm_utils.h>
 #include <libxsmm.h>
+#if defined(__STDC_VERSION__) && (199901L <= __STDC_VERSION__) /*C99*/
+# include <fenv.h>
+#endif
 
 #define N 1000000
 
@@ -55,6 +58,54 @@ LIBXSMM_INLINE unsigned int ref_ilog2_u32(unsigned int u32)
 {
   return (unsigned int)ceil(LIBXSMM_LOG2(u32));
 }
+
+
+#if defined(__SIZEOF_INT128__)
+__extension__ typedef __int128 ref_int128;
+
+/* finite F16 value as m * 2^e */
+LIBXSMM_INLINE void ref_f16_split(unsigned short h, int* m, int* e)
+{
+  const int x = (h >> 10) & 0x1f, f = h & 0x3ff;
+  *m = (0 != x) ? (1024 + f) : f;
+  *e = (0 != x) ? (x - 25) : -24;
+  if (0 != (h & 0x8000)) *m = -*m;
+}
+
+
+/* a * b + c of finite F16 values, exact in units of 2^-48, rounded once to F16 (RNE); a zero result is +0 */
+LIBXSMM_INLINE unsigned short ref_fma_f16(unsigned short a, unsigned short b, unsigned short c)
+{
+  int ma, ea, mb, eb, mc, ec, p = 0, shift;
+  unsigned short sign = 0;
+  ref_int128 s, q, r, half, t;
+  ref_f16_split(a, &ma, &ea);
+  ref_f16_split(b, &mb, &eb);
+  ref_f16_split(c, &mc, &ec);
+  s = (ref_int128)ma * mb * ((ref_int128)1 << (ea + eb + 48)) + (ref_int128)mc * ((ref_int128)1 << (ec + 48));
+  if (0 == s) return 0;
+  if (0 > s) {
+    sign = 0x8000;
+    s = -s;
+  }
+  for (t = s; 1 < t; t >>= 1) ++p;
+  shift = LIBXSMM_MAX(p - 10, 24);
+  q = s >> shift;
+  r = s - (q << shift);
+  half = (ref_int128)1 << (shift - 1);
+  if (half < r || (half == r && 0 != (q & 1))) ++q;
+  { const double v = ldexp((double)q, shift - 48);
+    return (unsigned short)(sign | ((65504.0 < v) ? 0x7c00 : libxsmm_convert_f32_to_f16((float)v)));
+  }
+}
+
+
+LIBXSMM_INLINE unsigned short rng_f16_finite(void)
+{
+  const unsigned short h = (unsigned short)libxsmm_rng_u32(0x10000);
+  return (0x7c00 == (h & 0x7c00)) ? (unsigned short)(h ^ 0x4000) : h;
+}
+#endif
 
 
 int main(int argc, char* argv[])
@@ -357,6 +408,70 @@ int main(int argc, char* argv[])
   if (libxsmm_isqrt2_u32(1981) * 283 != 1981) exit(EXIT_FAILURE);
   if (libxsmm_isqrt2_u32(2507) * 109 != 2507) exit(EXIT_FAILURE);
   if (libxsmm_isqrt2_u32(1975) *  79 != 1975) exit(EXIT_FAILURE);
+
+  /* FP64 to FP16 with one rounding: overflow threshold and subnormal ties */
+  if (libxsmm_convert_f64_to_f16(65519.99) != 0x7bff) exit(EXIT_FAILURE);
+  if (libxsmm_convert_f64_to_f16(65520.0) != 0x7c00) exit(EXIT_FAILURE);
+  if (libxsmm_convert_f64_to_f16(-ldexp(1.0, -25)) != 0x8000) exit(EXIT_FAILURE);
+  if (libxsmm_convert_f64_to_f16(ldexp(1.0, -25) + ldexp(1.0, -60)) != 0x0001) exit(EXIT_FAILURE);
+  if (libxsmm_convert_f64_to_f16(1.0 + ldexp(1.0, -11) + ldexp(1.0, -40)) != 0x3c01) exit(EXIT_FAILURE);
+  if (libxsmm_convert_f64_to_f16(1.0 + ldexp(1.0, -11)) != 0x3c00) exit(EXIT_FAILURE);
+#if defined(FE_UPWARD)
+  { /* RNE whatever the rounding mode */
+    const int mode = fegetround();
+    libxsmm_float16 h;
+    fesetround(FE_UPWARD);
+    h = libxsmm_convert_f64_to_f16(1.0001);
+    fesetround(mode);
+    if (0x3c00 != h) exit(EXIT_FAILURE);
+  }
+#endif
+
+  { /* F16 FMA rounds once: K=2, A=[2^-12, 1.5], B=[2^-12, 1366/2048] gives 0x3c01 (0x3c00 when rounded via F32) */
+    const float acc = libxsmm_fma_f16((float)ldexp(1.0, -12), (float)ldexp(1.0, -12), 0.f);
+    if (libxsmm_convert_f32_to_f16(libxsmm_fma_f16(1.5f, 1366.f / 2048.f, acc)) != 0x3c01) exit(EXIT_FAILURE);
+  }
+  { /* an accumulator that overflowed stays infinite */
+    const float inf = libxsmm_fma_f16(65504.f, 2.f, 0.f), ninf = libxsmm_fma_f16(-65504.f, 2.f, 0.f);
+    if (0x7c00 != libxsmm_convert_f32_to_f16(libxsmm_fma_f16(1.f, 1.f, inf))) exit(EXIT_FAILURE);
+    if (0xfc00 != libxsmm_convert_f32_to_f16(libxsmm_fma_f16(1.f, 1.f, ninf))) exit(EXIT_FAILURE);
+#if defined(FE_INVALID)
+    feclearexcept(FE_INVALID);
+    libxsmm_fma_f16(1.f, 1.f, ninf);
+    if (0 != fetestexcept(FE_INVALID)) exit(EXIT_FAILURE);
+#endif
+  }
+  { /* a quiet NaN propagates (without FE_INVALID) */
+    const float qnan = libxsmm_convert_f16_to_f32(0x7e00);
+#if defined(FE_INVALID)
+    feclearexcept(FE_INVALID);
+#endif
+    if (LIBXSMM_NOTNAN(libxsmm_fma_f16(1.f, 1.f, qnan))) exit(EXIT_FAILURE);
+#if defined(FE_INVALID)
+    if (0 != fetestexcept(FE_INVALID)) exit(EXIT_FAILURE);
+#endif
+  }
+#if defined(__SIZEOF_INT128__)
+  { /* F16 FMA against the exact model: random operands, cancellation, and operands of similar magnitude */
+    int itest;
+    for (itest = 0; itest < N; ++itest) {
+      const unsigned short a = rng_f16_finite(), b = rng_f16_finite();
+      unsigned short c = rng_f16_finite(), got, ref;
+      if (1 == (itest % 3)) {
+        c = (unsigned short)(libxsmm_convert_f32_to_f16(-libxsmm_convert_f16_to_f32(a) * libxsmm_convert_f16_to_f32(b)) ^ libxsmm_rng_u32(8));
+        if (0x7c00 == (c & 0x7c00)) c = 0;
+      }
+      else if (2 == (itest % 3)) {
+        const int x = ((a >> 10) & 0x1f) + ((b >> 10) & 0x1f) - 15 + (int)libxsmm_rng_u32(9) - 4;
+        c = (unsigned short)((c & 0x83ff) | (LIBXSMM_CLMP(x, 0, 30) << 10));
+      }
+      got = libxsmm_convert_f32_to_f16(libxsmm_fma_f16(
+        libxsmm_convert_f16_to_f32(a), libxsmm_convert_f16_to_f32(b), libxsmm_convert_f16_to_f32(c)));
+      ref = ref_fma_f16(a, b, c);
+      if (got != ref && (0 != (got & 0x7fff) || 0 != ref)) exit(EXIT_FAILURE);
+    }
+  }
+#endif
 
   return EXIT_SUCCESS;
 }

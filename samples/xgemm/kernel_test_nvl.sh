@@ -9,7 +9,7 @@ RESULT=$?
 
 # deterministic regression: always run, not subject to sampling options (e.g., -n) given above;
 # own log directory, a second executor clears failed.txt of the first one
-echo "bash ./kernel_test/f16_split_store_act.sh" | PEXEC_LD=${PEXEC_LD:+${PEXEC_LD}/f16_split_store} ${EXEC} -c 3-
+printf '%s\n' "bash ./kernel_test/f16_split_store_act.sh" "bash ./kernel_test/gemm_numerics_ref.sh" | PEXEC_LD=${PEXEC_LD:+${PEXEC_LD}/f16_split_store} ${EXEC} -c 3-
 RESULT_ACT=$?
 if [ "0" = "${RESULT}" ]; then RESULT=${RESULT_ACT}; fi
 

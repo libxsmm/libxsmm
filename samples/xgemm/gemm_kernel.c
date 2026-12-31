@@ -118,11 +118,35 @@ typedef struct gemm_def {
   unsigned int is_Cmxfp4;
   unsigned int is_Cmxbf8;
   unsigned char *scf_c_u8;
+  /* how the kernel accumulates F16 inputs (resolved for the target) */
+  libxsmm_gemm_f16_acc f16_acc;
+  /* binary post-op D: datatype, and full MxN matrix (ld bop_ld) instead of a column broadcast */
+  libxsmm_datatype bias_type;
+  unsigned int bias_full;
+  /* the activation goes to Cp (C's type and ldc), C keeps the result before the activation */
+  unsigned int store_cp;
 } gemm_def;
+
+/* one step of the F16-input accumulation (a and b are F16 values for F16 accumulation) */
+LIBXSMM_INLINE float gold_f16_acc_step( const gemm_def* i_gemm_def, float i_acc, float i_a, float i_b ) {
+  float l_acc;
+  libxsmm_float16 l_h;
+  if ( LIBXSMM_GEMM_F16_ACC_FMA == i_gemm_def->f16_acc ) {
+    return libxsmm_fma_f16( i_a, i_b, i_acc );
+  }
+  l_acc = i_acc + i_a * i_b;
+  if ( LIBXSMM_GEMM_F16_ACC_EMU == i_gemm_def->f16_acc ) {
+    libxsmm_rne_convert_fp32_f16( &l_acc, &l_h, 1 );
+    libxsmm_convert_f16_f32( &l_h, &l_acc, 1 );
+  }
+  return l_acc;
+}
 
 typedef struct fusion_args {
   char *colbias;
   char *relu_bitmask;
+  char *cp;
+  char *cp_perf;
 } fusion_args;
 
 LIBXSMM_INLINE
@@ -717,88 +741,6 @@ void relu_bf8_bf8_gold(libxsmm_blasint M, libxsmm_blasint N, libxsmm_blasint ldi
         in_f = alpha * (LIBXSMM_EXPF(in_f)-1.0f);
         libxsmm_rne_convert_fp32_bf8( &in_f, &res, 1 );
         out[(j*ldo) + i] = ( ((in[(j*ldi) + i] & 0x80) == 0x80) || (in[(j*ldi) + i] == 0x00) ) ? res : in[(j*ldi) + i];
-      }
-    }
-  }
-}
-
-LIBXSMM_INLINE
-void apply_colbias_add(const gemm_def *i_gemm_def, void *l_c_gold, void *l_colbias) {
-  const libxsmm_blasint ldc = i_gemm_def->ldc;
-  const libxsmm_blasint m = i_gemm_def->m;
-  const libxsmm_blasint n = i_gemm_def->n;
-  libxsmm_blasint i, j;
-  if (i_gemm_def->c_type == LIBXSMM_DATATYPE_F32) {
-    float* f_c_gold  = (float*)l_c_gold;
-    float* f_colbias = (float*)l_colbias;
-
-    for (j = 0; j < n; j++) {
-      for (i = 0; i < m; i++) {
-        f_c_gold[i + j * ldc] = f_c_gold[i + j * ldc] + f_colbias[i];
-      }
-    }
-  } else if (i_gemm_def->c_type == LIBXSMM_DATATYPE_BF16 ) {
-    libxsmm_bfloat16* h_c_gold  = (libxsmm_bfloat16*)l_c_gold;
-    libxsmm_bfloat16* h_colbias = (libxsmm_bfloat16*)l_colbias;
-    for (j = 0; j < n; j++) {
-      for (i = 0; i < m; i++) {
-        union libxsmm_bfloat16_f32 tmp_c;
-        union libxsmm_bfloat16_f32 tmp_colb;
-        float res = 0.0f;
-        tmp_c.i[0] = 0;
-        tmp_c.i[1] = h_c_gold[i + j * ldc];
-        tmp_colb.i[0] = 0;
-        tmp_colb.i[1] = h_colbias[i];
-        res = tmp_c.f + tmp_colb.f;
-        libxsmm_rne_convert_fp32_bf16( &res, &h_c_gold[i + j * ldc], 1 );
-      }
-    }
-  } else if (i_gemm_def->c_type == LIBXSMM_DATATYPE_F16 ) {
-    libxsmm_float16* h_c_gold  = (libxsmm_float16*)l_c_gold;
-    libxsmm_float16* h_colbias = (libxsmm_float16*)l_colbias;
-    for (j = 0; j < n; j++) {
-      for (i = 0; i < m; i++) {
-        float res = 0.0f;
-        float tmp_c_f = 0.0f;
-        float tmp_colb_f = 0.0f;
-        tmp_c_f    = libxsmm_convert_f16_to_f32( h_c_gold[i + j * ldc] );
-        tmp_colb_f = libxsmm_convert_f16_to_f32( h_colbias[i]);
-        res = tmp_c_f + tmp_colb_f;
-        libxsmm_rne_convert_fp32_f16( &res, &h_c_gold[i + j * ldc], 1 );
-      }
-    }
-  } else if (i_gemm_def->c_type == LIBXSMM_DATATYPE_BF8 ) {
-    libxsmm_bfloat8* h_c_gold  = (libxsmm_bfloat8*)l_c_gold;
-    libxsmm_bfloat8* h_colbias = (libxsmm_bfloat8*)l_colbias;
-    for (j = 0; j < n; j++) {
-      for (i = 0; i < m; i++) {
-        union libxsmm_bfloat8_f16 tmp_c;
-        union libxsmm_bfloat8_f16 tmp_colb;
-        float res = 0.0f;
-        float tmp_c_f = 0.0f;
-        float tmp_colb_f = 0.0f;
-        tmp_c.i[0] = 0;
-        tmp_c.i[1] = h_c_gold[i + j * ldc];
-        tmp_colb.i[0] = 0;
-        tmp_colb.i[1] = h_colbias[i];
-        tmp_c_f    = libxsmm_convert_f16_to_f32( tmp_c.hf );
-        tmp_colb_f = libxsmm_convert_f16_to_f32( tmp_colb.hf );
-        res = tmp_c_f + tmp_colb_f;
-        libxsmm_rne_convert_fp32_bf8( &res, &h_c_gold[i + j * ldc], 1 );
-      }
-    }
-  } else if (i_gemm_def->c_type == LIBXSMM_DATATYPE_HF8 ) {
-    libxsmm_hfloat8* h_c_gold  = (libxsmm_hfloat8*)l_c_gold;
-    libxsmm_hfloat8* h_colbias = (libxsmm_hfloat8*)l_colbias;
-    for (j = 0; j < n; j++) {
-      for (i = 0; i < m; i++) {
-        float res = 0.0f;
-        float tmp_c_f = 0.0f;
-        float tmp_colb_f = 0.0f;
-        libxsmm_convert_hf8_f32(&h_c_gold[i + j * ldc], &tmp_c_f, 1);
-        libxsmm_convert_hf8_f32(&h_colbias[i], &tmp_colb_f, 1);
-        res = tmp_c_f + tmp_colb_f;
-        libxsmm_rne_convert_fp32_hf8( &res, &h_c_gold[i + j * ldc], 1 );
       }
     }
   }
@@ -2123,13 +2065,6 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
     libxsmm_float16 cur_b;
     float up_c;
     int l_k_block = 1;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (
-      env_arch == libxsmm_stristr(env_arch, "spr") ||
-      env_arch == libxsmm_stristr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2148,11 +2083,7 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
                 cur_b = f16_b[(l_r * ldb * k) + (l_s*l_k_block+l_k2) * ldb + l_j];
               }
               libxsmm_convert_f16_f32( &cur_b, &b_use, 1 );
-              ftmp += tmp_a_f * b_use;
-              if (l_use_replacement_fma > 0) {
-                libxsmm_rne_convert_fp32_f16(&ftmp, &c_tmp, 1);
-                libxsmm_convert_f16_f32( &c_tmp, &ftmp, 1 );
-              }
+              ftmp = gold_f16_acc_step( i_gemm_def, ftmp, tmp_a_f, b_use );
             }
           }
         }
@@ -2182,13 +2113,7 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
     libxsmm_float16 c_tmp, cur_a, cur_b;
     float up_c;
     int l_k_block = 1;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (
-      env_arch == libxsmm_stristr(env_arch, "spr") ||
-      env_arch == libxsmm_stristr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
+    const int l_use_replacement_fma = (LIBXSMM_GEMM_F16_ACC_NONE != i_gemm_def->f16_acc) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2225,11 +2150,7 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
                 cur_b = f16_b[(l_r * ldb * k) + (l_s*l_k_block+l_k2) * ldb + l_j];
               }
               libxsmm_convert_f16_f32( &cur_b, &b_use, 1 );
-              ftmp += a_use * b_use;
-              if (l_use_replacement_fma > 0) {
-                libxsmm_rne_convert_fp32_f16(&ftmp, &c_tmp, 1);
-                libxsmm_convert_f16_f32( &c_tmp, &ftmp, 1 );
-              }
+              ftmp = gold_f16_acc_step( i_gemm_def, ftmp, a_use, b_use );
             }
           }
         }
@@ -2252,13 +2173,7 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
     float c_tmp_f32;
     libxsmm_float16 c_tmp, cur_a, cur_b;
     int l_k_block = 1;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (
-      env_arch == libxsmm_stristr(env_arch, "spr") ||
-      env_arch == libxsmm_stristr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
+    const int l_use_replacement_fma = (LIBXSMM_GEMM_F16_ACC_NONE != i_gemm_def->f16_acc) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2294,18 +2209,17 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
                 cur_b = f16_b[(l_r * ldb * k) + (l_s*l_k_block+l_k2) * ldb + l_j];
               }
               libxsmm_convert_f16_f32( &cur_b, &b_use, 1 );
-              ftmp += a_use * b_use;
-              if (l_use_replacement_fma > 0) {
-                libxsmm_rne_convert_fp32_f16(&ftmp, &c_tmp, 1);
-                libxsmm_convert_f16_f32( &c_tmp, &ftmp, 1 );
-              }
+              ftmp = gold_f16_acc_step( i_gemm_def, ftmp, a_use, b_use );
             }
           }
         }
         if ( i_gemm_def->beta == 1 ) {
           c_tmp_f32 = f32_c[(l_j * ldc) + l_i];
-          libxsmm_rne_convert_fp32_f16(&c_tmp_f32, &c_tmp, 1);
-          libxsmm_convert_f16_f32( &c_tmp, &c_tmp_f32, 1 );
+          /* emulated F16 accumulation rounds an F32 C to F16 (as the JIT kernel) */
+          if ( LIBXSMM_GEMM_F16_ACC_EMU == i_gemm_def->f16_acc ) {
+            libxsmm_rne_convert_fp32_f16(&c_tmp_f32, &c_tmp, 1);
+            libxsmm_convert_f16_f32( &c_tmp, &c_tmp_f32, 1 );
+          }
           ftmp += c_tmp_f32;
         }
         f32_c[(l_j * ldc) + l_i] = ftmp;
@@ -2321,13 +2235,6 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
     libxsmm_float16 c_tmp, cur_a, cur_b;
     float up_c;
     int l_k_block = ( i_gemm_def->vnni_a != 0) ? libxsmm_cpuid_dot_pack_factor(i_gemm_def->a_type) : 1;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (
-      env_arch == libxsmm_stristr(env_arch, "spr") ||
-      env_arch == libxsmm_stristr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2349,11 +2256,7 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
                 cur_b = f16_b[(l_r * ldb * n) + (l_j * ldb) + (l_s*l_k_block) + l_k2];
               }
               libxsmm_convert_f16_f32( &cur_b, &b_use, 1 );
-              ftmp += a_use * b_use;
-              if (l_use_replacement_fma > 0) {
-                libxsmm_rne_convert_fp32_f16(&ftmp, &c_tmp, 1);
-                libxsmm_convert_f16_f32( &c_tmp, &ftmp, 1 );
-              }
+              ftmp = gold_f16_acc_step( i_gemm_def, ftmp, a_use, b_use );
             }
           }
         }
@@ -2373,16 +2276,8 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
     const libxsmm_float16* f16_a = (const libxsmm_float16*)a;
     const libxsmm_float16* f16_b = (const libxsmm_float16*)b;
     float*                 f32_c = (float*)c;
-    float c_tmp_f32;
-    libxsmm_float16 c_tmp, cur_a, cur_b;
+    libxsmm_float16 cur_a, cur_b;
     int l_k_block = ( i_gemm_def->vnni_a != 0) ? libxsmm_cpuid_dot_pack_factor(i_gemm_def->a_type) : 1;
-    const char* env_arch = getenv("LIBXSMM_TARGET");
-    const int is_env_SPR = (
-      env_arch == libxsmm_stristr(env_arch, "spr") ||
-      env_arch == libxsmm_stristr(env_arch, "amx"));
-    int arch_cpuid = libxsmm_cpuid(NULL);
-    int l_is_gt_spr = (is_env_SPR > 0) ? 1 : ((env_arch == NULL && arch_cpuid >= LIBXSMM_X86_AVX512_SPR) ? 1 : 0);
-    int l_use_replacement_fma = (((i_gemm_def->comp_type == LIBXSMM_DATATYPE_F16) || (i_gemm_def->comp_type == LIBXSMM_DATATYPE_IMPLICIT && l_is_gt_spr > 0))) ? 1 : 0;
 
     for (l_j = 0; l_j < n; l_j++) {
       for (l_i = 0; l_i < m; l_i++) {
@@ -2404,22 +2299,12 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
                 cur_b = f16_b[(l_r * ldb * n) + (l_j * ldb) + (l_s*l_k_block) + l_k2];
               }
               libxsmm_convert_f16_f32( &cur_b, &b_use, 1 );
-              ftmp += a_use * b_use;
-              if (l_use_replacement_fma > 0) {
-                libxsmm_rne_convert_fp32_f16(&ftmp, &c_tmp, 1);
-                libxsmm_convert_f16_f32( &c_tmp, &ftmp, 1 );
-              }
+              ftmp = gold_f16_acc_step( i_gemm_def, ftmp, a_use, b_use );
             }
           }
         }
         if ( i_gemm_def->beta == 1 ) {
-          c_tmp_f32 = f32_c[(l_j * ldc) + l_i];
-          /* F16 compute adds the F32 C (and a folded F32 bias) in F32 */
-          if (i_gemm_def->comp_type != LIBXSMM_DATATYPE_F16) {
-            libxsmm_rne_convert_fp32_f16(&c_tmp_f32, &c_tmp, 1);
-            libxsmm_convert_f16_f32( &c_tmp, &c_tmp_f32, 1 );
-          }
-          ftmp += c_tmp_f32;
+          ftmp += f32_c[(l_j * ldc) + l_i];
         }
         f32_c[(l_j * ldc) + l_i] = ftmp;
       }
@@ -2575,183 +2460,112 @@ void ref_matmul( const gemm_def* i_gemm_def, const void* a, const void* b, void*
 }
 
 LIBXSMM_INLINE
+float gold_get_f32( libxsmm_datatype dtype, const void* data, size_t idx ) {
+  float result = 0.0f;
+  if ( LIBXSMM_DATATYPE_F32 == dtype ) {
+    result = ((const float*)data)[idx];
+  } else if ( LIBXSMM_DATATYPE_BF16 == dtype ) {
+    libxsmm_convert_bf16_f32( (const libxsmm_bfloat16*)data + idx, &result, 1 );
+  } else if ( LIBXSMM_DATATYPE_F16 == dtype ) {
+    libxsmm_convert_f16_f32( (const libxsmm_float16*)data + idx, &result, 1 );
+  } else if ( LIBXSMM_DATATYPE_BF8 == dtype ) {
+    libxsmm_convert_bf8_f32( (const libxsmm_bfloat8*)data + idx, &result, 1 );
+  } else if ( LIBXSMM_DATATYPE_HF8 == dtype ) {
+    libxsmm_convert_hf8_f32( (const libxsmm_hfloat8*)data + idx, &result, 1 );
+  }
+  return result;
+}
+
+LIBXSMM_INLINE
+void gold_set_f32( libxsmm_datatype dtype, void* data, size_t idx, float value ) {
+  if ( LIBXSMM_DATATYPE_F32 == dtype ) {
+    ((float*)data)[idx] = value;
+  } else if ( LIBXSMM_DATATYPE_BF16 == dtype ) {
+    libxsmm_rne_convert_fp32_bf16( &value, (libxsmm_bfloat16*)data + idx, 1 );
+  } else if ( LIBXSMM_DATATYPE_F16 == dtype ) {
+    libxsmm_rne_convert_fp32_f16( &value, (libxsmm_float16*)data + idx, 1 );
+  } else if ( LIBXSMM_DATATYPE_BF8 == dtype ) {
+    libxsmm_rne_convert_fp32_bf8( &value, (libxsmm_bfloat8*)data + idx, 1 );
+  } else if ( LIBXSMM_DATATYPE_HF8 == dtype ) {
+    libxsmm_rne_convert_fp32_hf8( &value, (libxsmm_hfloat8*)data + idx, 1 );
+  }
+}
+
+/* fused epilogue: beta*C plus the products, then bias, then activation in F32, rounded once to C */
+LIBXSMM_INLINE
 void ref_fused_matmul( gemm_def* i_gemm_def_in, void* l_a, void* l_b, void* l_c_gold, fusion_args *ref_fusion_arguments ) {
   gemm_def l_gemm_def = *i_gemm_def_in;
   gemm_def *i_gemm_def = &l_gemm_def;
+  const libxsmm_datatype l_c_type = i_gemm_def->c_type;
+  const libxsmm_blasint ldc = i_gemm_def->ldc, m = i_gemm_def->m, n = i_gemm_def->n;
+  float *l_t = NULL;
+  libxsmm_blasint i, j;
 
-  /* Perform binary postop if requested */
-  if (i_gemm_def->binary_postop == COLBIAS_ADD) {
-    int init_beta_zero = 0;
-    if (i_gemm_def->unary_postop == RELU_BITMASK) {
-      int i = 0, j = 0;
-      char *l_c_tmp = (char*)libxsmm_aligned_malloc((size_t)i_gemm_def->ldc * (size_t)i_gemm_def->n * LIBXSMM_TYPESIZE(i_gemm_def->c_type), 64);
-      float max_float = -(FLT_MAX);
-      memcpy(l_c_tmp, l_c_gold, (size_t)i_gemm_def->ldc * (size_t)i_gemm_def->n * LIBXSMM_TYPESIZE(i_gemm_def->c_type));
-      if (i_gemm_def->beta == 0) {
-        init_zero_matrix( i_gemm_def->c_type, l_c_tmp, 1, i_gemm_def->ldc, i_gemm_def->n );
-        i_gemm_def->beta = 1.0;
-        init_beta_zero = 1;
-      }
-      /* Run matmul */
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_tmp );
-      /* determine max value */
-      for (j = 0; j < i_gemm_def->n; j++) {
-        for (i = 0; i < i_gemm_def->m; i++) {
-          if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_F32 ) {
-            const float *const pval = (const float*)l_c_tmp;
-            const float val = LIBXSMM_ABS(pval[j*i_gemm_def->ldc+i]);
-            max_float = LIBXSMM_MAX(val, max_float);
-          } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_BF16 ) {
-            const libxsmm_bfloat16 *const pval = (const libxsmm_bfloat16*)l_c_tmp;
-            const libxsmm_bfloat16 val = pval[j*i_gemm_def->ldc+i];
-            union libxsmm_bfloat16_f32 bf16_hp;
-            bf16_hp.i[0] = 0;
-            bf16_hp.i[1] = val;
-            max_float = LIBXSMM_MAX(LIBXSMM_ABS(bf16_hp.f), max_float);
-          } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_F16 ) {
-            const libxsmm_float16 *const pval = (const libxsmm_float16*)l_c_tmp;
-            const libxsmm_float16 val = pval[j*i_gemm_def->ldc+i];
-            float fval = libxsmm_convert_f16_to_f32( val );
-            max_float = LIBXSMM_MAX(LIBXSMM_ABS(fval), max_float);
-          } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_BF8 ) {
-            const libxsmm_bfloat8 *const pval = (const libxsmm_bfloat8*)l_c_tmp;
-            const libxsmm_bfloat8 val = pval[j*i_gemm_def->ldc+i];
-            union libxsmm_bfloat8_f16 bf8_hp;
-            float tmp_f = 0.0f;
-            bf8_hp.i[0] = 0;
-            bf8_hp.i[1] = val;
-            tmp_f = libxsmm_convert_f16_to_f32( bf8_hp.hf );
-            max_float = LIBXSMM_MAX(LIBXSMM_ABS(tmp_f), max_float);
-          } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_HF8 ) {
-            const libxsmm_hfloat8 *const pval = (const libxsmm_hfloat8*)l_c_tmp;
-            const libxsmm_hfloat8 val = pval[j*i_gemm_def->ldc+i];
-            float tmp_f = 0.0f;
-            libxsmm_convert_hf8_f32(&val, &tmp_f, 1);
-            max_float = LIBXSMM_MAX(LIBXSMM_ABS(tmp_f), max_float);
-          }
-        }
-      }
-      libxsmm_free(l_c_tmp);
-
-      for (i = 0; i < i_gemm_def->ldc; i++) {
-        if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_F32 ) {
-          float *ptr = (float*)ref_fusion_arguments->colbias;
-          ptr[i] = 2 * max_float;
-        } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_BF16 ) {
-          libxsmm_bfloat16 *ptr = (libxsmm_bfloat16*)ref_fusion_arguments->colbias;
-          union libxsmm_bfloat16_f32 bf16_hp;
-          bf16_hp.f = 2 * max_float;
-          ptr[i] = bf16_hp.i[1];
-        } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_F16 ) {
-          libxsmm_float16 *ptr = (libxsmm_float16*)ref_fusion_arguments->colbias;
-          ptr[i] = libxsmm_convert_f32_to_f16(2 * max_float);
-        } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_BF8 ) {
-          libxsmm_bfloat8 *ptr = (libxsmm_bfloat8*)ref_fusion_arguments->colbias;
-          union libxsmm_bfloat8_f16 bf8_hp;
-          bf8_hp.hf = libxsmm_convert_f32_to_f16(2 * max_float);
-          ptr[i] = bf8_hp.i[1];
-        } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_HF8 ) {
-          float store_val = 2 * max_float;
-          libxsmm_hfloat8 *ptr = (libxsmm_hfloat8*)ref_fusion_arguments->colbias;
-          libxsmm_rne_convert_fp32_hf8( &store_val, &ptr[i], 1 );
-        }
-      }
-    }
-
-    if (i_gemm_def->beta == 0 || init_beta_zero > 0) {
-      init_zero_matrix( i_gemm_def->c_type, l_c_gold, 1, i_gemm_def->ldc, i_gemm_def->n );
-      i_gemm_def->beta = 1.0;
-    }
-    apply_colbias_add(i_gemm_def, l_c_gold, ref_fusion_arguments->colbias);
-  }
-
-  /* Run matmul */
-  if ( i_gemm_def->unary_postop == SIGMOID ) {
-    if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_BF16 ) {
-      char *l_c_tmp = (char*)libxsmm_aligned_malloc((size_t)i_gemm_def->ldc * (size_t)i_gemm_def->n * sizeof(float), 64);
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
-      libxsmm_convert_bf16_f32( (const libxsmm_bfloat16*)l_c_gold, (float*)l_c_tmp, i_gemm_def->ldc*i_gemm_def->n );
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_tmp );
-      apply_sigmoid(i_gemm_def, l_c_tmp);
-      libxsmm_rne_convert_fp32_bf16( (const float*)l_c_tmp, (libxsmm_bfloat16*)l_c_gold, i_gemm_def->ldc*i_gemm_def->n );
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_BF16;
-      libxsmm_free(l_c_tmp);
-    } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_F16 ) {
-      char *l_c_tmp = (char*)libxsmm_aligned_malloc((size_t)i_gemm_def->ldc * (size_t)i_gemm_def->n * sizeof(float), 64);
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
-      libxsmm_convert_f16_f32( (const libxsmm_float16*)l_c_gold, (float*)l_c_tmp, i_gemm_def->ldc*i_gemm_def->n );
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_tmp );
-      apply_sigmoid(i_gemm_def, l_c_tmp);
-      libxsmm_rne_convert_fp32_f16( (const float*)l_c_tmp, (libxsmm_float16*)l_c_gold, i_gemm_def->ldc*i_gemm_def->n );
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F16;
-      libxsmm_free(l_c_tmp);
-    }  else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_BF8 ) {
-      char *l_c_tmp = (char*)libxsmm_aligned_malloc((size_t)i_gemm_def->ldc * (size_t)i_gemm_def->n * sizeof(float), 64);
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
-      libxsmm_convert_bf8_f32( (const libxsmm_bfloat8*)l_c_gold, (float*)l_c_tmp, i_gemm_def->ldc*i_gemm_def->n );
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_tmp );
-      apply_sigmoid(i_gemm_def, l_c_tmp);
-      libxsmm_rne_convert_fp32_bf8( (const float*)l_c_tmp, (libxsmm_bfloat8*)l_c_gold, i_gemm_def->ldc*i_gemm_def->n );
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_BF8;
-      libxsmm_free(l_c_tmp);
-    } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_HF8 ) {
-      char *l_c_tmp = (char*)libxsmm_aligned_malloc((size_t)i_gemm_def->ldc * (size_t)i_gemm_def->n * sizeof(float), 64);
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
-      libxsmm_convert_hf8_f32( (const libxsmm_hfloat8*)l_c_gold, (float*)l_c_tmp, i_gemm_def->ldc*i_gemm_def->n );
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_tmp );
-      apply_sigmoid(i_gemm_def, l_c_tmp);
-      libxsmm_rne_convert_fp32_hf8( (const float*)l_c_tmp, (libxsmm_hfloat8*)l_c_gold, i_gemm_def->ldc*i_gemm_def->n );
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_HF8;
-      libxsmm_free(l_c_tmp);
-    }  else {
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_gold );
-      apply_sigmoid(i_gemm_def, l_c_gold);
-    }
-  } else if ( (i_gemm_def->unary_postop == RELU_NOBITMASK) || (i_gemm_def->unary_postop == RELU_BITMASK) ) {
-    unsigned int l_use_bitmask = ( i_gemm_def->unary_postop == RELU_NOBITMASK ) ? 0 : 1;
-    if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_BF16 ) {
-      char *l_c_tmp = (char*)libxsmm_aligned_malloc((size_t)i_gemm_def->ldc * (size_t)i_gemm_def->n * sizeof(float), 64);
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
-      libxsmm_convert_bf16_f32( (const libxsmm_bfloat16*)l_c_gold, (float*)l_c_tmp, i_gemm_def->ldc*i_gemm_def->n );
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_tmp );
-      apply_relu(i_gemm_def, l_c_tmp, ref_fusion_arguments->relu_bitmask, l_use_bitmask);
-      libxsmm_rne_convert_fp32_bf16( (const float*)l_c_tmp, (libxsmm_bfloat16*)l_c_gold, i_gemm_def->ldc*i_gemm_def->n );
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_BF16;
-      libxsmm_free(l_c_tmp);
-    } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_F16 ) {
-      char *l_c_tmp = (char*)libxsmm_aligned_malloc((size_t)i_gemm_def->ldc * (size_t)i_gemm_def->n * sizeof(float), 64);
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
-      libxsmm_convert_f16_f32( (const libxsmm_bfloat16*)l_c_gold, (float*)l_c_tmp, i_gemm_def->ldc*i_gemm_def->n );
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_tmp );
-      apply_relu(i_gemm_def, l_c_tmp, ref_fusion_arguments->relu_bitmask, l_use_bitmask);
-      libxsmm_rne_convert_fp32_f16( (const float*)l_c_tmp, (libxsmm_bfloat16*)l_c_gold, i_gemm_def->ldc*i_gemm_def->n );
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F16;
-      libxsmm_free(l_c_tmp);
-    }  else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_BF8 ) {
-      char *l_c_tmp = (char*)libxsmm_aligned_malloc((size_t)i_gemm_def->ldc * (size_t)i_gemm_def->n * sizeof(float), 64);
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
-      libxsmm_convert_bf8_f32( (libxsmm_bfloat8*)l_c_gold, (float*)l_c_tmp, i_gemm_def->ldc*i_gemm_def->n );
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_tmp );
-      apply_relu(i_gemm_def, l_c_tmp, ref_fusion_arguments->relu_bitmask, l_use_bitmask);
-      libxsmm_rne_convert_fp32_bf8( (float*)l_c_tmp, (libxsmm_bfloat8*)l_c_gold, i_gemm_def->ldc*i_gemm_def->n );
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_BF8;
-      libxsmm_free(l_c_tmp);
-    } else if ( i_gemm_def->c_type == LIBXSMM_DATATYPE_HF8 ) {
-      char *l_c_tmp = (char*)libxsmm_aligned_malloc((size_t)i_gemm_def->ldc * (size_t)i_gemm_def->n * sizeof(float), 64);
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
-      libxsmm_convert_hf8_f32( (libxsmm_hfloat8*)l_c_gold, (float*)l_c_tmp, i_gemm_def->ldc*i_gemm_def->n );
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_tmp );
-      apply_relu(i_gemm_def, l_c_tmp, ref_fusion_arguments->relu_bitmask, l_use_bitmask);
-      libxsmm_rne_convert_fp32_hf8( (float*)l_c_tmp, (libxsmm_hfloat8*)l_c_gold, i_gemm_def->ldc*i_gemm_def->n );
-      i_gemm_def->c_type = LIBXSMM_DATATYPE_HF8;
-      libxsmm_free(l_c_tmp);
-    } else {
-      ref_matmul( i_gemm_def, l_a, l_b, l_c_gold );
-      apply_relu(i_gemm_def, l_c_gold, ref_fusion_arguments->relu_bitmask, l_use_bitmask);
-    }
-  } else {
+  if ( (i_gemm_def->binary_postop != COLBIAS_ADD) && (i_gemm_def->unary_postop == OP_NONE) ) {
     ref_matmul( i_gemm_def, l_a, l_b, l_c_gold );
+    return;
   }
+  l_t = (float*)libxsmm_aligned_malloc((size_t)ldc * (size_t)n * sizeof(float), 64);
+  for (j = 0; j < n; j++) {
+    for (i = 0; i < ldc; i++) {
+      l_t[j*ldc+i] = ( (0 != i_gemm_def->beta) && (i < m) ) ? gold_get_f32( l_c_type, l_c_gold, (size_t)j*ldc+i ) : 0.0f;
+    }
+  }
+  i_gemm_def->c_type = LIBXSMM_DATATYPE_F32;
+  i_gemm_def->beta = 1.0;
+  ref_matmul( i_gemm_def, l_a, l_b, l_t );
+
+  if (i_gemm_def->binary_postop == COLBIAS_ADD) {
+    const size_t l_nbias = (size_t)i_gemm_def->bop_ld * ((0 != i_gemm_def->bias_full) ? (size_t)n : 1);
+    size_t l_b_i;
+    if (i_gemm_def->unary_postop == RELU_BITMASK) {
+      /* a bias of twice the largest magnitude */
+      float max_float = -(FLT_MAX);
+      for (j = 0; j < n; j++) {
+        for (i = 0; i < m; i++) {
+          max_float = LIBXSMM_MAX(LIBXSMM_ABS(l_t[j*ldc+i]), max_float);
+        }
+      }
+      for (l_b_i = 0; l_b_i < l_nbias; l_b_i++) {
+        gold_set_f32( i_gemm_def->bias_type, ref_fusion_arguments->colbias, l_b_i, 2 * max_float );
+      }
+    }
+    for (j = 0; j < n; j++) {
+      for (i = 0; i < m; i++) {
+        l_t[j*ldc+i] += gold_get_f32( i_gemm_def->bias_type, ref_fusion_arguments->colbias,
+                                      (0 != i_gemm_def->bias_full) ? ((size_t)j*i_gemm_def->bop_ld+i) : (size_t)i );
+      }
+    }
+  }
+
+  if ( i_gemm_def->unary_postop == SIGMOID ) {
+    if (0 != i_gemm_def->store_cp) {
+      for (j = 0; j < n; j++) {
+        for (i = 0; i < m; i++) {
+          gold_set_f32( l_c_type, l_c_gold, (size_t)j*ldc+i, l_t[j*ldc+i] );
+        }
+      }
+      l_c_gold = ref_fusion_arguments->cp;
+    }
+    apply_sigmoid(i_gemm_def, l_t);
+  } else if ( (i_gemm_def->unary_postop == RELU_NOBITMASK) || (i_gemm_def->unary_postop == RELU_BITMASK) ) {
+    if (0 != i_gemm_def->store_cp) {
+      for (j = 0; j < n; j++) {
+        for (i = 0; i < m; i++) {
+          gold_set_f32( l_c_type, l_c_gold, (size_t)j*ldc+i, l_t[j*ldc+i] );
+        }
+      }
+      l_c_gold = ref_fusion_arguments->cp;
+    }
+    apply_relu(i_gemm_def, l_t, ref_fusion_arguments->relu_bitmask, ( i_gemm_def->unary_postop == RELU_NOBITMASK ) ? 0 : 1);
+  }
+
+  for (j = 0; j < n; j++) {
+    for (i = 0; i < m; i++) {
+      gold_set_f32( l_c_type, l_c_gold, (size_t)j*ldc+i, l_t[j*ldc+i] );
+    }
+  }
+  libxsmm_free(l_t);
 }
 
 LIBXSMM_INLINE
@@ -3092,8 +2906,8 @@ double jit_matmul( const gemm_def*    i_gemm_def,
   /* Setup fusion postops */
   if (i_gemm_def->binary_postop != OP_NONE ) {
     if (i_gemm_def->binary_postop == COLBIAS_ADD) {
-      l_postops.d_in_type      = i_gemm_def->c_type;
-      l_postops.d_binary_flags = LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0;
+      l_postops.d_in_type      = i_gemm_def->bias_type;
+      l_postops.d_binary_flags = (0 != i_gemm_def->bias_full) ? LIBXSMM_MELTW_FLAG_BINARY_NONE : LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0;
       l_postops.d_binary_type  = LIBXSMM_MELTW_TYPE_BINARY_ADD;
       l_postops.ldd            = i_gemm_def->bop_ld;
     }
@@ -3115,6 +2929,7 @@ double jit_matmul( const gemm_def*    i_gemm_def,
       l_argops.cp_unary_type  = LIBXSMM_MELTW_TYPE_UNARY_RELU;
       l_argops.cp_unary_flags = LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT;
     }
+    l_argops.store_cp = (0 != i_gemm_def->store_cp) ? 1 : 0;
   }
 
   l_start = libxsmm_timer_tick();
@@ -3157,6 +2972,9 @@ double jit_matmul( const gemm_def*    i_gemm_def,
   if (i_gemm_def->unary_postop != OP_NONE ) {
     if (i_gemm_def->unary_postop == RELU_BITMASK) {
       gemm_param.c.secondary  =  i_fusion_arguments->relu_bitmask;
+    }
+    if (0 != i_gemm_def->store_cp) {
+      gemm_param.c.secondary  =  i_fusion_arguments->cp;
     }
   }
 #else
@@ -3290,6 +3108,9 @@ double jit_matmul( const gemm_def*    i_gemm_def,
   }
   /* run performance */
   gemm_param.c.primary = (void*)o_c_perf;
+  if (0 != i_gemm_def->store_cp) {
+    gemm_param.c.secondary = i_fusion_arguments->cp_perf;
+  }
   l_start = libxsmm_timer_tick();
   if (i_gemm_def->br_type == 0) {
     gemm_param.a.primary = (void*)(uintptr_t)i_a;
@@ -3525,6 +3346,15 @@ int main(int argc, char* argv []) {
   /* A = 0: C is only (beta*C +) bias and must match the reference exactly, e.g. no premature rounding */
   const char *const l_env_zero_a = getenv("GEMM_KERNEL_ZERO_A");
   const int l_zero_a = ( (NULL != l_env_zero_a) && ('\0' != *l_env_zero_a) && ('0' != *l_env_zero_a) ) ? 1 : 0;
+  /* F16 accumulation (libxsmm_generator_gemm_f16_acc) must match the reference exactly (e.g. a single chain per element) */
+  const char *const l_env_exact = getenv("GEMM_KERNEL_EXACT");
+  const int l_exact_f16 = ( (NULL != l_env_exact) && ('\0' != *l_env_exact) && ('0' != *l_env_exact) ) ? 1 : 0;
+  /* datatype of the binary post-op D (default: C's), and D as a full matrix instead of a column broadcast */
+  const char *const l_env_bias_type = getenv("GEMM_KERNEL_BIAS_TYPE");
+  const char *const l_env_bias_full = getenv("GEMM_KERNEL_BIAS_FULL");
+  const unsigned int l_bias_full = ( (NULL != l_env_bias_full) && ('\0' != *l_env_bias_full) && ('0' != *l_env_bias_full) ) ? 1 : 0;
+  const char *const l_env_store_cp = getenv("GEMM_KERNEL_STORE_CP");
+  const unsigned int l_store_cp = ( (NULL != l_env_store_cp) && ('\0' != *l_env_store_cp) && ('0' != *l_env_store_cp) ) ? 1 : 0;
   /* ReLU bitmask stride from M instead of ldc (ldcp independent of a padded C) */
   const char *const l_env_mask_ld_m = getenv("GEMM_KERNEL_MASK_LD_M");
   const int l_mask_ld_m = ( (NULL != l_env_mask_ld_m) && ('\0' != *l_env_mask_ld_m) && ('0' != *l_env_mask_ld_m) ) ? 1 : 0;
@@ -4123,6 +3953,10 @@ int main(int argc, char* argv []) {
     fprintf(stderr, "Warning: beta needs to be 0.0 when C_vnni fusion is requested... setting beta to 0.0...\n");
     l_beta = 0.0;
   }
+  if ( (0 != l_store_cp) && (l_unary_postop != RELU_NOBITMASK) && (l_unary_postop != SIGMOID) ) {
+    fprintf(stderr, "ERROR: GEMM_KERNEL_STORE_CP requires ReLU without bitmask or sigmoid\n");
+    exit(EXIT_FAILURE);
+  }
 
   /* check MXFP4 C constraints */
   if ( l_gemm_def.is_Cmxfp4 > 0 ) {
@@ -4244,6 +4078,17 @@ int main(int argc, char* argv []) {
   l_gemm_def.b_type = l_dtype_b;
   l_gemm_def.comp_type = l_dtype_comp;
   l_gemm_def.c_type = l_dtype_c;
+  { /* the gold models the F16 accumulation of the kernel the library dispatches for the target */
+    libxsmm_descriptor_blob l_blob;
+    /* VNNI BF8 x F16 keeps A as F16 for the gold, but dispatches BF8 */
+    const libxsmm_gemm_descriptor *const l_desc = libxsmm_gemm_descriptor_init( &l_blob,
+      (0 != l_gemm_def.is_Abf8Bf16_gemm) ? LIBXSMM_DATATYPE_BF8 : l_dtype_a, l_dtype_b, l_dtype_comp, l_dtype_c,
+      1, 1, 1, 1, 1, 1, (0 != l_vnni_a) ? LIBXSMM_GEMM_FLAG_VNNI_A : 0, 0 );
+    l_gemm_def.f16_acc = (NULL != l_desc) ? libxsmm_generator_gemm_f16_acc( (unsigned int)libxsmm_get_target_archid(), l_desc ) : LIBXSMM_GEMM_F16_ACC_NONE;
+  }
+  l_gemm_def.bias_type = (NULL != l_env_bias_type && '\0' != *l_env_bias_type) ? char_to_libxsmm_datatype( l_env_bias_type ) : l_dtype_c;
+  l_gemm_def.bias_full = l_bias_full;
+  l_gemm_def.store_cp = l_store_cp;
   l_gemm_def.alpha = l_alpha;
   l_gemm_def.beta = l_beta;
   l_gemm_def.trans_a = l_trans_a;
@@ -4376,11 +4221,14 @@ int main(int argc, char* argv []) {
 #endif
     {
       char *l_a, *l_b, *l_c, *l_c_perf, *l_c_gold, *l_a_aux = NULL, *l_c_init = NULL;
-      char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL;
+      char *l_colbias = NULL, *l_relu_bitmask = NULL, *l_relu_bitmask_gold = NULL, *l_c_act = NULL, *l_c_act_gold = NULL, *l_c_act_perf = NULL;
       /* F16 compute with F32 or F16 C: C rows >= M and bytes past C must stay untouched */
       const int l_check_c_bounds = ( (l_gemm_def.a_type == LIBXSMM_DATATYPE_F16) && (l_gemm_def.b_type == LIBXSMM_DATATYPE_F16) &&
                                      (l_gemm_def.comp_type == LIBXSMM_DATATYPE_F16) && (l_vnni_c == 0) &&
                                      ((l_gemm_def.c_type == LIBXSMM_DATATYPE_F32) || (l_gemm_def.c_type == LIBXSMM_DATATYPE_F16)) ) ? 1 : 0;
+      /* VNNI C: the padding rows (M..ldc-1) of each packed column block must stay untouched */
+      const libxsmm_blasint l_c_pack = (0 == l_vnni_c) ? 1 : ( ((l_gemm_def.c_type == LIBXSMM_DATATYPE_BF16) || (l_gemm_def.c_type == LIBXSMM_DATATYPE_F16)) &&
+        ((4 != libxsmm_cpuid_dot_pack_factor(l_gemm_def.c_type)) || (0 != (l_n % 4))) ) ? 2 : 4;
       const size_t l_c_size = (size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type);
       unsigned char *l_c_gold_scf_mxfp4 = NULL;
       unsigned char *l_c_gold_scf_mxfp8 = NULL;
@@ -4401,7 +4249,7 @@ int main(int argc, char* argv []) {
         l_b      = (char*)libxsmm_aligned_malloc((size_t)l_ldb * (size_t)l_k * (size_t)l_br * LIBXSMM_TYPESIZE(l_gemm_def.b_type), 64);
       }
       l_c      = (char*)libxsmm_aligned_malloc(l_c_size + C_GUARD, 64);
-      if (l_check_c_bounds != 0) {
+      if ((l_check_c_bounds != 0) || (l_vnni_c != 0)) {
         l_c_init = (char*)libxsmm_aligned_malloc(l_c_size, 64);
       }
       l_c_perf = (char*)libxsmm_aligned_malloc((size_t)l_ldc * (size_t)l_n * LIBXSMM_TYPESIZE(l_gemm_def.c_type), 64);
@@ -4511,8 +4359,8 @@ int main(int argc, char* argv []) {
 
       if (l_gemm_def.binary_postop == COLBIAS_ADD) {
         l_gemm_def.bop_ld = l_ldc;
-        l_colbias = (char*)libxsmm_aligned_malloc((size_t)l_gemm_def.bop_ld * LIBXSMM_TYPESIZE(l_gemm_def.c_type), 64);
-        init_random_matrix( &l_gemm_def, l_gemm_def.c_type, l_colbias, 1, l_gemm_def.bop_ld, 1, 0 );
+        l_colbias = (char*)libxsmm_aligned_malloc((size_t)l_gemm_def.bop_ld * ((0 != l_gemm_def.bias_full) ? (size_t)l_n : 1) * LIBXSMM_TYPESIZE(l_gemm_def.bias_type), 64);
+        init_random_matrix( &l_gemm_def, l_gemm_def.bias_type, l_colbias, 1, l_gemm_def.bop_ld, (0 != l_gemm_def.bias_full) ? l_n : 1, 0 );
         fusion_arguments.colbias = l_colbias;
         ref_fusion_arguments.colbias = l_colbias;
       }
@@ -4527,6 +4375,17 @@ int main(int argc, char* argv []) {
         memcpy(l_relu_bitmask_gold, l_relu_bitmask, sizeof(char) * mask_ld * l_n);
         fusion_arguments.relu_bitmask = l_relu_bitmask;
         ref_fusion_arguments.relu_bitmask = l_relu_bitmask_gold;
+      }
+
+      if (0 != l_gemm_def.store_cp) {
+        l_c_act      = (char*)libxsmm_aligned_malloc(l_c_size + C_GUARD, 64);
+        l_c_act_gold = (char*)libxsmm_aligned_malloc(l_c_size, 64);
+        memset( l_c_act, 0x5A, l_c_size + C_GUARD );
+        l_c_act_perf = (char*)libxsmm_aligned_malloc(l_c_size, 64);
+        memset( l_c_act_gold, 0x5A, l_c_size );
+        fusion_arguments.cp = l_c_act;
+        fusion_arguments.cp_perf = l_c_act_perf;
+        ref_fusion_arguments.cp = l_c_act_gold;
       }
 
       if (l_gemm_def.trans_a == 0) {
@@ -4628,7 +4487,7 @@ int main(int argc, char* argv []) {
         init_zero_matrix( l_gemm_def.c_type, l_c_gold, 1, l_ldc, l_n );
       }
       memset( l_c + l_c_size, C_GUARD_BYTE, C_GUARD );
-      if (l_check_c_bounds != 0) {
+      if (NULL != l_c_init) {
         memcpy( l_c_init, l_c, l_c_size );
       }
 
@@ -5641,6 +5500,17 @@ int main(int argc, char* argv []) {
             }
           }
         }
+        if (l_vnni_c != 0) {
+          const size_t l_tsize = LIBXSMM_TYPESIZE(l_gemm_def.c_type);
+          libxsmm_blasint l_cb;
+          for (l_cb = 0; l_cb < l_n / l_c_pack; ++l_cb) {
+            const size_t l_off = ((size_t)l_cb * (size_t)l_ldc + (size_t)l_m) * l_c_pack * l_tsize;
+            if (0 != memcmp(l_c + l_off, l_c_init + l_off, (size_t)(l_ldc - l_m) * l_c_pack * l_tsize)) {
+              fprintf(stderr, "ERROR: VNNI C written beyond row %i in column block %i\n", (int)l_m, (int)l_cb);
+              exit(EXIT_FAILURE);
+            }
+          }
+        }
         if (l_unary_postop == RELU_BITMASK) {
           const unsigned char *const l_guard = (const unsigned char*)l_relu_bitmask + ((size_t)l_gemm_def.uop_ld) * (size_t)l_n;
           int l_g;
@@ -5648,6 +5518,25 @@ int main(int argc, char* argv []) {
           for (l_g = 0; l_g < RELU_BITMASK_GUARD; ++l_g) {
             if (RELU_BITMASK_GUARD_BYTE != l_guard[l_g]) {
               fprintf(stderr, "ERROR: relu bitmask written past its end (byte %i)\n", l_g);
+              exit(EXIT_FAILURE);
+            }
+          }
+        }
+        if (0 != l_gemm_def.store_cp) {
+          const size_t l_tsize = LIBXSMM_TYPESIZE(l_gemm_def.c_type);
+          libxsmm_blasint l_cn;
+          int l_g;
+          error = LIBXSMM_MAX( error, check_matrix( l_gemm_def.c_type, l_c_act_gold, l_c_act, l_ldc, l_m, l_n ) );
+          for (l_cn = 0; l_cn < l_n; ++l_cn) {
+            const size_t l_off = ((size_t)l_cn * (size_t)l_ldc + (size_t)l_m) * l_tsize;
+            if (0 != memcmp(l_c_act + l_off, l_c_act_gold + l_off, (size_t)(l_ldc - l_m) * l_tsize)) {
+              fprintf(stderr, "ERROR: Cp written beyond row %i in column %i\n", (int)l_m, (int)l_cn);
+              exit(EXIT_FAILURE);
+            }
+          }
+          for (l_g = 0; l_g < C_GUARD; ++l_g) {
+            if (0x5A != (unsigned char)l_c_act[l_c_size + l_g]) {
+              fprintf(stderr, "ERROR: Cp written past its end (byte %i)\n", l_g);
               exit(EXIT_FAILURE);
             }
           }
@@ -5710,6 +5599,11 @@ int main(int argc, char* argv []) {
       if (l_gemm_def.unary_postop == RELU_BITMASK) {
         libxsmm_free(l_relu_bitmask);
         libxsmm_free(l_relu_bitmask_gold);
+      }
+      if (0 != l_gemm_def.store_cp) {
+        libxsmm_free(l_c_act);
+        libxsmm_free(l_c_act_gold);
+        libxsmm_free(l_c_act_perf);
       }
       if (l_c_gold_scf_mxfp4 != NULL) {
         libxsmm_free(l_c_gold_scf_mxfp4);
@@ -5818,8 +5712,10 @@ int main(int argc, char* argv []) {
     if ( (l_total_max_error < error) && (l_run_check == 1) && (l_retry_case == 0) ) {
       l_total_max_error = error;
     }
-    if ( (l_zero_a != 0) && (l_run_check == 1) && ((0.0 != error) || (0.0 != error_bitmask)) ) {
-      fprintf(stderr, "ERROR: GEMM_KERNEL_ZERO_A requires an exact result (error %g, bitmask error %g)\n", error, error_bitmask);
+    /* sigmoid is a rational approximation that differs by a few ulp between kernels: not exact */
+    if ( ((l_zero_a != 0) || ((l_exact_f16 != 0) && (LIBXSMM_GEMM_F16_ACC_NONE != l_gemm_def.f16_acc))) && (SIGMOID != l_unary_postop) &&
+         (l_run_check == 1) && ((0.0 != error) || (0.0 != error_bitmask)) ) {
+      fprintf(stderr, "ERROR: %s requires an exact result (error %g, bitmask error %g)\n", (0 != l_zero_a) ? "GEMM_KERNEL_ZERO_A" : "GEMM_KERNEL_EXACT", error, error_bitmask);
       exit(EXIT_FAILURE);
     }
     if (l_gemm_def.unary_postop == RELU_BITMASK) {
