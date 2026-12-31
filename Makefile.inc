@@ -225,8 +225,11 @@ ifneq (,$(UMASK))
   ifneq (0,$(shell echo "$$(($(UMASK)<$(UMASK_CURRENT)))"))
     $(info WARNING: umask $(UMASK_CURRENT) does not match requirement ($(UMASK)))
   endif
+  # replace .shell.sh atomically and only if it changed: concurrent makes (e.g., tests/) may execute it (ETXTBSY)
   SHELL := $(shell printf "$(CHAR_HASH)!$(SHELL)\numask $(UMASK)\n$(SHELL) \"\$$$\@\"\n" \
-          >$(DEPDIR)/.shell.sh; chmod +x $(DEPDIR)/.shell.sh 2>/dev/null; echo "$(DEPDIR)/.shell.sh")
+          >$(DEPDIR)/.shell.sh.$$$$; chmod +x $(DEPDIR)/.shell.sh.$$$$ 2>/dev/null; \
+          if cmp -s $(DEPDIR)/.shell.sh.$$$$ $(DEPDIR)/.shell.sh; then rm -f $(DEPDIR)/.shell.sh.$$$$; \
+          else mv -f $(DEPDIR)/.shell.sh.$$$$ $(DEPDIR)/.shell.sh; fi; echo "$(DEPDIR)/.shell.sh")
 endif
 
 # THREADS refers to foundational TRT (and not necessarily Posix Threads)

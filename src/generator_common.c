@@ -1582,6 +1582,14 @@ LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ldc_gemm( const libxsmm_gemm_descr
   return result;
 }
 
+LIBXSMM_API_INTERN int libxsmm_gemm_relu_bitmask_ld_ok( const libxsmm_gemm_descriptor* i_xgemm_desc ) {
+  if ( (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) && (LIBXSMM_MELTW_TYPE_UNARY_RELU == i_xgemm_desc->eltw_cp_param) &&
+       (0 != (i_xgemm_desc->eltw_cp_flags & LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT)) ) {
+    return ( (0 == (i_xgemm_desc->ldcp % 16)) && (i_xgemm_desc->ldcp >= i_xgemm_desc->m) ) ? 1 : 0;
+  }
+  return 1;
+}
+
 LIBXSMM_API_INTERN int libxsmm_operand_fits_int32( const long long i_ld, const long long i_extent, const long long i_scale ) {
   /* ld * extent * scale < 2 GiB, evaluated without forming the (possibly overflowing) product */
   const long long l_max = 0x7FFFFFFF;

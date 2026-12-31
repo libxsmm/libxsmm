@@ -919,6 +919,45 @@ LIBXSMM_API libxsmm_hfloat8 libxsmm_convert_f32_to_hf8_rne(float in)
 }
 
 
+LIBXSMM_API libxsmm_float16 libxsmm_convert_f64_to_f16(double in)
+{
+  if (LIBXSMM_NOTNAN(in) && LIBXSMM_NEQ(0, in) && LIBXSMM_NEQ(in, in * 2)) { /* finite non-zero */
+    const double a = LIBXSMM_ABS(in);
+    int e;
+    frexp(a, &e);
+    { /* scale by the F16 quantum (2^-24 for subnormals): exact, and the integer rounding is the only one */
+      const int q = LIBXSMM_MAX(e - 11, -24);
+      const double x = ldexp(a, -q), f = floor(x), d = x - f;
+      /* round to nearest even regardless of the floating-point rounding mode */
+      const double r = ldexp((0.5 < d || (LIBXSMM_FEQ(0.5, d) && LIBXSMM_NEQ(0, fmod(f, 2.0)))) ? (f + 1.0) : f, q);
+      /* r is an F16 value (or above 65504, which converts to infinity) */
+      const libxsmm_float16 h = libxsmm_convert_f32_to_f16((float)r);
+      return (libxsmm_float16)((0 > in) ? (h | 0x8000) : h);
+    }
+  }
+  return libxsmm_convert_f32_to_f16((float)in);
+}
+
+LIBXSMM_API float libxsmm_fma_f16(float a, float b, float c)
+{
+  const double p = (double)a * b; /* exact: 11-bit significands */
+  double s = p + c;
+  /* an infinite or NaN sum (e.g., an accumulator that overflowed) has no residual, a zero needs none */
+  if (LIBXSMM_NOTNAN(s) && LIBXSMM_NEQ(s, s * 2)) {
+    /* TwoSum: s + e is exact */
+    const double t = s - p, e = (p - (s - t)) + (c - t);
+    if (LIBXSMM_NEQ(0, e)) { /* round to odd: then rounding s to F16 equals rounding s + e */
+      union { double d; unsigned long long u; } v;
+      v.d = s;
+      if (0 == (v.u & 1)) {
+        v.u = ((0 < e) == (0 < s)) ? (v.u + 1) : (v.u - 1);
+        s = v.d;
+      }
+    }
+  }
+  return libxsmm_convert_f16_to_f32(libxsmm_convert_f64_to_f16(s));
+}
+
 LIBXSMM_API libxsmm_float16 libxsmm_convert_f32_to_f16(float in)
 {
   unsigned int f32_bias = 127;
