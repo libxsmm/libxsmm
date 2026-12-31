@@ -3183,18 +3183,17 @@ unsigned int libxsmm_reference_gemm_supported(const libxsmm_gemm_descriptor *i_x
       return 0;
     }
     /* the ReLU bitmask stride ldcp is in bits: a multiple of 16 (BITMASK_2BYTEMULT) that holds M bits */
-    if ( (l_act != 0) && (0 != (i_xgemm_desc->eltw_cp_flags & LIBXSMM_MELTW_FLAG_UNARY_BITMASK_2BYTEMULT)) &&
-         ((0 != (i_xgemm_desc->ldcp % 16)) || (i_xgemm_desc->ldcp < i_xgemm_desc->m)) ) {
+    if ( 0 == libxsmm_gemm_relu_bitmask_ld_ok( i_xgemm_desc ) ) {
       return 0;
     }
   }
-  /* libxsmm_ref_apply_preop adds D as a column-broadcast or a full matrix only: no other binary op, no row/scalar broadcast */
+  /* libxsmm_ref_apply_preop adds D as a column-broadcast or a full matrix only: no other binary op or flag (e.g., stochastic rounding) */
   if ( LIBXSMM_MELTW_OPERATION_NONE != libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc ) ) {
-    const unsigned int l_unsup_bcast = LIBXSMM_MELTW_FLAG_BINARY_BCAST_ROW_IN_0 | LIBXSMM_MELTW_FLAG_BINARY_BCAST_ROW_IN_1 |
-                                       LIBXSMM_MELTW_FLAG_BINARY_BCAST_SCALAR_IN_0 | LIBXSMM_MELTW_FLAG_BINARY_BCAST_SCALAR_IN_1;
+    const unsigned int l_sup_flags = LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0 | LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_1 |
+                                     LIBXSMM_MELTW_FLAG_BINARY_NTS_HINT;
     if ( (LIBXSMM_MELTW_OPERATION_BINARY != libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc )) ||
          (LIBXSMM_MELTW_TYPE_BINARY_ADD != libxsmm_gemm_descriptor_get_meltw_param( i_xgemm_desc )) ||
-         (0 != (i_xgemm_desc->meltw_flags & l_unsup_bcast)) ) {
+         (0 != (i_xgemm_desc->meltw_flags & ~l_sup_flags)) ) {
       return 0;
     }
   }

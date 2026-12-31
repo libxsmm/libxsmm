@@ -89,3 +89,5 @@ libxsmm_gemm_shape libxsmm_create_gemm_shape( const libxsmm_blasint m, const lib
                                                                     const libxsmm_bitfield prefetch_flags, const libxsmm_gemm_batch_reduce_config brgemm_config,
                                                                     const libxsmm_gemm_ext_unary_argops unary_argops, const libxsmm_gemm_ext_binary_postops binary_postops );
 ```
+
+For a fused ReLU bitmask, `ldcp` is in bits, a multiple of 16, and at least M. Inverse ReLU (`LIBXSMM_MELTW_TYPE_UNARY_RELU_INV`) is not supported as a fused epilogue; apply it as a separate unary TPP after the GEMM. Unsupported fusions make `libxsmm_dispatch_brgemm_ext` return NULL.

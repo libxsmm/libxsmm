@@ -107,12 +107,25 @@ void libxsmm_generator_gemm_kernel( libxsmm_generated_code*        io_generated_
   /* The only C-side binary fusion the GEMM microkernels implement is a column-broadcast bias add;
    * reject anything else instead of silently dropping the requested post-op */
   if ( libxsmm_gemm_descriptor_get_meltw_operation( i_xgemm_desc ) == LIBXSMM_MELTW_OPERATION_BINARY ) {
+    const unsigned int l_sup_flags = LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0 | LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_1 |
+                                     LIBXSMM_MELTW_FLAG_BINARY_NTS_HINT;
     if ( ( libxsmm_gemm_descriptor_get_meltw_param( i_xgemm_desc ) != LIBXSMM_MELTW_TYPE_BINARY_ADD ) ||
+         ( ( i_xgemm_desc->meltw_flags & ~l_sup_flags ) != 0 ) ||
          ( ( ( i_xgemm_desc->meltw_flags & LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_0 ) == 0 ) &&
            ( ( i_xgemm_desc->meltw_flags & LIBXSMM_MELTW_FLAG_BINARY_BCAST_COL_IN_1 ) == 0 ) ) ) {
       LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
       return;
     }
+  }
+
+  /* inverse ReLU is not a GEMM epilogue (use the unary RELU_INV after the GEMM) */
+  if ( (LIBXSMM_MELTW_OPERATION_UNARY == i_xgemm_desc->eltw_cp_op) && (LIBXSMM_MELTW_TYPE_UNARY_RELU_INV == i_xgemm_desc->eltw_cp_param) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
+    return;
+  }
+  if ( 0 == libxsmm_gemm_relu_bitmask_ld_ok( i_xgemm_desc ) ) {
+    LIBXSMM_HANDLE_ERROR( io_generated_code, LIBXSMM_ERR_INVALID_GEMM_CONFIG );
+    return;
   }
 
   /* Support this precision only in avx2 for now  */
