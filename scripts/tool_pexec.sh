@@ -34,7 +34,7 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
   FLOCK=${HERE}/../.flock.sh
   #LG_DEFAULT=${NAME}.log
   LG_DEFAULT=/dev/null
-  XF_DEFAULT=1; BL_DEFAULT=1; QT_DEFAULT=0
+  XF_DEFAULT=1; BL_DEFAULT=1; QT_DEFAULT=0; SR_DEFAULT=0
   SP_DEFAULT=2; MT_DEFAULT=1; CONSUMED=0
   # ensure proper permissions
   if [ "${UMASK}" ]; then
@@ -72,6 +72,7 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       echo "Usage: ${NAME}.sh [options]"
       echo "       -x|--xfail  N* [PEXEC_XF]: results 2..254 are failures; default: ${PEXEC_XF:-${XFAIL:-${XF_DEFAULT}}}"
       echo "       -y|--shaky  N* [PEXEC_BL]: allowed failures must fail; default: ${PEXEC_BL:-${SHAKY:-${BL_DEFAULT}}}"
+      echo "       -r|--strict N* [PEXEC_SR]: result 254 (reference fallback) is a failure; default: ${PEXEC_SR:-${STRICT:-${SR_DEFAULT}}}"
       echo "       -w|--allow  F  [PEXEC_WL]: allowed failures (filename); default: ${PEXEC_WL:-${ALLOW:--}}"
       echo "       -u|--build  F* [PEXEC_UP]: collect failures (filename); default: ${PEXEC_UP:-${FNAME:--}}"
       echo "       -q|--quiet  -  [PEXEC_QT]: no progress output (valid cases); default: ${QT_YESNO}"
@@ -103,6 +104,13 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
       SHAKY=$2
       if [ ! "${SHAKY}" ] || [ "-" = "${SHAKY:0:1}" ]; then
         SHAKY=1; shift 1
+      else
+        shift 2
+      fi;;
+    -r|--strict)
+      STRICT=$2
+      if [ ! "${STRICT}" ] || [ "-" = "${STRICT:0:1}" ]; then
+        STRICT=1; shift 1
       else
         shift 2
       fi;;
@@ -174,6 +182,7 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
   LOG=${PEXEC_LG:-${LOG}}; if [ ! "${LOG}" ]; then LOG=${LG_DEFAULT}; fi
   XFAIL=${PEXEC_XF:-${XFAIL}}; if [ ! "${XFAIL}" ]; then XFAIL=${XF_DEFAULT}; fi
   SHAKY=${PEXEC_BL:-${SHAKY}}; if [ ! "${SHAKY}" ]; then SHAKY=${BL_DEFAULT}; fi
+  STRICT=${PEXEC_SR:-${STRICT}}; if [ ! "${STRICT}" ]; then STRICT=${SR_DEFAULT}; fi
   QUIET=${PEXEC_QT:-${QUIET}}; if [ ! "${QUIET}" ]; then QUIET=${QT_DEFAULT}; fi
   NI=${PEXEC_NI:-${NI}}; if [ ! "${NI}" ]; then NI=${OMP_NUM_THREADS:-1}; else NIFIX=1; fi
   NP=${PEXEC_NP:-${NP}}; NJ=$((0<NI?NI:1)); SP=${PEXEC_SP:-${SP}}
@@ -361,10 +370,10 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
     }; \
     _PEXEC_TRAP_EXIT() { \
       local RESULT=\$?; \
-      if [ \"254\" = \"\${RESULT}\" ]; then \
+      if [ \"254\" = \"\${RESULT}\" ] && [ \"0\" = \"${STRICT}\" ]; then \
         1>&2 echo -e \" -> \033[95mREFER\033[0m[000]: \${_PEXEC_PRETTY}\"; \
       elif [ \"0\" != \"\${RESULT}\" ]; then \
-        local PERMIT=\$((0==${XFAIL}||1==RESULT||255==RESULT)); \
+        local PERMIT=\$((0==${XFAIL}||1==RESULT||254==RESULT||255==RESULT)); \
         if [ \"${ALLOW}\" ] && [ \"0\" != \"\${PERMIT}\" ] && \
            [ \"\$(${SED} -En \"/^\${_PEXEC_PRETTY}([[:space:]]|$)/p\" \"${ALLOW}\")\" ]; \
         then \
@@ -372,7 +381,8 @@ if [ "${MKTEMP}" ] && [ "${XARGS}" ] && [ "${FILE}" ] && [ "${SED}" ] && [ "${CA
         else \
           local ERROR=\"ERROR\"; \
             if [ \"132\" = \"\${RESULT}\" ]; then ERROR=\"ILLEG\"; \
-          elif [ \"139\" = \"\${RESULT}\" ]; then ERROR=\"CRASH\"; fi; \
+          elif [ \"139\" = \"\${RESULT}\" ]; then ERROR=\"CRASH\"; \
+          elif [ \"254\" = \"\${RESULT}\" ]; then ERROR=\"REFER\"; fi; \
           if [ \"${PEXEC_LOCK}\" ]; then \
             ( \"${LOCKER}\" 9; _PEXEC_REPORT \"\${ERROR}\" \${RESULT} ) 9>>\"${PEXEC_LOCK}\" 1>&2; \
           else \

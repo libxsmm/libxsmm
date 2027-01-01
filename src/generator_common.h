@@ -1608,7 +1608,6 @@ LIBXSMM_EXTERN_C typedef struct libxsmm_micro_kernel_config {
   libxsmm_datatype colbias_dtype; /* only meaningful when fused_colbias != 0 */
   unsigned int fused_relu;
   unsigned int fused_relu_nobitmask;
-  unsigned int fused_relu_bwd;
   unsigned int fused_sigmoid;
   unsigned int overwrite_C;
   unsigned int vnni_format_C;
@@ -2300,7 +2299,6 @@ typedef enum libxsmm_gemm_stack_var {
   LIBXSMM_GEMM_STACK_VAR_ELT_DECOMPRESS_BUF     = 16,
   LIBXSMM_GEMM_STACK_VAR_TRANS_EXT_BUF_B        = 17,
   LIBXSMM_GEMM_STACK_VAR_TRANS_EXT_BUF_C        = 18,
-  LIBXSMM_GEMM_STACK_VAR_ELT_RELU_BITMASK_PTR   = 19,
   LIBXSMM_GEMM_STACK_VAR_BRCOUNT                = 20,
   LIBXSMM_GEMM_STACK_VAR_TRANSPOSE_PTR          = 21,
   LIBXSMM_GEMM_STACK_VAR_AVX2_MASK_PTR          = 22,
@@ -2536,6 +2534,8 @@ LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ld_gemm( const libxsmm_gemm_descri
 LIBXSMM_API_INTERN int libxsmm_is_runtime_set_lda_gemm( const libxsmm_gemm_descriptor* i_xgemm_desc );
 LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ldb_gemm( const libxsmm_gemm_descriptor* i_xgemm_desc );
 LIBXSMM_API_INTERN int libxsmm_is_runtime_set_ldc_gemm( const libxsmm_gemm_descriptor* i_xgemm_desc );
+/** Returns non-zero unless a ReLU bitmask is requested with a stride ldcp (bits) that is not a multiple of 16 or below M. */
+LIBXSMM_API_INTERN int libxsmm_gemm_relu_bitmask_ld_ok( const libxsmm_gemm_descriptor* i_xgemm_desc );
 /** Returns non-zero if an operand of ld * extent elements of scale bytes is smaller than 2 GiB (overflow-safe). */
 LIBXSMM_API_INTERN int libxsmm_operand_fits_int32( const long long i_ld, const long long i_extent, const long long i_scale );
 /** Returns non-zero if every packed-GEMM operand (layout: LIBXSMM_PACKED_GEMM_REFERENCE_*) is smaller than 2 GiB (32-bit displacements and immediates). */

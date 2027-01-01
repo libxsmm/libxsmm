@@ -216,6 +216,10 @@ LIBXSMM_API libxsmm_hfloat8 libxsmm_convert_f32_to_hf8_rne(float in);
 LIBXSMM_API libxsmm_ue5m3 libxsmm_convert_f32_to_ue5m3_rne(float in);
 /** Convert FP32 to FP16 (scalar). */
 LIBXSMM_API libxsmm_float16 libxsmm_convert_f32_to_f16(float in);
+/** Convert FP64 to FP16 (scalar), rounded once (RNE). */
+LIBXSMM_API libxsmm_float16 libxsmm_convert_f64_to_f16(double in);
+/** a * b + c of FP16 values (given as FP32) rounded once to FP16 (RNE) like an FP16 FMA instruction. */
+LIBXSMM_API float libxsmm_fma_f16(float a, float b, float c);
 
 /**
  * create a new external state for thread-save execution managed
