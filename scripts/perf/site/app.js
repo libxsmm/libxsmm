@@ -1,14 +1,12 @@
 "use strict";
-// LIBXSMM performance dashboard: static, data from data/agg/*.json (scripts/perf/aggregate.py).
+// LIBXSMM performance dashboard: static; data/index.json, data/runs/*/*.json.gz, data/suites/*.json.gz
+// (scripts/perf/aggregate.py).
 
-const GROUPS = { F32: "FP32", F64: "FP64", B16: "BF16 / BF32", F16: "FP16", I8: "INT8",
-  LP: "Low-bit / LLM quantization", SP: "Sparse", T: "TPP", X: "Infrastructure" };
 const COLORS = ["#1f77b4", "#d62728", "#2ca02c", "#9467bd", "#ff7f0e", "#8c564b", "#e377c2", "#17becf"];
-const DASHES = ["6 4", "2 3", "8 3 2 3", "12 4"];
-const DASH_GLYPHS = ["\u2013 \u2013 \u2013", "\u00b7 \u00b7 \u00b7", "\u2013 \u00b7 \u2013", "\u2014 \u2014"];
 const SVGNS = "http://www.w3.org/2000/svg";
-const GROUP_REF = "group:";   // trend of a whole group, e.g. test=group:F32
-const state = { index: null, parts: {} };
+const MAX_ROWS = 2000;
+const TREND_RUNS = 60;
+const state = { index: null, files: new Map() };
 
 function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
@@ -38,21 +36,33 @@ function s(tag, attrs, ...children) {
 }
 
 async function loadJSON(path) {
-  const response = await fetch(path, { cache: "no-cache" });
-  if (!response.ok) throw new Error(path + ": " + response.status);
-  return response.json();
+  if (!state.files.has(path)) {
+    state.files.set(path, (async () => {
+      const response = await fetch(path, { cache: path.endsWith(".gz") ? "default" : "no-cache" });
+      if (!response.ok) throw new Error(path + ": " + response.status);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      // served as application/gzip (GitHub Pages), or already decoded by the server
+      if (0x1f === bytes[0] && 0x8b === bytes[1]) {
+        const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+        return JSON.parse(await new Response(stream).text());
+      }
+      return JSON.parse(new TextDecoder().decode(bytes));
+    })());
+  }
+  try {
+    return await state.files.get(path);
+  } catch (err) {
+    state.files.delete(path);
+    throw err;
+  }
 }
 
-async function partition(name) {
-  if (!state.parts[name]) state.parts[name] = await loadJSON("data/agg/" + encodeURIComponent(name) + ".json");
-  return state.parts[name];
-}
-
-const group = (id) => id.split("-")[0];
-const statusOf = (series, i) => state.index.status_codes[series.st[i]] || "FAIL";
+const loadRun = (file) => loadJSON("data/" + file);
+const loadSuite = (key) => loadJSON("data/suites/" + key + ".json.gz");
 const short = (sha) => (sha || "").slice(0, 10);
 const day = (time) => (time || "").slice(0, 10);
 const pct = (x) => (x === null || x === undefined) ? "" : (x >= 0 ? "+" : "") + (100 * x).toFixed(1) + "%";
+const combo = (group) => group.split("/")[0];
 
 function fmt(v) {
   if (v === null || v === undefined) return "";
@@ -64,61 +74,50 @@ function commitUrl(sha) {
   return state.index.repo_url ? state.index.repo_url + "/commit/" + encodeURIComponent(sha) : null;
 }
 
+function shaLink(sha) {
+  const url = commitUrl(sha);
+  return url ? h("a", { href: url, target: "_blank", rel: "noopener" }, short(sha)) : short(sha);
+}
+
 function geomean(xs) {
   const ys = xs.filter((x) => x !== null && x !== undefined && x > 0);
   return ys.length ? Math.exp(ys.reduce((a, x) => a + Math.log(x), 0) / ys.length) : null;
 }
 
-// Background for a relative change (positive is better), neutral within threshold.
+function median(xs) {
+  const ys = xs.slice().sort((a, b) => a - b);
+  const n = ys.length;
+  return n ? (n % 2 ? ys[(n - 1) / 2] : 0.5 * (ys[n / 2 - 1] + ys[n / 2])) : null;
+}
+
+// Background for a relative change (positive is better), neutral within the threshold.
 function shade(delta, thr) {
   if (delta === null || delta === undefined) return "";
-  const t = thr || 0.03;
-  if (Math.abs(delta) <= t) return "#f4f4f4";
-  const k = Math.min(1, (Math.abs(delta) - t) / 0.2);
+  if (Math.abs(delta) <= thr) return "#f4f4f4";
+  const k = Math.min(1, (Math.abs(delta) - thr) / 0.2);
   const light = Math.round(90 - 40 * k);
   return delta < 0 ? "hsl(0,75%," + light + "%)" : "hsl(120,55%," + light + "%)";
 }
 
-// Commit index of ref (main | branch | SHA prefix) in a partition, or -1.
-function resolve(part, ref) {
-  const commits = part.commits;
+// Commit of a ref: main, branch or label, or SHA prefix.
+function resolve(ref) {
+  const idx = state.index;
   ref = (ref || "main").trim();
-  const head = (part.heads || {})[ref];
-  if (head) return commits.findIndex((c) => c.sha === head);
-  if (/^[0-9a-f]{6,40}$/i.test(ref)) {
-    for (let i = commits.length - 1; i >= 0; --i) {
-      if (commits[i].sha.startsWith(ref.toLowerCase())) return i;
-    }
+  let sha = (idx.branches[ref] || {}).sha;
+  if (!sha && /^[0-9a-f]{6,40}$/i.test(ref)) {
+    const c = idx.commits.find((x) => x.sha.startsWith(ref.toLowerCase()));
+    sha = c && c.sha;
   }
-  return -1;
+  return sha ? idx.commits.find((c) => c.sha === sha) || null : null;
 }
 
-// Default base of a commit: previous main commit, or the latest measured main ancestor of the merge base.
-function defaultBase(part, i) {
-  const c = part.commits[i];
-  if (!c.main && (c.base_depth === null || c.base_depth === undefined)) return -1;
-  for (let j = c.main ? i - 1 : part.commits.length - 1; j >= 0; --j) {
-    const x = part.commits[j];
-    if (x.main && (c.main || x.depth <= c.base_depth)) return j;
+// Latest run of a commit on a partition.
+function runOf(part, sha) {
+  let best = null;
+  for (const r of state.index.runs[part] || []) {
+    if (r.sha === sha && (!best || r.run_time > best.run_time)) best = r;
   }
-  return -1;
-}
-
-// First-parent order: main by depth, branch commits right after their merge base.
-function ancestryOrder(a, b) {
-  const base = (c) => (c.base_depth === null || c.base_depth === undefined) ? Infinity : c.base_depth;
-  return (base(a) - base(b)) || ((a.main ? 0 : 1) - (b.main ? 0 : 1)) || (a.depth - b.depth) ||
-    (a.run_time || "").localeCompare(b.run_time || "");
-}
-
-// Head vs. base of a test as speedup (above 1 is better).
-function ratio(part, t, i, j) {
-  const sr = part.series[t];
-  if (!sr || i < 0 || j < 0) return null;
-  const a = sr.v[j], b = sr.v[i];
-  if (!a || !b) return null;
-  const meta = state.index.tests.find((x) => x.id === t) || {};
-  return "lower" === meta.better ? a / b : b / a;
+  return best;
 }
 
 function params() {
@@ -129,182 +128,275 @@ function params() {
            p: new URLSearchParams(q < 0 ? "" : hash.slice(q + 1)) };
 }
 
-function go(view, values) {
+function link(view, values) {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(values)) if (v) p.set(k, v);
-  location.hash = "#/" + view + (p.toString() ? "?" + p.toString() : "");
+  return "#/" + view + (p.toString() ? "?" + p.toString() : "");
 }
 
-function testRows(tests, render) {
+const go = (view, values) => { location.hash = link(view, values); };
+
+function refInput(id, value, placeholder) {
+  const names = Object.keys(state.index.branches).sort();
+  const list = h("datalist", { id: id + "-list" }, names.map((b) => h("option", { value: b })));
+  return [h("input", { type: "text", id, value: value || "", placeholder, list: id + "-list" }), list];
+}
+
+function commitInfo(c) {
+  return h("p", { className: "small" }, shaLink(c.sha), " ", day(c.time), " ", c.author || "", ": ", c.subject || "",
+    c.branches.length ? " [" + c.branches.join(", ") + "]" : "");
+}
+
+// Rows: combos (geomean of their groups) followed by their groups.
+function groupRows(render) {
   const rows = [];
   let last = null;
-  for (const t of tests) {
-    if (group(t.id) !== last) {
-      last = group(t.id);
-      rows.push(render(null, GROUPS[last] || last, last));
+  for (const g of state.index.groups) {
+    if (combo(g) !== last) {
+      last = combo(g);
+      rows.push(render(null, last));
     }
-    rows.push(render(t));
+    rows.push(render(g, last));
   }
   return rows;
 }
 
-function refInput(id, value, placeholder) {
-  const list = h("datalist", { id: id + "-list" }, Object.keys(state.index.branches).sort().map((b) => h("option", { value: b })));
-  return [h("input", { type: "text", id, value: value || "", placeholder, list: id + "-list" }), list];
+async function overview(p) {
+  const idx = state.index;
+  const ref = p.get("ref") || p.get("sha") || "main";
+  const vsRelease = "release" === p.get("vs");
+  const c = resolve(ref);
+  const [input, list] = refInput("ref", ref, "main, branch, label or SHA");
+  const controls = h("div", { className: "controls" },
+    h("label", {}, "Commit ", input, list),
+    h("label", {}, "vs. ", h("select", { onchange: (e) => go("overview", { ref, vs: e.target.value }) },
+      h("option", { value: "", selected: !vsRelease }, "baseline (main)"),
+      h("option", { value: "release", selected: vsRelease }, "latest release"))),
+    h("button", { onclick: () => go("overview", { ref: input.value, vs: vsRelease ? "release" : "" }) }, "Show"),
+    h("span", { className: "small" }, "Median change of the cases per group (all cases: geomean) vs. " + (vsRelease
+      ? "the latest release measured on the same node" : "the baseline (median of the last " + idx.threshold.window +
+      " main runs before the commit or its merge base)") + "; positive is better. Click a cell for the cases."));
+  if (!c) return [controls, h("p", {}, "No results for " + ref + ".")];
+  const runs = idx.partitions.map((part) => {
+    const run = runOf(part, c.sha);
+    if (!vsRelease || !run) return { part, run };
+    if (!run.rel) return { part, run: null };
+    const g = {};
+    for (const [k, v] of Object.entries(run.rel.g)) g[k] = [v[0], (run.g[k] || [])[1], v[1], v[2], (run.g[k] || [])[4] || 0, null, v[3]];
+    return { part, run: Object.assign({}, run, { gm: run.rel.gm, reg: run.rel.reg, imp: run.rel.imp, lost: run.rel.lost,
+      cmp: run.rel.cmp, base: [run.rel.file], g }) };
+  });
+  const baseRef = vsRelease ? ((runs.find((x) => x.run) || {}).run || { rel: {} }).rel.label : "";
+  const thr = idx.threshold.group;
+  const head = h("tr", {}, h("th", {}, "group"), runs.map(({ part, run }) => h("th", { title: run ? "node " + run.node + ", " +
+      run.base.length + " baseline run(s), " + run.elapsed + " s" : "not measured" },
+    part, h("br"), h("span", { className: "small" }, run ? run.target + " " + day(run.run_time) : "n/a"))));
+  const total = h("tr", { className: "summary" }, h("td", { className: "id" }, "all cases"), runs.map(({ part, run }) => {
+    if (!run) return h("td", { className: "na" });
+    const title = run.n[0] + " ok, " + run.n[1] + " n/a, " + run.n[2] + " FAIL; " + run.cmp + " compared: " +
+      run.reg + " slower, " + run.imp + " faster" + (run.lost ? ", " + run.lost + " lost JIT path(s)" : "") +
+      (run.url ? "\nCI: " + run.url : "");
+    return h("td", { className: run.n[2] || run.lost ? "fail" : "cell", title, style: run.n[2] || run.lost ? {} : { background: shade(run.gm, thr) },
+      onclick: () => go("cases", { part, sha: c.sha, base: baseRef }) },
+    run.base.length ? pct(run.gm) : "no baseline", " ", h("span", { className: "small" }, counts(run.reg + run.lost, run.imp, run.n[2])));
+  }));
+  const rows = groupRows((g, name) => {
+    if (!g) {
+      return h("tr", { className: "group" }, h("td", {}, name), runs.map(({ run }) => {
+        if (!run) return h("td");
+        const gm = geomean(Object.entries(run.g).filter(([k, v]) => combo(k) === name && v[0] !== null).map(([, v]) => 1 + v[0]));
+        return h("td", {}, gm === null ? "" : pct(gm - 1));
+      }));
+    }
+    return h("tr", {}, h("td", { className: "id" }, g), runs.map(({ part, run }) => {
+      const v = run && run.g[g];
+      if (!v) return h("td", { className: "na" });
+      const [delta, abs, reg, imp, fail, jit, n] = v;
+      const [few, share] = idx.threshold.group_cases;
+      const subset = (n || 0) < few ? reg > 0 : reg >= Math.max(few, share * n);
+      const title = g + " on " + part + "\ngeomean " + fmt(abs) + (delta === null ? "\nno baseline" : "\nmedian change " + pct(delta)) +
+        "\n" + reg + " slower, " + imp + " faster of " + (n || 0) + " compared case(s)" + (fail ? ", " + fail + " FAIL" : "") +
+        (jit === null ? "" : "\nJIT time " + pct(-jit)) + (subset ? "\nmany slower cases" : "");
+      return h("td", { className: fail ? "fail" : subset ? "cell warn" : "cell", style: fail ? {} : { background: shade(delta, thr) }, title,
+        onclick: () => go("cases", { part, sha: c.sha, base: baseRef, group: "^" + g + (g.includes("/") ? "/\\d" : "-") }) },
+      delta === null ? (abs === null ? "n/a" : fmt(abs)) : pct(delta), " ", h("span", { className: "small" }, counts(reg, imp, fail)));
+    }));
+  });
+  return [controls, commitInfo(c), h("table", { className: "grid" }, h("thead", {}, head), h("tbody", {}, total, rows))];
 }
 
-async function overview(p) {
-  const ref = p.get("ref") || "main";
-  const parts = await Promise.all(state.index.partitions.map(partition));
-  // without an explicit ref, partitions not yet measured on main show their latest run
-  const cols = parts.map((part) => {
-    const i = resolve(part, ref);
-    return { part, i: i < 0 && !p.has("ref") ? part.commits.length - 1 : i };
-  });
-  const [input, list] = refInput("ref", ref, "main, branch or SHA");
-  const controls = h("div", { className: "controls" },
-    h("label", {}, "Ref ", input, list),
-    h("button", { onclick: () => go("overview", { ref: input.value }) }, "Show"),
-    h("span", { className: "small" }, "Cells: median value and change vs. baseline (median of last runs on main); click for the trend."));
+function counts(reg, imp, fail) {
+  return [reg ? reg + "\u2193" : "", imp ? imp + "\u2191" : "", fail ? fail + "F" : ""].filter((x) => x).join(" ");
+}
 
-  const head = h("tr", {}, h("th", {}, "test"), h("th", {}, "unit"), cols.map(({ part, i }) =>
-    h("th", { title: i >= 0 ? part.commits[i].sha + "\n" + part.commits[i].branches.join(", ") + "\n" + (part.commits[i].subject || "") : "not measured" },
-      part.partition, h("br"), h("span", { className: "small" }, i >= 0 ? short(part.commits[i].sha) + " " + day(part.commits[i].time) : "n/a"))));
-  const index = h("tr", { className: "summary" }, h("td", { className: "id" }, "geomean vs. baseline"), h("td"),
-    cols.map(({ part, i }) => {
-      const g = i < 0 ? null : geomean(part.tests.map((t) => part.series[t].d[i] === null ? null : 1 + part.series[t].d[i]));
-      return h("td", { style: { background: shade(g === null ? null : g - 1, 0.01) } }, g === null ? "" : pct(g - 1));
-    }));
-  const rows = testRows(state.index.tests, (t, title) => {
-    if (!t) return h("tr", { className: "group" }, h("td", { colSpan: 2 + cols.length }, title));
-    return h("tr", {}, h("td", { className: "id" }, t.id), h("td", { className: "small" }, t.unit || ""),
-      cols.map(({ part, i }) => {
-        const series = part.series[t.id];
-        if (i < 0 || !series) return h("td", { className: "na" }, "");
-        const st = statusOf(series, i);
-        if ("ok" !== st) {
-          const lost = series.f[i] < 0;
-          return h("td", { className: "FAIL" === st || lost ? "fail" : "na", title: lost ? "no JIT path anymore (baseline was measured)" : undefined }, st);
-        }
-        const d = series.d[i];
-        return h("td", {
-          className: "cell", style: { background: shade(d, series.thr[i]) },
-          title: t.id + " on " + part.partition + "\nvalue " + fmt(series.v[i]) + " " + t.unit +
-            (d === null ? "\nno baseline yet" : "\nchange " + pct(d) + " (threshold " + pct(series.thr[i]) + ")") +
-            (series.jit[i] ? "\nJIT " + fmt(series.jit[i]) + " ms" : ""),
-          onclick: () => go("trend", { test: t.id, parts: part.partition, branch: "main" !== ref ? ref : "" }),
-        }, fmt(series.v[i]), " ", h("span", { className: "small" }, pct(d)));
+async function commits(p) {
+  const idx = state.index;
+  const filter = p.get("branch") || "";
+  const [input, list] = refInput("branch", filter, "branch or label (default: all)");
+  const controls = h("div", { className: "controls" }, h("label", {}, "Branch ", input, list),
+    h("button", { onclick: () => go("commits", { branch: input.value }) }, "Filter"),
+    h("span", { className: "small" }, "Newest first. Cells: change of all cases vs. baseline, cases slower\u2193/faster\u2191, FAIL."));
+  const head = h("tr", {}, h("th", {}, "commit"), h("th", {}, "date"), h("th", {}, "branches"), h("th", {}, "subject"),
+    idx.partitions.map((part) => h("th", {}, part)));
+  const list2 = idx.commits.slice().reverse().filter((c) => !filter || c.branches.includes(filter));
+  const rows = list2.map((c) => h("tr", {},
+    h("td", { className: "id" }, h("a", { href: link("overview", { ref: c.sha.slice(0, 12) }) }, short(c.sha))),
+    h("td", {}, day(c.time)),
+    h("td", { className: "small" }, c.labels.map((l) => h("span", { className: "label" }, l)), c.branches.filter((b) => !c.labels.includes(b)).join(", ")),
+    h("td", { className: "subject", title: c.subject || "" }, c.subject || ""),
+    idx.partitions.map((part) => {
+      const run = runOf(part, c.sha);
+      if (!run) return h("td", { className: "na" });
+      const bad = run.n[2] || run.lost;
+      return h("td", { className: bad ? "fail" : "cell", style: bad ? {} : { background: shade(run.gm, idx.threshold.group) },
+        onclick: () => go("overview", { ref: c.sha.slice(0, 12) }) },
+      run.base.length ? pct(run.gm) : "-", " ", h("span", { className: "small" }, counts(run.reg + run.lost, run.imp, run.n[2])));
+    })));
+  return [controls, h("table", { className: "grid" }, h("thead", {}, head), h("tbody", {}, rows))];
+}
+
+// Values of a run by case ID.
+async function valuesOf(run) {
+  const [data, suite] = await Promise.all([loadRun(run.file), loadSuite(run.suite)]);
+  const map = new Map();
+  suite.id.forEach((id, i) => map.set(id, { v: data.v[i], jit: data.jit[i], st: data.st[i], unit: suite.units[suite.unit[i]] }));
+  return map;
+}
+
+async function cases(p) {
+  const idx = state.index;
+  const part = p.get("part") || idx.partitions[0];
+  const sha = p.get("sha") || (idx.branches.main || {}).sha;
+  const baseRef = p.get("base") || "";
+  const filter = p.get("group") || "";
+  const sort = p.get("sort") || "delta";
+  const c = resolve(sha);
+  const run = c && runOf(part, c.sha);
+  const partSel = h("select", { onchange: (e) => go("cases", { part: e.target.value, sha, base: baseRef, group: filter, sort }) },
+    idx.partitions.map((x) => h("option", { value: x, selected: x === part }, x)));
+  const [binput, blist] = refInput("base", baseRef, "default: baseline");
+  const finput = h("input", { type: "text", value: filter, placeholder: "regex, e.g. ^F32/nn" });
+  const controls = h("div", { className: "controls" }, h("label", {}, "Partition ", partSel),
+    h("label", {}, "Base ", binput, blist), h("label", {}, "Cases ", finput),
+    h("label", {}, "Sort ", h("select", { onchange: (e) => go("cases", { part, sha, base: baseRef, group: filter, sort: e.target.value }) },
+      ["delta", "id", "value"].map((x) => h("option", { value: x, selected: x === sort }, x)))),
+    h("button", { onclick: () => go("cases", { part, sha, base: binput.value, group: finput.value, sort }) }, "Show"));
+  if (!run) return [controls, h("p", {}, "No run of " + (sha || "main") + " on " + part + ".")];
+  let baseRuns = run.base.map((file) => ({ file, suite: (idx.runs[part].find((r) => r.file === file) || {}).suite }));
+  let baseText = "baseline: median of " + baseRuns.length + " main run(s)";
+  if (baseRef) {
+    const bc = resolve(baseRef);
+    const br = bc && runOf(part, bc.sha);
+    if (!br) return [controls, h("p", {}, "No run of " + baseRef + " on " + part + ".")];
+    baseRuns = [br];
+    baseText = "base: " + short(bc.sha) + " " + (bc.subject || "");
+  }
+  const head = await valuesOf(run);
+  const bases = await Promise.all(baseRuns.filter((b) => b.suite).map(valuesOf));
+  let regex = null;
+  try { regex = filter ? new RegExp(filter) : null; } catch (err) { regex = null; }
+  const rows = [];
+  for (const [id, x] of head) {
+    if (regex && !regex.test(id)) continue;
+    const vals = bases.map((b) => b.get(id)).filter((b) => b && "o" === b.st && b.v).map((b) => b.v);
+    const base = vals.length ? median(vals) : null;
+    const higher = "higher" === x.unit[1];
+    const delta = "o" === x.st && x.v && base ? (higher ? x.v / base : base / x.v) - 1 : null;
+    rows.push({ id, x, base, delta, n: vals.length });
+  }
+  const key = { delta: (r) => (r.delta === null ? ("F" === r.x.st ? -Infinity : Infinity) : r.delta), value: (r) => -(r.x.v || 0) }[sort];
+  rows.sort(key ? (a, b) => key(a) - key(b) || a.id.localeCompare(b.id) : (a, b) => a.id.localeCompare(b.id));
+  const thr = idx.threshold.case;
+  const gm = geomean(rows.map((r) => r.delta === null ? null : 1 + r.delta));
+  const summary = h("p", {}, rows.length + " case(s), " + baseText + "; geomean " + pct(gm === null ? null : gm - 1) + ", " +
+    rows.filter((r) => r.delta !== null && r.delta < -thr).length + " slower and " + rows.filter((r) => r.delta !== null && r.delta > thr).length +
+    " faster than " + pct(thr).slice(1) + ", " + rows.filter((r) => "F" === r.x.st).length + " FAIL" +
+    (rows.length > MAX_ROWS ? " (first " + MAX_ROWS + " shown)" : "") + ".");
+  const table = h("table", { className: "grid" },
+    h("thead", {}, h("tr", {}, ["case", "status", "value", "base", "change", "unit", "JIT us"].map((t) => h("th", {}, t)))),
+    h("tbody", {}, rows.slice(0, MAX_ROWS).map((r) => h("tr", {},
+      h("td", { className: "id" }, h("a", { href: link("trend", { case: r.id, parts: part }) }, r.id)),
+      h("td", { className: "F" === r.x.st ? "fail" : "n" === r.x.st ? "na" : "" }, { o: "ok", n: "n/a", F: "FAIL" }[r.x.st] || r.x.st),
+      h("td", {}, fmt(r.x.v)), h("td", { title: r.n + " base run(s)" }, fmt(r.base)),
+      h("td", { style: { background: shade(r.delta, thr) } }, pct(r.delta)),
+      h("td", { className: "small" }, r.x.unit[0]), h("td", {}, fmt(r.x.jit))))));
+  return [controls, commitInfo(c), summary, table];
+}
+
+async function branches() {
+  const idx = state.index;
+  const names = Object.keys(idx.branches).sort((a, b) => ("main" === a ? -1 : "main" === b ? 1 :
+    (idx.branches[b].last_run || "").localeCompare(idx.branches[a].last_run || "")));
+  const head = h("tr", {}, h("th", {}, "branch"), h("th", {}, "latest"), h("th", {}, "last run"), h("th", {}, "commits"),
+    idx.partitions.map((part) => h("th", {}, part)));
+  const rows = names.map((name) => {
+    const b = idx.branches[name];
+    return h("tr", {},
+      h("td", { className: "id" }, h("a", { href: link("overview", { ref: name }) }, name)),
+      h("td", { className: "id" }, shaLink(b.sha)), h("td", {}, day(b.last_run)),
+      h("td", {}, h("a", { href: link("commits", { branch: name }) }, b.commits)),
+      idx.partitions.map((part) => {
+        const run = runOf(part, b.sha);
+        if (!run) return h("td", { className: "na" });
+        const bad = run.n[2] || run.lost;
+        return h("td", { className: bad ? "fail" : "cell", style: bad ? {} : { background: shade(run.gm, idx.threshold.group) },
+          onclick: () => go("overview", { ref: name }) },
+        run.base.length ? pct(run.gm) : "-", " ", h("span", { className: "small" }, counts(run.reg + run.lost, run.imp, run.n[2])));
       }));
   });
-  return [controls, h("table", { className: "grid" }, h("thead", {}, head), h("tbody", {}, index, rows))];
+  return [h("p", { className: "small" }, "Latest run of each branch vs. its baseline (main runs up to its merge base)." +
+    (idx.branch_days ? " Branches without a run in the last " + idx.branch_days + " days are dropped." : "")),
+  h("table", { className: "grid" }, h("thead", {}, head), h("tbody", {}, rows))];
 }
 
 async function trend(p) {
-  const test = p.get("test") || state.index.tests[0].id;
-  const metric = p.get("metric") || "v";
-  const chosen = (p.get("parts") || state.index.partitions.join(",")).split(",").filter((x) => state.index.partitions.includes(x));
-  const branch = p.get("branch") || "";
-  const norm = p.has("norm") ? "1" === p.get("norm") : chosen.length > 1;
-  const parts = await Promise.all(chosen.map(partition));
-  const gkey = test.startsWith(GROUP_REF) ? test.slice(GROUP_REF.length) : null;
-  const members = gkey === null ? [] : state.index.tests.filter((t) => group(t.id) === gkey);
-  const meta = (gkey === null ? state.index.tests.find((t) => t.id === test) : members[0]) || {};
-
-  // refs are branch names or SHAs (compare/overview links); a SHA selects the branches of its commit
-  const branchList = [...new Set(branch.split(",").flatMap((ref) => {
-    ref = ref.trim();
-    if (!ref || "main" === ref) return [];
-    if (parts.some((part) => (part.heads || {})[ref])) return [ref];
-    return parts.flatMap((part) => {
-      const i = resolve(part, ref);
-      return i < 0 ? [] : part.commits[i].branches.filter((b) => b && "main" !== b);
-    });
-  }))];
-
-  // shared x axis: measured main and selected branch commits in first-parent order
-  const picked = new Map();
-  for (const part of parts) {
-    for (const c of part.commits) {
-      if ((c.main || branchList.some((b) => c.branches.includes(b))) && !picked.has(c.sha)) picked.set(c.sha, c);
-    }
-  }
-  const xs = [...picked.values()].sort(ancestryOrder);
+  const idx = state.index;
+  const caseId = p.get("case") || "";
+  const group = p.get("group") || (caseId ? "" : idx.groups[0]);
+  const chosen = (p.get("parts") || idx.partitions.join(",")).split(",").filter((x) => idx.partitions.includes(x));
+  const norm = p.has("norm") ? "1" === p.get("norm") : 1 < chosen.length;
+  // main commits and labeled commits in first-parent order
+  const xs = idx.commits.filter((c) => c.main || c.labels.length);
   const xOf = new Map(xs.map((c, k) => [c.sha, k]));
-
   const lines = [];
-  parts.forEach((part, n) => {
-    const series = trendSeries(part, test, metric);
-    if (!series) return;
-    const vals = series.v;
-    const point = (c, i) => ({ x: xOf.get(c.sha), y: vals[i], raw: vals[i], c, f: series.f[i] });
-    const mainPts = [];
-    part.commits.forEach((c, i) => { if (c.main && vals[i] !== null) mainPts.push(point(c, i)); });
-    const color = COLORS[n % COLORS.length];
-    const own = [{ label: part.partition, color, dash: null, hollow: false, pts: mainPts }];
-    branchList.forEach((b, k) => {
-      const pts = [];
-      part.commits.forEach((c, i) => { if (!c.main && c.branches.includes(b) && vals[i] !== null) pts.push(point(c, i)); });
-      if (!pts.length) return;
-      // start the branch line at its measured base on main
-      const first = part.commits.findIndex((c) => c.sha === pts[0].c.sha);
-      const base = defaultBase(part, first);
-      if (base >= 0 && vals[base] !== null && xOf.has(part.commits[base].sha)) pts.unshift(point(part.commits[base], base));
-      own.push({ label: part.partition + " " + b, color, dash: DASHES[k % DASHES.length], hollow: true, pts });
-    });
-    // normalize per partition (main median, else all points)
-    const ref = (mainPts.length ? mainPts : own.flatMap((l) => l.pts)).map((q) => q.raw).sort((a, b) => a - b);
-    const scale = norm && ref.length ? ref[Math.floor(ref.length / 2)] : 1;
-    own.forEach((l) => l.pts.forEach((q) => { q.y = q.raw / scale; }));
-    lines.push(...own.filter((l) => l.pts.length));
-  });
-
-  const testSel = h("select", { onchange: (e) => go("trend", { test: e.target.value, parts: chosen.join(","), metric, branch }) },
-    testRows(state.index.tests, (t, title, key) => t ? h("option", { value: t.id, selected: t.id === test }, t.id)
-      : h("option", { value: GROUP_REF + key, selected: key === gkey }, "-- " + title + " (geomean)")));
-  const boxes = state.index.partitions.map((name) => h("label", {}, h("input", {
-    type: "checkbox", checked: chosen.includes(name),
-    onchange: (e) => go("trend", { test, metric, branch, parts: state.index.partitions.filter((x) => x === name ? e.target.checked : chosen.includes(x)).join(",") }),
-  }), name));
-  const [binput, blist] = refInput("branch", branch, "branches, comma-separated");
-  const controls = h("div", { className: "controls" },
-    h("label", {}, "Test ", testSel), boxes,
-    h("label", {}, "Metric ", h("select", { onchange: (e) => go("trend", { test, parts: chosen.join(","), branch, metric: e.target.value }) },
-      h("option", { value: "v", selected: "v" === metric }, meta.unit || "value"),
-      h("option", { value: "jit", selected: "jit" === metric }, "JIT ms"))),
-    h("label", {}, h("input", { type: "checkbox", checked: norm, onchange: (e) => go("trend", { test, parts: chosen.join(","), branch, metric, norm: e.target.checked ? "1" : "0" }) }), "normalize to median"),
-    h("label", {}, "Branches ", binput, blist),
-    h("button", { onclick: () => go("trend", { test, parts: chosen.join(","), metric, branch: binput.value }) }, "Show"));
-  const unit = "v" === metric ? meta.unit : "JIT ms";
-  return [controls, chart(lines, xs, norm ? "relative to median" : (gkey === null ? unit : "geomean " + unit)),
-    h("div", { className: "legend" }, parts.map((part, n) => h("span", {}, h("i", { style: { background: COLORS[n % COLORS.length] } }), part.partition)),
-      branchList.map((b, k) => h("span", {}, DASH_GLYPHS[k % DASH_GLYPHS.length], " ", b))),
-    h("p", { className: "small" }, (gkey === null ? "" : "Geomean over the " + members.length + " tests of " + (GROUPS[gkey] || gkey) +
-      " (each scaled by its median, so a missing value does not shift the line); a marker is red/green if any of its tests is flagged. ") +
-      "Better is " + (meta.better || "higher") + ". Solid lines: main; dashed lines with hollow markers: branches (starting at their merge base). Red/green markers are flagged regressions/improvements vs. main. Click a marker to open the commit.")];
-}
-
-// Values and flags of a test, or of a group (GROUP_REF + key): geomean over its tests, each scaled by its median.
-function trendSeries(part, test, metric) {
-  if (!test.startsWith(GROUP_REF)) {
-    const sr = part.series[test];
-    return sr ? { v: sr[metric], f: sr.f } : null;
+  for (const [n, part] of chosen.entries()) {
+    const pts = [];
+    const runs = xs.map((c) => runOf(part, c.sha)).filter((r) => r);
+    if (caseId) {
+      const recent = runs.slice(-TREND_RUNS);
+      const maps = await Promise.all(recent.map(valuesOf));
+      recent.forEach((r, k) => {
+        const x = maps[k].get(caseId);
+        if (x && "o" === x.st && x.v) pts.push({ x: xOf.get(r.sha), y: x.v, raw: x.v, r });
+      });
+    } else {
+      for (const r of runs) {
+        const v = r.g[group];
+        if (v && v[1]) pts.push({ x: xOf.get(r.sha), y: v[1], raw: v[1], r, f: v[0] !== null && Math.abs(v[0]) > idx.threshold.group ? Math.sign(v[0]) : 0 });
+      }
+    }
+    const mid = median(pts.map((q) => q.raw));
+    if (norm && mid) pts.forEach((q) => { q.y = q.raw / mid; });
+    if (pts.length) lines.push({ label: part, color: COLORS[n % COLORS.length], pts });
   }
-  const key = test.slice(GROUP_REF.length);
-  const cols = part.tests.filter((t) => group(t) === key).map((t) => {
-    const sr = part.series[t];
-    const vals = sr[metric];
-    const pos = vals.filter((x) => x > 0).sort((a, b) => a - b);
-    return pos.length ? { vals, f: sr.f, med: pos[Math.floor(pos.length / 2)] } : null;
-  }).filter((c) => c);
-  if (!cols.length) return null;
-  const scale = geomean(cols.map((c) => c.med));
-  const v = [], f = [];
-  part.commits.forEach((c, i) => {
-    const g = geomean(cols.map((col) => col.vals[i] > 0 ? col.vals[i] / col.med : null));
-    v.push(g === null ? null : g * scale);
-    f.push(cols.some((col) => col.f[i] < 0) ? -1 : (cols.some((col) => col.f[i] > 0) ? 1 : 0));
-  });
-  return { v, f };
+  const groupSel = h("select", { onchange: (e) => go("trend", { group: e.target.value, parts: chosen.join(",") }) },
+    h("option", { value: "", selected: !!caseId }, caseId ? "case " + caseId : "-- group --"),
+    idx.groups.map((g) => h("option", { value: g, selected: !caseId && g === group }, g)));
+  const boxes = idx.partitions.map((name) => h("label", {}, h("input", {
+    type: "checkbox", checked: chosen.includes(name),
+    onchange: (e) => go("trend", { group: caseId ? "" : group, case: caseId, parts: idx.partitions.filter((x) => x === name ? e.target.checked : chosen.includes(x)).join(",") }),
+  }), name));
+  const cinput = h("input", { type: "text", value: caseId, placeholder: "case ID, e.g. F32/nn/b1/64x6x64" });
+  const controls = h("div", { className: "controls" }, h("label", {}, "Group ", groupSel),
+    h("label", {}, "Case ", cinput), h("button", { onclick: () => go("trend", { case: cinput.value, parts: chosen.join(",") }) }, "Show"),
+    boxes,
+    h("label", {}, h("input", { type: "checkbox", checked: norm, onchange: (e) => go("trend", { group: caseId ? "" : group, case: caseId, parts: chosen.join(","), norm: e.target.checked ? "1" : "0" }) }), "normalize to median"));
+  const unit = caseId ? "value" : "geomean of the group";
+  return [controls, chart(lines, xs, norm ? "relative to median" : unit),
+    h("div", { className: "legend" }, lines.map((l) => h("span", {}, h("i", { style: { background: l.color } }), l.label))),
+    h("p", { className: "small" }, "Main commits and labeled commits (releases) in first-parent order" +
+      (caseId ? ", last " + TREND_RUNS + " runs per partition." : "; red/green markers: group change beyond " + pct(idx.threshold.group).slice(1) + " vs. baseline.") +
+      " Click a marker for the commit.")];
 }
 
 function chart(lines, xs, ylabel) {
@@ -321,111 +413,34 @@ function chart(lines, xs, ylabel) {
   const n = Math.max(1, xs.length);
   const X = (x) => L + (W - L - R) * (n > 1 ? x / (n - 1) : 0.5);
   const Y = (y) => T + (H - T - B) * (1 - (y - lo) / (hi - lo));
+  // narrow ranges (normalized values) need more digits
+  const label = (y) => (hi - lo < 0.05 * Math.abs(hi)) ? y.toPrecision(4) : fmt(y);
   for (let k = 0; k <= 5; ++k) {
     const y = lo + (hi - lo) * k / 5;
     svg.append(s("line", { class: "grid", x1: L, x2: W - R, y1: Y(y), y2: Y(y) }),
-      s("text", { x: L - 6, y: Y(y) + 4, "text-anchor": "end" }, fmt(y)));
+      s("text", { x: L - 6, y: Y(y) + 4, "text-anchor": "end" }, label(y)));
   }
   const step = Math.max(1, Math.ceil(xs.length / 12));
   xs.forEach((c, k) => {
-    if (k % step) return;
-    svg.append(s("text", { x: X(k), y: H - B + 14, "text-anchor": "end", transform: "rotate(-35 " + X(k) + " " + (H - B + 14) + ")" }, day(c.time) + " " + c.sha.slice(0, 7)));
+    if (k % step && !c.labels.length) return;
+    svg.append(s("text", { x: X(k), y: H - B + 14, "text-anchor": "end", transform: "rotate(-35 " + X(k) + " " + (H - B + 14) + ")" },
+      c.labels.length ? c.labels.join(",") : day(c.time) + " " + c.sha.slice(0, 7)));
   });
   svg.append(s("line", { class: "axis", x1: L, x2: L, y1: T, y2: H - B }), s("line", { class: "axis", x1: L, x2: W - R, y1: H - B, y2: H - B }),
     s("text", { x: 14, y: T + (H - T - B) / 2, transform: "rotate(-90 14 " + (T + (H - T - B) / 2) + ")", "text-anchor": "middle" }, ylabel || ""));
   for (const l of lines) {
     const pts = l.pts.slice().sort((a, b) => a.x - b.x);
     if (pts.length > 1) {
-      svg.append(s("polyline", { fill: "none", stroke: l.color, "stroke-width": 1.5, "stroke-dasharray": l.dash || undefined,
-        points: pts.map((q) => X(q.x) + "," + Y(q.y)).join(" ") }));
+      svg.append(s("polyline", { fill: "none", stroke: l.color, "stroke-width": 1.5, points: pts.map((q) => X(q.x) + "," + Y(q.y)).join(" ") }));
     }
     for (const q of pts) {
-      const fill = q.f < 0 ? "#d00" : q.f > 0 ? "#0a0" : (l.hollow && !q.c.main) ? "#fff" : l.color;
-      const url = commitUrl(q.c.sha);
-      const marker = s("circle", { cx: X(q.x), cy: Y(q.y), r: q.f || l.hollow ? 4.5 : 3, fill, stroke: l.color, "stroke-width": 1.5 },
-        s("title", {}, l.label + "  " + q.c.sha.slice(0, 12) + "  " + day(q.c.time) + "\n" + (q.c.subject || "") +
-          "\n" + (q.c.branches || []).join(", ") + "\nvalue " + fmt(q.raw)));
-      // native links: focusable and keyboard-activatable
-      svg.append(url ? s("a", { href: url, target: "_blank", rel: "noopener",
-        "aria-label": l.label + " " + q.c.sha.slice(0, 12) + " " + (q.c.subject || "") + ", value " + fmt(q.raw) }, marker) : marker);
+      const fill = q.f < 0 ? "#d00" : q.f > 0 ? "#0a0" : l.color;
+      const marker = s("circle", { cx: X(q.x), cy: Y(q.y), r: q.f ? 4.5 : 3, fill, stroke: l.color, "stroke-width": 1.5 },
+        s("title", {}, l.label + "  " + q.r.sha.slice(0, 12) + "  " + day(q.r.commit_time) + "\n" + (q.r.subject || "") + "\nvalue " + fmt(q.raw)));
+      svg.append(s("a", { href: link("overview", { ref: q.r.sha.slice(0, 12) }), "aria-label": l.label + " " + q.r.sha.slice(0, 12) + ", value " + fmt(q.raw) }, marker));
     }
   }
   return svg;
-}
-
-async function branches() {
-  const parts = await Promise.all(state.index.partitions.map(partition));
-  const info = state.index.branch_info || {};
-  const names = Object.keys(info).sort((a, b) => ("main" === a ? -1 : "main" === b ? 1 : (info[b].last_run || "").localeCompare(info[a].last_run || "")));
-  const head = h("tr", {}, h("th", {}, "branch"), h("th", {}, "latest"), h("th", {}, "last run"), h("th", {}, "commits"),
-    parts.map((part) => h("th", {}, part.partition)));
-  const rows = names.map((name) => {
-    const b = info[name];
-    const url = commitUrl(b.sha);
-    return h("tr", {},
-      h("td", { className: "id" }, h("a", { href: "#/overview?ref=" + encodeURIComponent(name) }, name)),
-      h("td", { className: "id", title: b.subject || "" }, url ? h("a", { href: url, target: "_blank", rel: "noopener" }, short(b.sha)) : short(b.sha)),
-      h("td", {}, day(b.last_run)), h("td", {}, b.commits),
-      parts.map((part) => {
-        const i = resolve(part, name);
-        if (i < 0) return h("td", { className: "na" }, "");
-        const j = defaultBase(part, i);
-        const rs = part.tests.map((t) => [ratio(part, t, i, j), part.series[t].thr[i] || 0.03]);
-        const g = geomean(rs.map(([r]) => r));
-        const worse = rs.filter(([r, thr]) => r !== null && r - 1 < -thr).length;
-        const better = rs.filter(([r, thr]) => r !== null && r - 1 > thr).length;
-        return h("td", {
-          className: "cell", style: { background: worse ? shade(-0.1, 0.03) : better ? shade(0.1, 0.03) : "" },
-          title: part.partition + ": " + short(part.commits[i].sha) + (j >= 0 ? " vs. " + short(part.commits[j].sha) : " (no base on main yet)") +
-            "\n" + worse + " test(s) slower, " + better + " faster beyond threshold",
-          onclick: () => go("compare", { head: name }),
-        }, g === null ? "measured" : pct(g - 1), worse || better ? h("span", { className: "small" }, " " + worse + "\u2193 " + better + "\u2191") : "");
-      }));
-  });
-  return [h("p", { className: "small" }, "Latest run of each branch vs. its merge base on main, or the nearest measured main ancestor of it (main: vs. the previous main commit): geomean over all tests, and the number of tests slower\u2193/faster\u2191 than the noise threshold. Click a cell for the per-test comparison." +
-      (state.index.branch_days ? " Branches without a run in the last " + state.index.branch_days + " days are hidden." : "")),
-    h("table", { className: "grid" }, h("thead", {}, head), h("tbody", {}, rows))];
-}
-
-async function compare(p) {
-  const head = p.get("head") || "main";
-  const base = p.get("base") || "";
-  const parts = await Promise.all(state.index.partitions.map(partition));
-  const cols = parts.map((part) => {
-    const i = resolve(part, head);
-    const j = i < 0 ? -1 : (base ? resolve(part, base) : defaultBase(part, i));
-    return { part, i, j };
-  });
-  const [hin, hlist] = refInput("head", head, "head: branch or SHA");
-  const [bin, blist] = refInput("base", base, "base: default merge base");
-  const controls = h("div", { className: "controls" },
-    h("label", {}, "Base ", bin, blist), h("label", {}, "Head ", hin, hlist),
-    h("button", { onclick: () => go("compare", { base: bin.value, head: hin.value }) }, "Compare"),
-    h("span", { className: "small" }, "Change of head vs. base, positive is better. Default base: merge base with main (or the previous main commit)."));
-  const headRow = h("tr", {}, h("th", {}, "test"), cols.map(({ part, i, j }) => h("th", {}, part.partition, h("br"),
-    h("span", { className: "small" }, j >= 0 ? short(part.commits[j].sha) : "-", " \u2192 ", i >= 0 ? short(part.commits[i].sha) : "-"))));
-  const summary = h("tr", { className: "summary" }, h("td", { className: "id" }, "geomean"), cols.map(({ part, i, j }) => {
-    const g = geomean(part.tests.map((t) => ratio(part, t, i, j)));
-    return h("td", { style: { background: shade(g === null ? null : g - 1, 0.01) } }, g === null ? "" : pct(g - 1));
-  }));
-  const rows = testRows(state.index.tests, (t, title, key) => {
-    if (!t) {
-      return h("tr", { className: "group" }, h("td", {}, title), cols.map(({ part, i, j }) => {
-        const g = geomean(part.tests.filter((x) => group(x) === key).map((x) => ratio(part, x, i, j)));
-        return h("td", {}, g === null ? "" : pct(g - 1));
-      }));
-    }
-    return h("tr", {}, h("td", { className: "id" }, t.id), cols.map(({ part, i, j }) => {
-      const r = ratio(part, t.id, i, j);
-      const sr = part.series[t.id];
-      if (r === null) return h("td", { className: "na" }, sr && i >= 0 && "ok" !== statusOf(sr, i) ? statusOf(sr, i) : "");
-      const thr = sr.thr[i] || 0.03;
-      return h("td", { className: "cell", style: { background: shade(r - 1, thr) },
-        title: t.id + " on " + part.partition + "\nbase " + fmt(sr.v[j]) + "\nhead " + fmt(sr.v[i]) + " " + (t.unit || ""),
-        onclick: () => go("trend", { test: t.id, parts: part.partition, branch: head }) }, pct(r - 1));
-    }));
-  });
-  return [controls, h("table", { className: "grid" }, h("thead", {}, headRow), h("tbody", {}, summary, rows))];
 }
 
 let routeSeq = 0;
@@ -438,7 +453,7 @@ async function route() {
   document.querySelectorAll("header nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#/" + view));
   try {
     if (!state.index) {
-      state.index = await loadJSON("data/agg/index.json");
+      state.index = await loadJSON("data/index.json");
       document.getElementById("generated").textContent = "updated " + state.index.generated;
     }
     if (seq !== routeSeq) return;
@@ -446,7 +461,7 @@ async function route() {
       main.replaceChildren(h("p", {}, "No results published yet."));
       return;
     }
-    const views = { overview, branches, trend, compare };
+    const views = { overview, commit: overview, commits, branches, cases, trend };
     const content = await (views[view] || overview)(p);
     if (seq === routeSeq) main.replaceChildren(...content);
   } catch (err) {

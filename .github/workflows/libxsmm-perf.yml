@@ -1,13 +1,25 @@
 name: LIBXSMM Performance
 
+# Every push on every branch is measured (no cancellation: each pushed head gets a record).
+# Manual runs can measure any commit or tag whose gemm_kernel has the perf mode (e.g., a release branch, label=2.1.0),
+# and can start over with an empty results database (reset).
 on:
-  workflow_dispatch:
   push:
-
-# a newer push supersedes a branch's running/pending measurement; every main commit is measured
-concurrency:
-  group: perf-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
-  cancel-in-progress: true
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit, tag, or branch to measure (default: the selected branch)"
+        default: ""
+      label:
+        description: "Label of the measured commit, e.g., a release (kept forever)"
+        default: ""
+      partitions:
+        description: "Slurm partition[:node] list (default: all)"
+        default: ""
+      reset:
+        description: "Drop all published results before publishing this run"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,13 +33,20 @@ env:
 jobs:
   Measure:
     runs-on: [ self-hosted, pcl-tiergarten ]
-    timeout-minutes: 1540
+    # mostly waiting for the fixed nodes (Slurm queue); a measurement takes a few minutes
+    timeout-minutes: 720
     steps:
     - uses: actions/checkout@v7
       with:
         fetch-depth: 0
     - name: Run suite on all partitions (Slurm)
-      run: .github/scripts/perf.sh
+      env:
+        PERF_REF: ${{ inputs.ref }}
+        PERF_LABEL: ${{ inputs.label }}
+        PERF_PARTITIONS: ${{ inputs.partitions }}
+      run: |
+        if [ ! "${PERF_PARTITIONS}" ]; then unset PERF_PARTITIONS; fi
+        .github/scripts/perf.sh
     - uses: actions/upload-artifact@v4
       if: always()
       with:
@@ -47,8 +66,12 @@ jobs:
         sparse-checkout: scripts/perf
         fetch-depth: 0
         filter: blob:none
-    - name: Use the measured commit's tools while the default branch has none
-      run: test -f scripts/perf/publish.sh || git checkout "${GITHUB_SHA}" -- scripts/perf
+    - name: Use the measured commit's tools if they publish a newer record schema
+      run: |
+        schema() { sed -n 's/^SCHEMA = \([0-9][0-9]*\).*/\1/p'; }
+        HAVE=$(schema <scripts/perf/aggregate.py 2>/dev/null)
+        WANT=$(git show "${GITHUB_SHA}:scripts/perf/aggregate.py" 2>/dev/null | schema)
+        if [ "${WANT:-0}" -gt "${HAVE:-0}" ]; then git checkout "${GITHUB_SHA}" -- scripts/perf; fi
     - uses: actions/download-artifact@v4
       with:
         name: perf-results
@@ -56,4 +79,5 @@ jobs:
     - name: Publish to libxsmm-perf
       env:
         PERF_DEPLOY_KEY: ${{ secrets.PERF_DEPLOY_KEY }}
+        PERF_RESET: ${{ inputs.reset && '1' || '0' }}
       run: scripts/perf/publish.sh perf-results/perf-*.json
