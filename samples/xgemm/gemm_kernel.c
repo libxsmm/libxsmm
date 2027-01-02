@@ -36,6 +36,9 @@ int libxsmm_return_success_code(unsigned int i_used_reference_kernel) {
 
 unsigned int is_reference_kernel = 0;
 unsigned long long tests_executed = 0;
+/* performance mode ("perf"): a case without kernel is reported instead of terminating; JIT time of the last dispatch */
+int g_perf_mode = 0;
+double g_jittime = 0.0;
 
 typedef struct gemm_def {
   libxsmm_datatype a_type;
@@ -3025,7 +3028,14 @@ double jit_matmul( const gemm_def*    i_gemm_def,
 #endif
   is_reference_kernel = info.is_reference_kernel;
   l_jittime = libxsmm_timer_duration(l_start, libxsmm_timer_tick());
+  g_jittime = l_jittime;
   if (l_test_jit.xmm == NULL) {
+    if (0 != g_perf_mode) {
+      free( (void*)l_a_addr ); free( (void*)l_a_scf_addr ); free( (void*)l_a_zpt_addr );
+      free( (void*)l_b_addr ); free( (void*)l_b_scf_addr ); free( (void*)l_b_scf_addr_i8 );
+      free( (void*)l_a_offs ); free( (void*)l_b_offs );
+      return -1.0;
+    }
     printf("JIT failed, please run with LIBXSMM_VERBOSE=-1 and/or with debug mode LIBXSMM library!\n");
     exit(-1);
   }
@@ -3289,6 +3299,214 @@ double jit_matmul( const gemm_def*    i_gemm_def,
   return l_runtime;
 }
 
+/* small integer in a buffer of the given type (exact in every type and summation order) */
+LIBXSMM_INLINE
+void perf_set( libxsmm_datatype dtype, int is_unsigned, void* data, size_t idx, int value ) {
+  const float l_value = (float)value;
+  if ( LIBXSMM_DATATYPE_F64 == dtype ) {
+    ((double*)data)[idx] = value;
+  } else if ( LIBXSMM_DATATYPE_F32 == dtype ) {
+    ((float*)data)[idx] = l_value;
+  } else if ( LIBXSMM_DATATYPE_BF16 == dtype ) {
+    libxsmm_rne_convert_fp32_bf16( &l_value, (libxsmm_bfloat16*)data + idx, 1 );
+  } else if ( LIBXSMM_DATATYPE_F16 == dtype ) {
+    libxsmm_rne_convert_fp32_f16( &l_value, (libxsmm_float16*)data + idx, 1 );
+  } else if ( LIBXSMM_DATATYPE_BF8 == dtype ) {
+    libxsmm_rne_convert_fp32_bf8( &l_value, (libxsmm_bfloat8*)data + idx, 1 );
+  } else if ( LIBXSMM_DATATYPE_HF8 == dtype ) {
+    libxsmm_rne_convert_fp32_hf8( &l_value, (libxsmm_hfloat8*)data + idx, 1 );
+  } else if ( LIBXSMM_DATATYPE_I32 == dtype ) {
+    ((int*)data)[idx] = value;
+  } else if ( LIBXSMM_DATATYPE_I16 == dtype ) {
+    ((short*)data)[idx] = (short)value;
+  } else if ( 0 != is_unsigned ) {
+    ((unsigned char*)data)[idx] = (unsigned char)value;
+  } else {
+    ((signed char*)data)[idx] = (signed char)value;
+  }
+}
+
+LIBXSMM_INLINE
+double perf_get( libxsmm_datatype dtype, const void* data, size_t idx ) {
+  float l_value = 0.0f;
+  if ( LIBXSMM_DATATYPE_F64 == dtype ) return ((const double*)data)[idx];
+  if ( LIBXSMM_DATATYPE_F32 == dtype ) return ((const float*)data)[idx];
+  if ( LIBXSMM_DATATYPE_I32 == dtype ) return ((const int*)data)[idx];
+  if ( LIBXSMM_DATATYPE_BF16 == dtype ) libxsmm_convert_bf16_f32( (const libxsmm_bfloat16*)data + idx, &l_value, 1 );
+  else if ( LIBXSMM_DATATYPE_F16 == dtype ) libxsmm_convert_f16_f32( (const libxsmm_float16*)data + idx, &l_value, 1 );
+  else if ( LIBXSMM_DATATYPE_BF8 == dtype ) libxsmm_convert_bf8_f32( (const libxsmm_bfloat8*)data + idx, &l_value, 1 );
+  else if ( LIBXSMM_DATATYPE_HF8 == dtype ) libxsmm_convert_hf8_f32( (const libxsmm_hfloat8*)data + idx, &l_value, 1 );
+  return l_value;
+}
+
+/* offset after a region: next page plus a distinct skew (no 4K aliasing between operands) */
+LIBXSMM_INLINE
+size_t perf_next( size_t offset, size_t size, size_t skew ) {
+  return ((offset + size + 4095) & ~(size_t)4095) + skew;
+}
+
+/* one case of the performance mode; returns 0: ok, 1: n/a (no JIT kernel), 2: FAIL (wrong result), 3: invalid case */
+LIBXSMM_INLINE
+int perf_case( const char* i_line, double i_target, int i_rounds, double* o_gflops, double* o_jit_us ) {
+  char l_a_dt[16], l_b_dt[16], l_comp_dt[16], l_c_dt[16], l_br[16];
+  int l_m, l_n, l_k, l_trans_a, l_trans_b, l_vnni_a, l_beta, l_count, l_status = 0, l_r;
+  int l_lda = 0, l_ldb = 0, l_ldc = 0, l_fields;
+  gemm_def l_gemm_def;
+  fusion_args l_fusion;
+  char *l_arena = NULL, *l_a = NULL, *l_b = NULL, *l_c_perf = NULL, *l_c = NULL, *l_c_gold = NULL, *l_c_init = NULL;
+  size_t l_size_a, l_size_b, l_size_c, l_i, l_j;
+  double l_time = 0.0, l_best = 0.0;
+  int l_reps = 1;
+
+  l_fields = sscanf( i_line, "%*s %15s %15s %15s %15s %i %i %i %i %i %i %i %15s %i %i %i %i", l_a_dt, l_b_dt, l_comp_dt, l_c_dt,
+                     &l_m, &l_n, &l_k, &l_trans_a, &l_trans_b, &l_vnni_a, &l_beta, l_br, &l_count, &l_lda, &l_ldb, &l_ldc );
+  if ( 13 != l_fields && 16 != l_fields ) {
+    return 3;
+  }
+  if ( 13 == l_fields ) { /* minimal LDs */
+    l_lda = (0 == l_trans_a) ? l_m : l_k;
+    l_ldb = (0 == l_trans_b) ? l_k : l_n;
+    l_ldc = l_m;
+  }
+  memset( &l_gemm_def, 0, sizeof(l_gemm_def) );
+  memset( &l_fusion, 0, sizeof(l_fusion) );
+  l_gemm_def.a_type = char_to_libxsmm_datatype( l_a_dt );
+  l_gemm_def.b_type = char_to_libxsmm_datatype( l_b_dt );
+  l_gemm_def.comp_type = char_to_libxsmm_datatype( l_comp_dt );
+  l_gemm_def.c_type = char_to_libxsmm_datatype( l_c_dt );
+  l_gemm_def.br_type = (0 == strcmp("addr", l_br)) ? 1 : ((0 == strcmp("offs", l_br)) ? 2 : ((0 == strcmp("strd", l_br)) ? 3 : 0));
+  if ( LIBXSMM_DATATYPE_UNSUPPORTED == l_gemm_def.a_type || LIBXSMM_DATATYPE_UNSUPPORTED == l_gemm_def.b_type ||
+       LIBXSMM_DATATYPE_UNSUPPORTED == l_gemm_def.comp_type || LIBXSMM_DATATYPE_UNSUPPORTED == l_gemm_def.c_type ||
+       0 >= l_m || 0 >= l_n || 0 >= l_k || 0 >= l_count || (0 == l_gemm_def.br_type && 1 != l_count) ||
+       (0 != l_vnni_a && 0 != l_trans_a) || l_lda < ((0 == l_trans_a) ? l_m : l_k) ||
+       l_ldb < ((0 == l_trans_b) ? l_k : l_n) || l_ldc < l_m ) {
+    return 3;
+  }
+  /* unsigned operands as in the correctness mode: signed type plus flag */
+  if ( LIBXSMM_DATATYPE_U8 == l_gemm_def.a_type ) {
+    l_gemm_def.a_type = LIBXSMM_DATATYPE_I8;
+    l_gemm_def.unsigned_a = 1;
+  }
+  if ( LIBXSMM_DATATYPE_U8 == l_gemm_def.b_type ) {
+    l_gemm_def.b_type = LIBXSMM_DATATYPE_I8;
+    l_gemm_def.unsigned_b = 1;
+  }
+  /* I8 inputs with F32 C: scale factor 1 keeps the result exact */
+  if ( LIBXSMM_DATATYPE_I8 == l_gemm_def.a_type && LIBXSMM_DATATYPE_F32 == l_gemm_def.c_type ) {
+    l_gemm_def.scf = 1.0f;
+  }
+  if ( 0 != l_vnni_a && 0 != (l_k % libxsmm_cpuid_dot_pack_factor( l_gemm_def.a_type )) ) return 1;
+  l_gemm_def.m = l_m;
+  l_gemm_def.n = l_n;
+  l_gemm_def.k = l_k;
+  l_gemm_def.lda = l_lda;
+  l_gemm_def.ldb = l_ldb;
+  l_gemm_def.ldc = l_ldc;
+  l_gemm_def.alpha = 1.0;
+  l_gemm_def.beta = (0 != l_beta) ? 1.0 : 0.0;
+  l_gemm_def.trans_a = l_trans_a;
+  l_gemm_def.trans_b = l_trans_b;
+  l_gemm_def.vnni_a = l_vnni_a;
+  l_gemm_def.prefetch = LIBXSMM_GEMM_PREFETCH_NONE;
+  l_gemm_def.br_count = l_count;
+
+  l_size_a = (size_t)l_gemm_def.lda * (size_t)((0 == l_trans_a) ? l_k : l_m) * (size_t)l_count;
+  l_size_b = (size_t)l_gemm_def.ldb * (size_t)((0 == l_trans_b) ? l_n : l_k) * (size_t)l_count;
+  l_size_c = (size_t)l_ldc * (size_t)l_n;
+  { /* operands of the timed calls in one page-aligned arena at fixed offsets: same alignment in every run */
+    const size_t l_ob = perf_next( 0, l_size_a * LIBXSMM_TYPESIZE(l_gemm_def.a_type), 256 );
+    const size_t l_oc = perf_next( l_ob, l_size_b * LIBXSMM_TYPESIZE(l_gemm_def.b_type), 512 );
+    l_arena = (char*)libxsmm_aligned_malloc( l_oc + l_size_c * LIBXSMM_TYPESIZE(l_gemm_def.c_type), 4096 );
+    if ( NULL != l_arena ) {
+      l_a = l_arena; l_b = l_arena + l_ob; l_c_perf = l_arena + l_oc;
+    }
+  }
+  l_c = (char*)malloc( l_size_c * LIBXSMM_TYPESIZE(l_gemm_def.c_type) );
+  l_c_gold = (char*)malloc( l_size_c * LIBXSMM_TYPESIZE(l_gemm_def.c_type) );
+  l_c_init = (char*)malloc( l_size_c * LIBXSMM_TYPESIZE(l_gemm_def.c_type) );
+  if ( NULL == l_arena || NULL == l_c || NULL == l_c_gold || NULL == l_c_init ) {
+    l_status = 2;
+    goto perf_done;
+  }
+  /* unsigned 0..2, signed -1..1; C must be overwritten with beta=0 */
+  srand(1);
+  for (l_i = 0; l_i < l_size_a; ++l_i) {
+    perf_set( l_gemm_def.a_type, l_gemm_def.unsigned_a, l_a, l_i, (0 != l_gemm_def.unsigned_a) ? rand() % 3 : rand() % 3 - 1 );
+  }
+  for (l_i = 0; l_i < l_size_b; ++l_i) {
+    perf_set( l_gemm_def.b_type, l_gemm_def.unsigned_b, l_b, l_i, (0 != l_gemm_def.unsigned_b) ? rand() % 3 : rand() % 3 - 1 );
+  }
+  for (l_i = 0; l_i < l_size_c; ++l_i) {
+    perf_set( l_gemm_def.c_type, 0, l_c_init, l_i, (0 != l_beta) ? rand() % 3 - 1 : 7 );
+  }
+  memcpy( l_c_gold, l_c_init, l_size_c * LIBXSMM_TYPESIZE(l_gemm_def.c_type) );
+  memcpy( l_c, l_c_init, l_size_c * LIBXSMM_TYPESIZE(l_gemm_def.c_type) );
+  memcpy( l_c_perf, l_c_init, l_size_c * LIBXSMM_TYPESIZE(l_gemm_def.c_type) );
+  ref_matmul( &l_gemm_def, l_a, l_b, l_c_gold );
+
+  /* JIT and one checked call */
+  if ( 0 > jit_matmul( &l_gemm_def, l_a, l_b, l_c, l_c_perf, 0, 1, &l_fusion ) || 0 != is_reference_kernel ) {
+    l_status = 1;
+    goto perf_done;
+  }
+  *o_jit_us = 1e6 * g_jittime;
+  for (l_j = 0; l_j < (size_t)l_n; ++l_j) {
+    for (l_i = 0; l_i < (size_t)l_m; ++l_i) {
+      const double l_expect = perf_get( l_gemm_def.c_type, l_c_gold, l_j * l_ldc + l_i );
+      const double l_got = perf_get( l_gemm_def.c_type, l_c, l_j * l_ldc + l_i );
+      if ( l_got != l_expect ) {
+        fprintf( stderr, "gemm_kernel perf: C[%i,%i] = %g, expected %g: %s", (int)l_i, (int)l_j, l_got, l_expect, i_line );
+        l_status = 2;
+        goto perf_done;
+      }
+    }
+  }
+
+  /* calibrate the repetitions to the target time, then the best of the rounds */
+  for (;;) {
+    l_time = jit_matmul( &l_gemm_def, l_a, l_b, l_c, l_c_perf, l_reps, 1, &l_fusion );
+    if ( l_time >= 0.2 * i_target || l_reps >= (1 << 30) / 100 ) break;
+    l_reps *= (l_time > 0 && 0.4 * i_target / l_time < 100) ? (int)(0.4 * i_target / l_time) + 1 : 100;
+  }
+  l_reps = (l_time > 0) ? (int)LIBXSMM_MIN(l_reps * i_target / l_time + 1, 1 << 30) : l_reps;
+  for (l_r = 0; l_r < i_rounds; ++l_r) {
+    l_time = jit_matmul( &l_gemm_def, l_a, l_b, l_c, l_c_perf, l_reps, 1, &l_fusion );
+    if ( 0 == l_r || l_time < l_best ) l_best = l_time;
+  }
+  *o_gflops = (l_best > 0) ? 2e-9 * l_m * l_n * l_k * l_count * (double)l_reps / l_best : 0;
+
+perf_done:
+  libxsmm_free( l_arena );
+  free( l_c ); free( l_c_gold ); free( l_c_init );
+  return l_status;
+}
+
+/* Performance mode (scripts/tool_perf.py): "gemm_kernel perf" reads one case per line from stdin,
+ * "ID A B COMP C M N K TRANS_A TRANS_B VNNI_A BETA BR COUNT [LDA LDB LDC]" (BR: none, addr, offs, strd; minimal LDs by default),
+ * and prints "ID STATUS GFLOPS JIT_US" (STATUS: ok, n/a, FAIL). Timing: best of PERF_ROUNDS (3) samples
+ * of PERF_TARGET_US (1000) microseconds. */
+LIBXSMM_INLINE
+int perf_main(void) {
+  const char *const l_env_target = getenv("PERF_TARGET_US"), *const l_env_rounds = getenv("PERF_ROUNDS");
+  const double l_target = 1e-6 * ((NULL != l_env_target && 0 < atof(l_env_target)) ? atof(l_env_target) : 1000.0);
+  const int l_rounds = (NULL != l_env_rounds && 0 < atoi(l_env_rounds)) ? atoi(l_env_rounds) : 3;
+  static const char *const l_names[] = { "ok", "n/a", "FAIL", "FAIL" };
+  char l_line[1024], l_id[256];
+  g_perf_mode = 1;
+  libxsmm_init();
+  while ( NULL != fgets( l_line, sizeof(l_line), stdin ) ) {
+    double l_gflops = 0, l_jit_us = 0;
+    int l_status;
+    if ( 1 != sscanf( l_line, "%255s", l_id ) ) continue;
+    l_status = perf_case( l_line, l_target, l_rounds, &l_gflops, &l_jit_us );
+    if ( 3 == l_status ) fprintf( stderr, "gemm_kernel perf: invalid case: %s", l_line );
+    printf( "%s %s %.5g %.4g\n", l_id, l_names[l_status], l_gflops, l_jit_us );
+    fflush( stdout );
+  }
+  libxsmm_finalize();
+  return EXIT_SUCCESS;
+}
+
 LIBXSMM_INLINE
 void print_help(void) {
   printf("\n\n");
@@ -3349,6 +3567,8 @@ void print_help(void) {
   printf("    post_gemm_unary: 0 - none, 1 - relu_nobitmask, 2 - relu_bitmask, 3 - sigmoid \n");
 #endif
   printf("\n\n");
+  printf("3. Usage (performance mode, cases from stdin, see perf_main): perf\n");
+  printf("\n\n");
 }
 
 int main(int argc, char* argv []) {
@@ -3396,6 +3616,19 @@ int main(int argc, char* argv []) {
   double l_dtype_a_size = 0.0;
   double l_dtype_b_size = 0.0;
   double l_dtype_c_size = 0.0;
+
+  if ( 2 == argc && 0 == strcmp( "perf", argv[1] ) ) {
+    int (*volatile l_perf)(void) = perf_main; /* call via volatile pointer: not inlined into this frame */
+#if !defined(__cplusplus) && !defined(_MSC_VER) && !defined(__STDC_NO_VLA__)
+    /* the stack starts at the same offset within a page in every run (ASLR, environment size) */
+    char l_probe;
+    volatile char l_pad[(((size_t)&l_probe) & 4095) + 64];
+    l_pad[0] = 0;
+    return l_perf() + l_pad[0];
+#else
+    return l_perf();
+#endif
+  }
 
 # if defined(__APPLE__) && defined(__arm64__)
 #  if 1
