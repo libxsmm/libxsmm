@@ -16,7 +16,11 @@ table.grid tr.group td { background: #dde4f0; font-weight: bold; text-align: lef
 table.grid tr.summary td { font-weight: bold; background: #f3f3f3; }
 table.grid td.cell { cursor: pointer; min-width: 7em; }
 td.na { color: #999; }
-td.fail { background: #d33; color: #fff; }
+td.fail { background: #d33; color: #fff; cursor: pointer; }
+td.fail .small { color: #fff; }
+td.warn { outline: 2px solid #d33; outline-offset: -2px; }
+td.subject { text-align: left; max-width: 40em; overflow: hidden; text-overflow: ellipsis; }
+.label { background: #0b3d91; color: #fff; border-radius: 3px; padding: 0 4px; margin-right: 4px; }
 .small { font-size: 0.85em; color: #555; }
 .legend span { display: inline-block; margin-right: 1.2em; }
 .legend i { display: inline-block; width: 1em; height: 0.8em; margin-right: 0.3em; vertical-align: middle; }
